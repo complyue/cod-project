@@ -16,6 +16,9 @@ int main(void) {
     printf("Generic manifest marker %" PRIu64 "\n", result);
     if (result != 1 || cod_native_manifest_status_entry(&result) != COD_NATIVE_OK || result != 1) return 1;
 
+    if (cod_native_shipment_report_entry(&result) != COD_NATIVE_OK || result != 1) return 1;
+    puts("Shipment overloads matched");
+
     float compact;
     if (cod_native_signed_zero_entry(&compact) != COD_NATIVE_OK || binary32(compact) != 0x80000000u) return 1;
     if (cod_native_subnormal_entry(&compact) != COD_NATIVE_OK || binary32(compact) != 1) return 1;

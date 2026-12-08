@@ -1,7 +1,7 @@
 using "std:text-storage" {utf8_size, utf8_byte};
 using "./Manifest.cod" {SheetRow, EditionRow, empty_for_axis, empty_for_element, adjustments, statuses,
-    review_flags, compact_measurements, precise_measurements};
-using "./Archive.cod" {for_shipment, archived_statuses};
+    review_flags, compact_measurements, precise_measurements, shipment_adjustments};
+using "./Archive.cod" {for_shipment, archived_statuses, shipment_schedule};
 
 func row_count(rows:const array[E, I] in O) -> UInt64 where {E, I, const owner O} {
     return rows.size
@@ -21,6 +21,17 @@ export func "C" manifest_report() -> UInt64 {
     const ref other_axis = for_shipment(0:EditionRow, 3:UInt32);
     if (original is archived && original is not other_axis && row_count(archived) == 3:UInt64 &&
         original[1:SheetRow] == -2:Int64 && other_axis[2:EditionRow] == 2147483648:Int64) { return 1:UInt64 }
+    return 0:UInt64
+}
+
+export func "C" shipment_report() -> UInt64 {
+    const ref regular = shipment_adjustments(0:SheetRow, 1:UInt32);
+    const ref archived = shipment_schedule(1:SheetRow, 1:UInt8);
+    const ref extended = shipment_schedule(0:SheetRow, 1:UInt64);
+    const ref edition = shipment_schedule(0:EditionRow, 1:UInt32);
+    if (regular is archived && regular is not extended && regular is not edition &&
+        regular[0:SheetRow] == -2:Int64 && extended[1:SheetRow] == 11:Int64 &&
+        edition[1:EditionRow] == 5:Int64) { return 1:UInt64 }
     return 0:UInt64
 }
 

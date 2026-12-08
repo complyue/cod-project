@@ -3900,6 +3900,27 @@ class BodyExtraction {
       });
     }
 
+    static bool scalar_generic_overload(const CheckedMethod &method) {
+      return !method.type_parameters.empty() && !method.scope_inputs && !method.interpretation &&
+          method.type_bounds.empty() && method.here.empty() && method.input_owners().empty() &&
+          method.parameters.size() == method.input_parameters().size() &&
+          std::ranges::all_of(method.source->type_parameters, [](const auto &parameter) {
+            return parameter.element_modes == 0 && !parameter.default_type;
+          }) &&
+          std::ranges::all_of(method.input_parameters(), [](const auto &formal) {
+            return argument_mode(formal) == ArgumentMode::value && !formal.automatic_conversion &&
+                !formal.not_init_ref && !formal.selects_caller_place();
+          }) &&
+          std::ranges::all_of(method.parameters, [&](const auto &pattern) {
+            return scalar_type(pattern) || Declarations::method_type_parameter(method, pattern);
+          });
+    }
+
+    static std::optional<size_t> scalar_generic_binder(const CheckedMethod &method, const Type &type) {
+      if (!Declarations::method_type_parameter(method, type)) return {};
+      return std::ranges::find(method.type_parameters, type.name) - method.type_parameters.begin();
+    }
+
     static std::vector<size_t> overload_candidates(const Declarations &declarations, const Expression &expr,
                                                    const CheckedFamily &family, bool admits_mode_patterns = false) {
       for (const auto &operand : expr.children) {
@@ -3920,7 +3941,9 @@ class BodyExtraction {
       }
       if (candidates.empty())
         fail(expr.at, "no method with the written arity for " + overload_name(expr, definition(family.methods.front())));
-      if (!(admits_mode_patterns && uses_mode_receiver_matching(declarations, candidates)))
+      if (!(admits_mode_patterns &&
+            (uses_mode_receiver_matching(declarations, candidates) ||
+             std::ranges::all_of(candidates, [&](size_t id) { return scalar_generic_overload(definition(id)); }))))
         for (const auto id : candidates) {
           const auto &method = definition(id);
           expect(fixed_overload_inputs(declarations.declarations_, method, method), expr.at,
@@ -4093,6 +4116,47 @@ class BodyExtraction {
       return selected.value();
     }
 
+    size_t select_scalar_generic_overload(const Expression &expr, const CheckedFamily &family,
+                                          std::span<const size_t> candidates,
+                                          std::vector<const CheckedOperation *> &operands,
+                                          const CheckedOperation *prepared_first) {
+      const auto &first = extraction_.method(candidates.front());
+      for (const auto id : candidates) {
+        const auto &method = extraction_.method(id);
+        if (method.type_parameters.size() != first.type_parameters.size())
+          implementation_gap(expr.at, "scalar generic overloads with different type parameters");
+        for (size_t i = 0; i < first.parameters.size(); ++i)
+          if (scalar_generic_binder(method, method.parameters[i]) != scalar_generic_binder(first, first.parameters[i]))
+            implementation_gap(expr.at, "scalar generic overloads with different inferred inputs");
+      }
+      std::vector<Type> actuals;
+      for (const auto &argument : expr.children) {
+        if (bare_numeral(*argument))
+          implementation_gap(argument->at, "untyped numerals in scalar generic overloads");
+        const auto &operand = prepared_first && operands.empty() ? *prepared_first
+            : ordinary_operand(*argument, OperandUse::ordinary_argument);
+        if (!scalar_type(operand.type)) implementation_gap(argument->at, "nonscalar generic overload input");
+        operands.push_back(&operand);
+        actuals.push_back(operand.type);
+      }
+      // The signatures have the same binder relationships. Complete that
+      // substitution once, then rank the independent concrete input types.
+      auto arguments = extraction_.declarations_.infer_direct_types(first, first.parameters, actuals, expr.at);
+      std::vector<CheckedMethod> signatures;
+      std::vector<size_t> indices;
+      for (const auto id : candidates) {
+        auto signature = extraction_.method(id);
+        for (auto &type : signature.parameters)
+          type = Declarations::apply_direct_types(signature, type, arguments);
+        indices.push_back(signatures.size());
+        signatures.push_back(std::move(signature));
+      }
+      const auto selected = rank_completed_overload(declarations(), expr,
+          overload_name(expr, extraction_.method(family.methods.front())), indices, actuals, nullptr, nullptr,
+          [&](size_t index) -> const CheckedMethod & { return signatures[index]; });
+      return extraction_.specialize_arguments(candidates[selected], std::move(arguments), expr.at);
+    }
+
     size_t select_overload(const Expression &expr, const CheckedFamily &family,
                            std::vector<const CheckedOperation *> &operands,
                            const CheckedOperation *prepared_first, const CheckedOperation &binding,
@@ -4102,6 +4166,8 @@ class BodyExtraction {
         selected_nominal_receiver = true;
         return select_mode_receiver(expr, candidates, operands, prepared_first);
       }
+      if (scalar_generic_overload(extraction_.method(candidates.front())))
+        return select_scalar_generic_overload(expr, family, candidates, operands, prepared_first);
       // Common preparation makes the same view/access checks apply to every
       // candidate. Select from the types of the ordered, already extracted operands.
       std::vector<Type> types;
@@ -4215,6 +4281,13 @@ class BodyExtraction {
         for (const auto id : std::span(candidates).subspan(1))
           expect(fixed_overload_inputs(program, definition(id), first), expr.at,
                  "seed needs possibly applicable overloads with common input modes, access and owner roles");
+      return rank_completed_overload(program, expr, call_name(), candidates, types, numerals, arrays, definition);
+    }
+
+    template <typename MethodAt>
+    static size_t rank_completed_overload(const CheckedProgram &program, const Expression &expr, const std::string &call_name,
+        std::span<const size_t> candidates, std::span<const Type> types, const CallNumerals *numerals,
+        const std::map<size_t, StaticArrayInputs> *arrays, MethodAt definition) {
       for (const bool widening : {false, true}) {
         std::vector<size_t> applicable;
         for (const auto id : candidates)
@@ -4230,14 +4303,14 @@ class BodyExtraction {
           });
           if (dominated) continue;
           if (best)
-            fail(expr.at, "ambiguous methods for " + call_name() + ": " +
+            fail(expr.at, "ambiguous methods for " + call_name + ": " +
                  location_text(definition(*best).source->at) + " " + location_text(method.source->at));
           best = id;
         }
-        if (!best) fail(expr.at, "no unique most-specific method for " + call_name());
+        if (!best) fail(expr.at, "no unique most-specific method for " + call_name);
         return *best;
       }
-      fail(expr.at, "no applicable method for " + call_name());
+      fail(expr.at, "no applicable method for " + call_name);
     }
 
     static std::vector<const Expression *> bind_named_actuals(const Expression &call, const CheckedMethod &method,

@@ -55,7 +55,7 @@ using "./NativeDeclarations.cod" completed_array_index;
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_fixed_loan, named_override, generic_extension,
     checked_direct_invocation, selected_indexed_call, selected_indexed_transfer, selected_index_destination,
     invocation_argument_order, first_written_argument, next_written_argument,
-    ArgumentOrder, ArgumentOrder { MembershipArgumentOrder, IndexedTransferArgumentOrder } };
+    ArgumentOrder, ArgumentOrder { FormalArgumentOrder, MembershipArgumentOrder, IndexedTransferArgumentOrder } };
 using "./NameResolution.cod" { named_value_method, named_value_export };
 using "./NameResolution.cod" { named_region_schema, owned_region_binding, owned_region_actual_binding,
     region_identity, unsupported_named_region, array_application_binding, bound_dbmr_publication };
@@ -16055,9 +16055,11 @@ data GenericActualMember { module:UInt64, declaration:UInt64, first:UInt64, arit
 
 func check_generic_actual(nodes:const ExprNodes in N, facts:const OperandFacts in F, interfaces:const ModuleInterfaces in I,
     members:const ConcreteMembers in M, owners:PreparedGenericOwners in O, invocation_owner:UInt64,
-    operand:UInt64, first:UInt64, past:UInt64, formal:UInt64, argument_first:UInt64, arity:UInt64, published:UInt64, current_module:UInt64) -> UInt8
-    where {const owner N, const owner F, const owner I, const owner M, owner O} {
+    operand:UInt64, first:UInt64, past:UInt64, formal:UInt64, argument_first:UInt64, arity:UInt64, published:UInt64, current_module:UInt64,
+    scalar_family:bool, argument_widening:UInt8 in V) -> UInt8
+    where {const owner N, const owner F, const owner I, const owner M, owner O, owner V} {
     const ref arguments = members.arguments;
+    argument_widening <- 0:UInt8;
     val role <- no_node();
     val readonly <- false;
     val by_value <- false;
@@ -16101,7 +16103,15 @@ func check_generic_actual(nodes:const ExprNodes in N, facts:const OperandFacts i
         ref key = make TypeKey { category <- ScalarType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
         if (!scalar_generic_term(interfaces, first, past, term, arguments, argument_first, arity, key))
             return unsupported_generic_type();
-        if (!generic_prepared_type(facts, operand, key, current_module)) return wrong_operand_type();
+        if (!generic_prepared_type(facts, operand, key, current_module)) {
+            val source <- facts[operand].kind;
+            val target <- declared_scalar(key.type_kind);
+            if (!scalar_family || !by_value || key.category != ScalarType || !accepts_numeric_widening(source, target))
+                return wrong_operand_type();
+            if (!widens_unsigned(source, target) && !(source == scalar_f32() && target == scalar_f64()))
+                return unsupported_generic_type();
+            (argument_widening <- target):void
+        };
         if (by_value && key.category == NonBitsNominal && key.type_kind == builtin_string()) return unsupported_generic_type()
     } } };
     if ((!raw && facts[operand].target_presence != present_target()) || facts[operand].reservation != no_node())
@@ -16527,10 +16537,197 @@ func select_generic_mode_method(interfaces:const ModuleInterfaces in I, publishe
     return unrepresented_promise_term()
 }
 
+array ScalarGenericRanks[UInt64]:ImportedValueRank;
+array ScalarGenericFormals[UInt64]:UInt8;
+
+# A scalar family can vary its builtin input types. The generic positions and
+# their binder relationships are common to the admitted signatures.
+func scalar_generic_rank(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,
+    input:const ScalarGenericFormals in A, binders:PreparedGenericOwners in B,
+    formals:ScalarGenericFormals in F, offset:UInt64, initialize:bool) -> ImportedValueRank
+    where {const owner I, const owner A, owner B, owner F} {
+    val position <- 0:UInt64;
+    val rank <- (ExactImport:ImportedValueRank);
+    val binder_slot <- no_node();
+    val required_kind <- 0:UInt8;
+    for (row in first .. past) {
+        case rows[row:InterfaceRow].payload of {
+            RecipeParameter { val modes <-, val default_terms <-, } -> {
+                if (modes != 0:UInt8 || default_terms != 0:UInt64) return UnrepresentedImport:ImportedValueRank
+            };
+            RecipeUpperBound -> { return UnrepresentedImport:ImportedValueRank };
+            RecipeFormal { val mode <-, val owner_role <-, val raw_target <-, } -> {
+                if (position == input.size) return InapplicableImport:ImportedValueRank;
+                if (row + 1:UInt64 >= past || owner_role != no_node() || raw_target ||
+                    (mode != ValueFormal && mode != ExplicitValueFormal))
+                    return UnrepresentedImport:ImportedValueRank;
+                binder_slot <- no_node();
+                required_kind <- case rows[(row + 1:UInt64):InterfaceRow].payload of {
+                    RecipeBuiltin { val kind <-, val mode <-, } | mode == 0:UInt8 -> declared_scalar(kind);
+                    RecipeTypeParameter { val binder <-, val mode <-, } | mode == 0:UInt8 -> {
+                        binder_slot <- type_argument_ordinal(rows, first, past, binder);
+                        0:UInt8
+                    };
+                    _ -> 0:UInt8
+                };
+                if (required_kind == 0:UInt8 && binder_slot >= input.size)
+                    return UnrepresentedImport:ImportedValueRank;
+                if (initialize) { (binders[position] <- binder_slot):void };
+                if (binders[position] != binder_slot) return UnrepresentedImport:ImportedValueRank;
+                formals[offset + position] <- required_kind;
+                if (binder_slot == no_node() && input[position] != required_kind) {
+                    if (!accepts_numeric_widening(input[position], required_kind)) {
+                        (rank <- (InapplicableImport:ImportedValueRank)):void
+                    } else {
+                        if (rank == (ExactImport:ImportedValueRank)) {
+                            (rank <- (ConvertedImport:ImportedValueRank)):void
+                        }
+                    }
+                };
+                (position <- position + 1:UInt64):void
+            };
+            _ -> {}
+        }
+    };
+    return if (position == input.size) { rank } else { InapplicableImport:ImportedValueRank }
+}
+
+func more_specific_scalar_generic(formals:const ScalarGenericFormals in F,
+    left:UInt64, right:UInt64, count:UInt64) -> bool where {const owner F} {
+    val narrower <- false;
+    val source <- 0:UInt8;
+    val target <- 0:UInt8;
+    for (at in 0:UInt64 .. count) {
+        source <- formals[left + at];
+        target <- formals[right + at];
+        if (source != target) {
+            if (!accepts_numeric_widening(source, target)) return false;
+            (narrower <- true):void
+        }
+    };
+    return narrower
+}
+
+func scalar_generic_argument_count(links:const NameWork in L, first:UInt64, limit:UInt64)
+    -> UInt64 where {const owner L} {
+    val argument <- first;
+    for (count in 0:UInt64 .. limit) {
+        if (argument == no_node()) return count;
+        if (argument >= limit) return no_node();
+        (argument <- links[argument].next):void
+    };
+    return no_node()
+}
+
+func scalar_generic_method_count(rows:const ModuleInterfaces in I, published:UInt64, head:UInt64,
+    module:UInt64) -> UInt64 where {const owner I} {
+    val method <- head;
+    val next <- no_node();
+    for (count in 0:UInt64 .. published) {
+        if (method >= published || rows[method:InterfaceRow].defining_module != module) return no_node();
+        next <- case rows[method:InterfaceRow].payload of {
+            GenericCallable { val next_method <-, } -> next_method;
+            _ -> unrepresented_promise_term()
+        };
+        if (next == no_node()) return count + 1:UInt64;
+        if (next == unrepresented_promise_term()) return no_node();
+        (method <- (find_interface(rows, published, module, next)):UInt64):void
+    };
+    return no_node()
+}
+
+func select_scalar_generic_method(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    rows:const ModuleInterfaces in I, published:UInt64, head:UInt64, argument_first:UInt64,
+    at:UInt64, used:UInt64, revision:UInt64, selected:UInt64 in S) -> UInt8
+    where {const owner N, const owner L, const owner F, const owner I, owner S} {
+    val count <- scalar_generic_argument_count(links, argument_first, at);
+    if (count == no_node() || count == 0:UInt64) return wrong_argument_count();
+    val argument <- argument_first;
+    ref input = make ScalarGenericFormals(count, 0:UInt8);
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref named = make NamedArgumentSites { operand <- no_node(); label <- no_node() };
+    val actual <- no_node();
+    val kind <- 0:UInt8;
+    for (position in 0:UInt64 .. count) {
+        if (inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence)
+            return invalid_operand_tree();
+        actual <- entry.item;
+        if (actual >= at || checked_ref_argument(nodes, argument) ||
+            inspect_named_argument(nodes, revision, argument, actual, named)) return unsupported_generic_type();
+        kind <- facts[actual].kind;
+        if (!scalar_kind(kind)) return unsupported_generic_type();
+        input[position] <- kind;
+        (argument <- links[argument].next):void
+    };
+    val module <- rows[head:InterfaceRow].defining_module;
+    val count_methods <- scalar_generic_method_count(rows, published, head, module);
+    if (count_methods == no_node()) return unsupported_generic_type();
+    if (count_methods > 9223372036854775807:UInt64 / count) return operand_storage_exhausted();
+    ref ranks = make ScalarGenericRanks(count_methods, InapplicableImport:ImportedValueRank);
+    ref formals = make ScalarGenericFormals(count_methods * count, 0:UInt8);
+    ref binders = make PreparedGenericOwners(count, no_node());
+    ref signature = make GenericCallSignature {
+        count <- 0:UInt64; formal_count <- 0:UInt64; first_formal <- no_node(); second_formal <- no_node();
+        third_formal <- no_node(); here_formal <- no_node(); result <- no_node(); null_return <- no_node();
+        body <- no_node(); exit <- UnprovedMethodBody; function_form <- false
+    };
+    val method <- head;
+    val next <- no_node();
+    val span <- 0:UInt64;
+    val past <- 0:UInt64;
+    val rank <- (InapplicableImport:ImportedValueRank);
+    val first_profile <- true;
+    val parameters <- no_node();
+    val best <- no_node();
+    val goal_rank <- (InapplicableImport:ImportedValueRank);
+    for (candidate in 0:UInt64 .. count_methods) {
+        span <- rows[method:InterfaceRow].entry_count;
+        if (span >= published - method) return invalid_operand_tree();
+        past <- method + 1:UInt64 + span;
+        signature.formal_count <- 0:UInt64;
+        signature.here_formal <- no_node();
+        signature.result <- no_node();
+        signature.null_return <- no_node();
+        signature.body <- no_node();
+        if (!generic_call_signature(rows, method, past, signature) || signature.here_formal != no_node())
+            return unsupported_generic_type();
+        if (signature.formal_count == count) {
+            if (first_profile) { (parameters <- signature.count):void };
+            if (parameters != signature.count) return unsupported_generic_type();
+            rank <- scalar_generic_rank(rows, method + 1:UInt64, past, input, binders, formals,
+                candidate * count, first_profile);
+            if (rank == (UnrepresentedImport:ImportedValueRank)) return unsupported_generic_type();
+            first_profile <- false;
+            ranks[candidate] <- rank;
+            if (rank != (InapplicableImport:ImportedValueRank) &&
+                (best == no_node() || (rank == (ExactImport:ImportedValueRank) && goal_rank != rank) ||
+                 (rank == goal_rank && more_specific_scalar_generic(formals, candidate * count, best * count, count)))) {
+                best <- candidate;
+                goal_rank <- rank;
+                (selected <- method):void
+            }
+        };
+        next <- case rows[method:InterfaceRow].payload of {
+            GenericCallable { val next_method <-, } -> next_method;
+            _ -> no_node()
+        };
+        if (candidate + 1:UInt64 < count_methods) {
+            (method <- (find_interface(rows, published, module, next)):UInt64):void
+        }
+    };
+    if (best == no_node()) return if (first_profile) { wrong_argument_count() } else { wrong_operand_type() };
+    for (candidate in 0:UInt64 .. count_methods) {
+        if (candidate != best && ranks[candidate] == goal_rank &&
+            !more_specific_scalar_generic(formals, best * count, candidate * count, count))
+            return ambiguous_value_call()
+    };
+    return 0:UInt8
+}
+
 func infer_value_type_arguments(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
     interfaces:const ModuleInterfaces in I, members:ConcreteMembers in M, first:UInt64, past:UInt64,
     parameter_count:UInt64, argument_first:UInt64, at:UInt64, used:UInt64, revision:UInt64, module:UInt64,
-    retained:UInt64 in R) -> UInt8
+    scalar_family:bool, retained:UInt64 in R) -> UInt8
     where {const owner N, const owner L, const owner F, const owner I, owner M, owner R} {
     ref inferred = make TypeKeys(parameter_count, make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64
@@ -16550,7 +16747,10 @@ func infer_value_type_arguments(nodes:const ExprNodes in N, links:const NameWork
                 operand <- ordinary_argument_value(nodes, used, revision, argument);
                 if (operand >= at || !read_promise_actual(facts, operand, module, actual)) return wrong_operand_type();
                 matched <- match_promise_term(interfaces, first, past, row + 1:UInt64, members, actual, inferred, true, false, 0:UInt64);
-                if (matched == no_node()) return wrong_operand_type();
+                if (matched == no_node() && !(scalar_family && (case interfaces[(row + 1:UInt64):InterfaceRow].payload of {
+                    RecipeBuiltin { val kind <-, } -> accepts_numeric_widening(facts[operand].kind, declared_scalar(kind));
+                    _ -> false
+                }))) return wrong_operand_type();
                 if (matched == unrepresented_promise_term()) return unsupported_generic_type();
                 (argument <- links[argument].next):void
             };
@@ -16613,10 +16813,22 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
             })) { (offer_count <- no_node()):void }
     };
     ref chosen_arguments = make UInt64 { anchor.first };
+    val scalar_family <- !has_receiver && (case interfaces[header:InterfaceRow].payload of {
+        GenericCallable { val next_method <-, } -> next_method != no_node();
+        _ -> false
+    });
+    ref scalar_method = make UInt64 { header };
+    if (scalar_family) {
+        if (supplier != no_node() || invocation_argument_order(nodes, links, used, at) != FormalArgumentOrder)
+            return unsupported_generic_type();
+        val issue <- select_scalar_generic_method(nodes, links, facts, interfaces, published, header, first_argument,
+            at, used, revision, scalar_method);
+        if (issue != 0:UInt8) return issue
+    };
     val method <- if (has_receiver && bound == no_node()) {
         select_generic_mode_method(interfaces, published, header, members, anchor, type,
             offer_count, facts[first_actual].target_readonly != 0:UInt8, chosen_arguments)
-    } else { header };
+    } else { (scalar_method) };
     if (method >= unrepresented_promise_term()) return unsupported_generic_type();
     val first <- method + 1:UInt64;
     val past <- first + interfaces[method:InterfaceRow].entry_count;
@@ -16626,12 +16838,9 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     };
     if (!generic_call_signature(interfaces, method, past, signature)) return unsupported_generic_type();
     if (!has_receiver) {
-        if (bound != no_node() || supplier != no_node() || !(case interfaces[method:InterfaceRow].payload of {
-            GenericCallable { val next_method <-, } -> next_method == no_node();
-            _ -> false
-        })) return unsupported_generic_type();
+        if (bound != no_node() || supplier != no_node()) return unsupported_generic_type();
         val inference <- infer_value_type_arguments(nodes, links, facts, interfaces, members, first, past,
-            signature.count, first_argument, at, used, revision, work.module, chosen_arguments);
+            signature.count, first_argument, at, used, revision, work.module, scalar_family, chosen_arguments);
         if (inference != 0:UInt8) return inference
     };
     val argument_first <- chosen_arguments;
@@ -16676,6 +16885,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     val abrupt <- false;
     val formal <- no_node();
     val collection_formal <- no_node();
+    ref argument_widening = make UInt8 { 0:UInt8 };
     for (row in first .. past) {
         if (case interfaces[row:InterfaceRow].payload of { RecipeFormal -> true; _ -> false }) {
             if (argument == no_node()) return wrong_argument_count();
@@ -16696,14 +16906,17 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
                     (abrupt <- true):void
                 } else {
                     diagnostic <- check_generic_actual(nodes, facts, interfaces, members, owners, names[at].scope,
-                        operand, first, past, formal, argument_first, arity, published, work.module);
+                        operand, first, past, formal, argument_first, arity, published, work.module, scalar_family, argument_widening);
                     if (diagnostic != 0:UInt8) return diagnostic;
                     if (facts[operand].kind == generic_member_loan()) {
                         (facts[argument].selection <- facts[operand].selection):void
                     };
                     if (object) {
                         diagnostic <- prepare_generic_argument(facts, interfaces, argument, operand, formal);
-                        if (diagnostic != 0:UInt8) return diagnostic
+                        if (diagnostic != 0:UInt8) return diagnostic;
+                        if (argument_widening != 0:UInt8) {
+                            (facts[argument].arithmetic_argument_kind <- argument_widening):void
+                        }
                     }
                 }
             };

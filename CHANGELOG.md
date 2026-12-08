@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Select the generic manifest by shipment type
+
+<a id="k-typed-manifest-overloads-20261208"></a>
+**K-TYPED-MANIFEST-OVERLOADS-20261208.** The seed and checked booter link the [shipment report](applications/cod-booter/workloads/generic-manifest/Report.cod). Written `UInt32` and `UInt64` arguments choose the exact methods, and `UInt8` chooses the narrower applicable method. The archive alias preserves the selected static array and a different branded axis selects a different member. Crossed scalar signatures diagnose ambiguity and a Boolean shipment has no applicable method. Both failures preserve the previous outputs. The compiler builds itself on an 8 MiB stack with seed-identical C providers. The linked successor replays the shipment and its rejections, the mixed-width catalog, import depth and regional manifest. The checked profile uses typed positional inputs and shared type-parameter relationships. [Generic manifest arrays](applications/cod-booter/docs/ModuleGraph.md#returning-generic-manifest-arrays)
+
 ## 2026-12-08 — Retain the selected report in a `pure` action
 
 <a id="h-pure-reference-result-20261208"></a>
