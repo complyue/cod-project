@@ -15,6 +15,14 @@ export func adjustments(row:I, shipment:S) -> const array[Int64, I] in static wh
     return [3, -2:Int64, 2147483648]
 }
 
+export func shipment_adjustments(row:I, shipment:UInt32) -> const array[Int64, I] in static where {I} {
+    return [-2, 5]
+}
+
+export func shipment_adjustments(row:I, shipment:UInt64) -> const array[Int64, I] in static where {I} {
+    return [7, 11]
+}
+
 export func statuses(row:I, shipment:S) -> const array[String, I] in static where {I, S} {
     return ["draft", "posted", "draft", "", "post\0ed"]
 }
