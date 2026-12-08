@@ -3189,7 +3189,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val array_slot_work <- if (native) { no_node() } else { first_array_slot_work(views, used) };
     ref required = make UInt64 { no_node() };
     ref call_targets = make CallTargets(0:UInt64, make CallTarget {
-        site <- no_node(); method <- no_node(); formals <- no_node(); specificity <- 0:UInt64
+        site <- no_node(); method <- no_node(); imported <- (no_node()):InterfaceRow; formals <- no_node(); specificity <- 0:UInt64
     }) in W;
     ref operands = make OperandCheckResult {
         actor_use <- false; managed_scopes <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();

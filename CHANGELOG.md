@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Forward sheet slices through imported method groups
+
+<a id="k-imported-slice-methods-20261208"></a>
+**K-IMPORTED-SLICE-METHODS-20261208.** The sheet report now selects the two-axis and step methods through renamed re-exports. The seed and booter agree on all fifteen observations. The booter uses the defining methods' published constraints and preserves the original selector fields, shared owner, checked failure and visible family's effect requirement. Both declaration orders pick 318, 117, 201 and 0. Uncovered intersections and a missing checked catch diagnose while preserving the previous object and C provider pair. The compiler builds itself on an 8 MiB stack with seed-identical C providers. The successor repeats the sheet and shared reader reports, startup tariff and 127-edge import with preserving refusal at 128. [Linked report](applications/cod-booter/workloads/sheet-method-parameters/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#mirrored-slice-method-parameters)
+
 ## 2026-12-08 — Forward sheet slices through shared readers
 
 <a id="k-forwarded-slice-methods-20261208"></a>

@@ -1,2 +1,5 @@
 using "./Stride.cod" stride as sheet_stride;
+using "./Axes.cod" { cell_range as cell_code, step_class as step_code };
 export sheet_stride;
+export cell_code;
+export step_code;
