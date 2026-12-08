@@ -21,6 +21,8 @@ namespace cod::language {
 
 namespace seed { class BodyExtraction; }
 
+enum class HostedSelection { arguments, exit };
+
 class ModuleBinder {
 
   CheckedProgram program_;
@@ -49,6 +51,7 @@ class ModuleBinder {
     std::map<std::string, size_t> callables;
     std::map<std::string, size_t> native_operations;
     std::map<std::string, cod_lang_export_kind> intrinsic_operations;
+    std::map<std::string, HostedSelection> host_selections;
     std::set<std::string> workspace_limit_selections;
     std::map<size_t, size_t> imports;
     std::set<std::string> imported_aliases;
@@ -70,7 +73,8 @@ class ModuleBinder {
     std::map<size_t, std::set<size_t>> generic_sum_initializers;
     bool binds_other_than_enum_member(const std::string &name) const {
       return callables.contains(name) || native_operations.contains(name) || symbols.contains(name) ||
-          values.contains(name) || types.contains(name) || intrinsic_operations.contains(name) || workspace_limit_selections.contains(name);
+          values.contains(name) || types.contains(name) || intrinsic_operations.contains(name) ||
+          host_selections.contains(name) || workspace_limit_selections.contains(name);
     }
     struct Resource {
       enum class Kind { symbol, callable, type, native_operation } kind;
@@ -1756,8 +1760,8 @@ class ModuleBinder {
     if (form.symbolic || form.operation || form.explicit_captures || !form.type_parameters.empty() ||
         !form.result_owner.empty() || !form.throws_types.empty() ||
         (result != Type::boolean && result != Type::uint8 && result != Type::uint64 &&
-         result != Type::void_type && result.kind != Type::enumeration))
-      implementation_gap(form.at, "C operations outside the nonthrowing bool, UInt8, UInt64, enum or void result profile");
+         result != Type::int32 && result != Type::void_type && result.kind != Type::enumeration))
+      implementation_gap(form.at, "C operation needs a supported nonthrowing scalar or void result");
     CheckedNativeOperation native;
     native.contract.source = &form;
     native.contract.module = module_;
@@ -1855,10 +1859,23 @@ class ModuleBinder {
     std::set<std::string_view> fresh_symbols;
     for (const auto &form : forms)
       if (form->kind == Form::Kind::symbol) fresh_symbols.insert(form->name);
-    for (const auto &form : forms)
-      if (const auto dependency = source.dependencies.find(form.get()); dependency != source.dependencies.end())
-        select_module_resource(source, *form, dependency->second,
-                               program.modules[dependency->second].path, fresh_symbols);
+    for (const auto &form : forms) {
+      const auto dependency = source.dependencies.find(form.get());
+      if (dependency == source.dependencies.end()) continue;
+      if (program.bundled_os == dependency->second && form->selection == Form::Selection::named &&
+          (form->name == "argv" || form->name == "exit")) {
+        if ((form->kind != Form::Kind::using_resource && form->kind != Form::Kind::import_resource) ||
+            form->using_symbol || form->selected_members || form->exporting)
+          fail(form->at, "seed needs an ordinary named selection from os");
+        const auto selected = form->name == "argv" ? HostedSelection::arguments : HostedSelection::exit;
+        if (module_names().binds_other_than_enum_member(form->alias) ||
+            !module_names().host_selections.emplace(form->alias, selected).second)
+          fail(form->at, "duplicate host selection '" + form->alias + "'");
+        continue;
+      }
+      select_module_resource(source, *form, dependency->second,
+                             program.modules[dependency->second].path, fresh_symbols);
+    }
     for (const auto &form : forms) {
       if (form->path.starts_with("std:") && form->selection != Form::Selection::named) {
         if (form->selection == Form::Selection::defaults)
@@ -2653,6 +2670,36 @@ class ModuleBinder {
     }
   }
 
+  void register_host_command(SourceProgram &source) {
+    auto &entry = source.modules.front();
+    if (entry.path.filename() != "__main__.cod") return;
+
+    Expr body;
+    for (const auto &form : entry.forms()) {
+      if (form->kind != Form::Kind::expression) continue;
+      if (!body) {
+        body = std::make_unique<Expression>();
+        body->kind = Expression::Kind::block;
+        body->at = form->at;
+      }
+      body->children.push_back(std::move(form->body));
+    }
+    if (!body) return;
+
+    auto command = std::make_unique<Form>();
+    command->kind = Form::Kind::procedure;
+    command->at = body->at;
+    command->name = "$command";
+    command->result_type = Type{Type::void_type};
+    command->body = std::move(body);
+    const size_t entry_method = program_.methods.size();
+    auto &method = program_.methods.emplace_back();
+    method.source = command.get();
+    method.definition = entry_method;
+    method.result.type = command->result_type;
+    program_.host_command.emplace(CheckedProgram::HostCommand{std::move(command), entry_method});
+  }
+
   bool register_source_modules(const SourceProgram &source, CompilationDiagnostics &diagnostics) {
     modules_.resize(source.modules.size());
     const auto &array = intrinsic_array_family();
@@ -2912,6 +2959,7 @@ public:
                                                                     CompilationDiagnostics &diagnostics) {
     ModuleBinder binder;
     if (!binder.register_source_modules(source, diagnostics)) return {};
+    binder.register_host_command(source);
     binder.program_.nominal_defaults = std::move(binder.nominal_defaults_);
     return ModuleDeclarations{std::move(source), std::move(binder.modules_), std::move(binder.program_),
                               std::move(binder.members_), std::move(binder.interpretations_),

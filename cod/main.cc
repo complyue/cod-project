@@ -77,7 +77,7 @@ static void printUsage(const char *prog_name) {
             << "\n"
             << "Options:\n"
             << "  --check-declarations FILE  Bind module declarations and their signatures\n"
-            << "  --translate FILE    Translate a trusted CoD C-entry closure\n"
+            << "  --translate FILE    Translate a trusted CoD command or C-entry closure\n"
             << "  --parse FILE        Parse a CoD entry and its reachable source modules\n"
             << "  --project PATH      Select the source project's package root\n"
             << "  --emit-llvm FILE    Save directly emitted textual LLVM IR\n"
