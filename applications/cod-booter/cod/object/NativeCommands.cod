@@ -267,6 +267,8 @@ export func restore_manager() -> UInt8 { return 141:UInt8 }
 export func copy_bytes() -> UInt8 { return 142:UInt8 }
 export func exception_storage() -> UInt8 { return 143:UInt8 }
 export func lexical_span_width() -> UInt8 { return 144:UInt8 }
+export func stored_action_tag() -> UInt8 { return 145:UInt8 }
+export func invoke_stored_action() -> UInt8 { return 146:UInt8 }
 
 # Graph composition replaces this internal command before native emission.
 

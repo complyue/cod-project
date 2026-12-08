@@ -47,7 +47,7 @@ using "./../semantics/OperandChecking.cod" {
     prepared_product_argument, prepared_slice_product_argument, CallTargets, selected_arithmetic_call, erased_extent, fitted_extent, absent_target,
     source_array_loan, source_product_loan, source_sum_target, generic_member_loan, fixed_scalar_storage_type,
     raw_layout_use, raw_layout_alignment, raw_layout_counted, has_raw_array_layout, void_result, immutable_text_kind,
-    requires_regional_owner,
+    requires_regional_owner, action_receiver_loan, stored_action_loan,
 };
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
@@ -85,6 +85,7 @@ export data ObjectAggregateOperation =
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
     } |
     CaptureActionReceiver { input:UInt64, } |
+    InvokeStoredAction { receiver:UInt64, offset32:UInt64, offset64:UInt64, } |
     InvokeActionReceiver {
         receiver:UInt64, owner_site:UInt64, receiver32:UInt64, receiver64:UInt64,
         offset32:UInt64, offset64:UInt64, bytes:UInt64, result32:UInt64, result64:UInt64,
@@ -135,6 +136,10 @@ export data ObjectAggregateOperation =
     ProjectStoredAbstract { receiver:UInt64, offset32:UInt64, offset64:UInt64, } |
     ProjectTextField { receiver:UInt64, offset32:UInt64, offset64:UInt64, } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, offset32:UInt64, offset64:UInt64, } |
+    InitializeStoredAction {
+        operand:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, captured:bool,
+        receiver32:UInt64, receiver64:UInt64, projection32:UInt64, projection64:UInt64, bytes:UInt64,
+    } |
     InitializeTextPlace { assignment:UInt64, operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, } |
     InitializeRegionRoot {
         operand:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, next:UInt64,
@@ -486,6 +491,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             ConstructMemberFromArgument -> { (commands <- add_commands(commands, 96:UInt64)):void };
             CaptureActionReceiver -> { (commands <- add_commands(commands, 2:UInt64)):void };
             InvokeActionReceiver -> { (commands <- add_commands(commands, 48:UInt64)):void };
+            InvokeStoredAction -> { (commands <- add_commands(commands, 80:UInt64)):void };
             ConstructFreshLexicalMember { val words <-, } ->
                 (commands <- add_commands(commands, words * 3:UInt64 + 12:UInt64)):void;
             InitializeFittedMember { val count <-, } ->
@@ -509,6 +515,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             };
             InitializeStoredReference { val offset32 <-, } | offset32 != no_node() ->
                 { (commands <- add_commands(commands, 32:UInt64)):void };
+            InitializeStoredAction -> { (commands <- add_commands(commands, 96:UInt64)):void };
             ProjectStoredReference { val offset32 <-, } | offset32 != no_node() ->
                 { (commands <- add_commands(commands, 48:UInt64)):void };
             ProjectStoredAbstract -> { (commands <- add_commands(commands, 24:UInt64)):void };
@@ -776,11 +783,31 @@ func stored_extent_offset(layouts:const AggregateFacts in L, interfaces:const Mo
     return interfaces[field:InterfaceRow].object_offset
 }
 
+func prepare_stored_action_field(facts:const OperandFacts in F, members:const ConcreteMembers in M,
+    plans:ObjectAggregateSites in P, site:UInt64, operand:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64)
+    -> bool where {const owner F, const owner M, owner P} {
+    val projection <- facts[site].action_field;
+    val receiver <- facts[operand].identity;
+    if (projection >= members.field_count || receiver >= members.product_count) return false;
+    const ref product = members.products[receiver];
+    const ref field = members.fields[projection];
+    if (product.backed.size32 == 0:UInt64 || product.backed.size64 == 0:UInt64 ||
+        field.backed.size32 == 0:UInt64 || field.backed.size32 != field.backed.size64) return false;
+    plans[site] <- make InitializeStoredAction {
+        operand <- operand; next <- next; offset32 <- offset32; offset64 <- offset64;
+        captured <- facts[operand].kind == action_receiver_loan();
+        receiver32 <- product.backed.size32; receiver64 <- product.backed.size64;
+        projection32 <- field.backed.offset32; projection64 <- field.backed.offset64; bytes <- field.backed.size32
+    };
+    return true
+}
+
 func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
+    facts:const OperandFacts in F, members:const ConcreteMembers in M,
     plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64,
     root:UInt64, root_offset32:UInt64, root_offset64:UInt64, abstract_root:bool, formal_region:bool,
     size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, constructor_member:UInt64)
-    -> UInt64 where {const owner C, const owner N, owner P} {
+    -> UInt64 where {const owner C, const owner N, const owner F, const owner M, owner P} {
     if (words == 0:UInt64 || words == no_node() || size32 == 0:UInt64 || size64 == 0:UInt64 ||
         align32 == 0:UInt64 || align64 == 0:UInt64) return at;
     if (constructor_member != no_node() && (root == no_node() || first != no_node() || last != no_node())) return at;
@@ -804,9 +831,10 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
             ProductMemberInitializer { val construction <-, val operand <-, val offset <-, val target <-,
                 val offset32 <-, val offset64 <-, val scalar_bytes <-, val nullable <-, } -> {
                 if (construction != at || operand >= item || offset >= words) return item;
-                # Emitting an action requires linked method evidence in addition to the receiver locator.
-                if (target.kind == action_signature_type()) return item;
-                if (target.kind == array_type() || target.kind == record_type() || target.kind == closed_product_binding() ||
+                if (target.kind == action_signature_type()) {
+                    if (!prepare_stored_action_field(facts, members, plans, item, operand, next, offset32, offset64))
+                        return item
+                } else { if (target.kind == array_type() || target.kind == record_type() || target.kind == closed_product_binding() ||
                     target.kind == builtin_string() || nullable) {
                     (plans[item] <- make InitializeStoredReference {
                         operand <- operand; offset <- offset; next <- next; nullable <- nullable;
@@ -818,7 +846,7 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
                         operand <- operand; offset <- offset; layout <- no_node(); next <- next;
                         offset32 <- offset32; offset64 <- offset64; scalar_bytes <- scalar_bytes
                     }):void
-                }
+                } }
             };
             _ -> { return item }
         };
@@ -1607,11 +1635,13 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val fitted_member <- no_node();
     val layout_use <- 0:UInt64;
     val record_reuser <- no_node();
+    val stored_call <- no_node();
     val erase_operand <- no_node();
     val erase_stride <- 1:UInt64;
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
-        if (facts[at].action_declaration != no_node() &&
+        if (facts[at].action_declaration != no_node() && facts[at].kind != stored_action_loan() &&
+            facts[facts[at].action_declaration].kind != stored_action_loan() &&
             !prepare_action_receiver(nodes, revision, facts, layouts, members, interfaces, published, plans, at, used))
             return at;
         if (action_record_result(facts, at) &&
@@ -2013,7 +2043,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer,
                 val last <- last_initializer, val root <-, val root_offset32 <-, val root_offset64 <-,
                 val size32 <-, val align32 <-, val size64 <-, val align64 <-, val by_constructor <-, val abstract_root <-, } -> {
-                problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last, root,
+                problem <- prepare_placed_product_fields(cases, links, facts, members, plans, at, owner_site, words, first, last, root,
                     root_offset32, root_offset64, abstract_root, requires_regional_owner(facts, owner_site),
                     size32, align32, size64, align64,
                     if (by_constructor) { constructor_base + facts[at].identity } else { no_node() });
@@ -2022,7 +2052,11 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             ProductMemberField { val receiver <-, val owner_site <-, val offset <-, val value_type <-,
                 val offset32 <-, val offset64 <-, val scalar_bytes <-, } -> {
                 if (offset == no_node()) return at;
-                if (value_type.kind == array_type()) {
+                if (value_type.kind == action_signature_type()) {
+                    stored_call <- facts[at].action_declaration;
+                    if (stored_call <= at || stored_call >= used || facts[stored_call].action_declaration != at) return at;
+                    (plans[stored_call] <- make InvokeStoredAction { receiver <- receiver; offset32 <- offset32; offset64 <- offset64 }):void
+                } else { if (value_type.kind == array_type()) {
                     (plans[at] <- make ProjectStoredReference {
                         receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false;
                         offset32 <- offset32; offset64 <- offset64; extent32 <- 16:UInt64; extent64 <- 16:UInt64
@@ -2033,7 +2067,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                         receiver <- receiver; offset <- offset; offset32 <- offset32; offset64 <- offset64;
                         scalar_bytes <- scalar_bytes
                     }):void
-                }
+                } }
             };
             ProductMemberInlineField { val receiver <-, val offset <-, val offset32 <-, val offset64 <-, } -> {
                 if (offset == no_node()) return at;

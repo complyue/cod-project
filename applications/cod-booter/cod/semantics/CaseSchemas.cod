@@ -2586,6 +2586,7 @@ func member_field_kind(arrays:const ArrayMembers in M, member_fields:const Membe
     val category <- member_fields[field].target.category;
     val kind <- member_fields[field].target.type_kind;
     val mode <- member_fields[field].mode;
+    if (kind == action_signature_type()) return kind;
     if (mode == ValueFormal || mode == ExplicitValueFormal) {
         if (category == ScalarType && (kind == builtin_u64() || kind == builtin_u8() || kind == builtin_bool()))
             return kind;
@@ -4447,7 +4448,6 @@ func remember_product_member_initializer(facts:ConstructorCaseFacts in F, fields
 func placed_member_initializer_kind(arrays:const ArrayMembers in M, fields:const MemberFields in M, site:UInt64)
     -> UInt8 where {const owner M} {
     const ref field = fields[site];
-    if (field.target.type_kind == action_signature_type()) return action_signature_type();
     if (field.mode == ReferenceFormal && field.target.type_kind == builtin_string() && field.readonly) return builtin_string();
     if (field.mode == PointerFormal && field.target.category == ConcreteProductType && !field.raw_target && !field.readonly)
         return closed_product_binding();
