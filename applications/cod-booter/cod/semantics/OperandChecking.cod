@@ -5038,6 +5038,11 @@ func record_region_consumption(names:const NameBindings in B, facts:OperandFacts
     return 0:UInt8
 }
 
+func selector_argument_owner(facts:const OperandFacts in F, operand:UInt64, lexical:UInt64) -> UInt64
+    where {const owner F} {
+    return if (facts[operand].owner == no_node()) { lexical } else { (facts[operand].owner) }
+}
+
 func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, links:const NameWork in L,
     facts:OperandFacts in F, owners:CallOwners in O, cases:const ConstructorCaseFacts in C,
@@ -5052,8 +5057,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         val selector_issue <- check_argument_operand(nodes, facts, argument, kind, local_place(), no_node(), 0:UInt64,
             facts[formal].target_readonly, false, used, revision);
         if (selector_issue != 0:UInt8 || !owner_parameter(nodes, facts[formal].owner)) return selector_issue;
-        val selector_owner <- if (facts[operand].owner != no_node()) { (facts[operand].owner) }
-            else { (names[invocation].scope) };
+        val selector_owner <- selector_argument_owner(facts, operand, names[invocation].scope);
         return record_owner_argument(nodes, facts, owners, formal, selector_owner, argument, invocation)
     };
     if (operand < used && facts[operand].kind == unresolved_array_literal()) {
@@ -5909,14 +5913,14 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
 }
 
 func source_value_family(nodes:const ExprNodes in N, names:const NameBindings in B,
-    links:const NameWork in L, selected:const SelectedExports in E, head:UInt64, local:bool,
+    links:const NameWork in L, selected:const SelectedExports in E, head:UInt64,
     used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner L, const owner E} {
     val member <- head;
     val mirrored <- false;
     val declares_failure <- false;
     ref failure = make bool { false };
     for (unused in 0:UInt64 .. used) {
-        if (member == no_node()) return !declares_failure || (local && mirrored);
+        if (member == no_node()) return !declares_failure || mirrored;
         if (!source_value_signature(nodes, names, links, selected, member, used, revision, failure)) return false;
         mirrored <- mirrored || links[member].mirrored_formals;
         declares_failure <- declares_failure || failure;
@@ -6112,7 +6116,7 @@ export func check_source_value_families(source:const SourceBytes in S, nodes:con
         if (names[head].kind == callable_binding() && names[head].declaration == head &&
             (links[head].next_method != no_node() || links[head].mirrored_formals) && links[head].arithmetic_method == 0:UInt8 &&
             !transfer_name(source, nodes, definition_name(nodes, revision, used, head)) &&
-            source_value_family(nodes, names, links, selected, head, true, used, revision)) {
+            source_value_family(nodes, names, links, selected, head, used, revision)) {
             if (!collect_source_value_signatures(nodes, names, links, selected, views, cases, facts, head,
                 used, revision, report)) return false;
             if (!check_value_family(nodes, links, facts, head, used, revision, false, false, views, report)) return false
@@ -7809,6 +7813,10 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
         } };
         witness <- links[argument].imported_owner_argument;
         if (witness != no_node()) {
+            if (selector_abstraction(expected)) {
+                facts[argument].owner <- selector_argument_owner(facts, value, names[at].scope);
+                {}
+            };
             actual <- facts[argument].owner;
             if (slot_call && (actual >= used || facts[argument].reservation != no_node())) return unproved_owner();
             diagnostic <- check_owner_access(nodes, actual, links[argument].imported_owner_readonly == 0:UInt8);
@@ -9334,7 +9342,7 @@ func mark_named_value_exports(nodes:const ExprNodes in N, names:const NameBindin
             };
             # Partially represented fixed imports use the ordinary family.
             # Complete named predecessors keep their existing call contract.
-            general <- represented && !complete && source_value_family(nodes, names, links, selected, head, false, used, revision);
+            general <- represented && !complete && source_value_family(nodes, names, links, selected, head, used, revision);
             if (general) {
                 method <- head;
                 for (unused in 0:UInt64 .. count) {
@@ -9826,7 +9834,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     };
     if (header_index < interface_count && contracts[header].interface_kind == ordinary_value_family_interface()) {
         val family_count <- contracts[header].entry_count;
-        if (obligation || family_count == 0:UInt64 || family_count >= interface_count - header_index ||
+        if (family_count == 0:UInt64 || family_count >= interface_count - header_index ||
             contracts[header].membership != FixedMethods ||
             !direct_source_using(nodes, selection, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
@@ -9846,18 +9854,28 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (!family_matched) return operand_problem(report, at, unproved_call_target());
         val family_method <- family_first;
         val family_arity <- 0:UInt64;
+        val method <- (no_node()):InterfaceRow;
+        val declares_failure <- false;
         for (family_row in family_first .. family_past) {
             if (family_row == family_method) {
-                (family_arity <- contracts[family_method:InterfaceRow].entry_count):void;
-                if (family_arity >= family_past - family_method || contracts[family_method:InterfaceRow].interface_kind != callable_binding() ||
-                    contracts[family_method:InterfaceRow].defining_module != origin_module ||
+                method <- family_method:InterfaceRow;
+                family_arity <- contracts[method].entry_count;
+                if (family_arity >= family_past - family_method || contracts[method].interface_kind != callable_binding() ||
+                    contracts[method].defining_module != origin_module ||
                     (!source_only && !contains_checked_object_function(visits, visit_count, origin_module,
-                        contracts[family_method:InterfaceRow].declaration, contracts[family_method:InterfaceRow].native_function)))
+                        contracts[method].declaration, contracts[method].native_function)))
                     return operand_problem(report, at, unproved_call_target());
+                if (contracts[method].failure_identity != no_node()) {
+                    if (!valid_imported_failure(contracts, interface_count, catalog, contracts[method].failure_module,
+                        contracts[method].failure_identity, contracts[method].failure_checked))
+                        return operand_problem(report, at, unsupported_imported_call());
+                    (declares_failure <- true):void
+                };
                 (family_method <- family_method + 1:UInt64 + family_arity):void
             }
         };
-        if (family_method != family_past) return operand_problem(report, at, unproved_call_target());
+        if (family_method != family_past || (obligation && !declares_failure))
+            return operand_problem(report, at, unproved_call_target());
         if (!prepare_imported_value_actuals(nodes, links, call.arguments, used, revision))
             return operand_problem(report, at, invalid_operand_tree());
         supplied[at] <- make ImportedOrdinaryValueCall {
@@ -10703,8 +10721,15 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
     ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     val shape <- inspect_formal(nodes, revision, used, formal, syntax);
     if (shape != OrdinaryFormal && shape != MirroredSliceFormalSyntax) return false;
-    if (selector_abstraction(kind) && mode == local_place() && syntax.mode == ValueFormal &&
-        !owner_parameter(nodes, facts[formal].owner) && allow_closed_member) return true;
+    if (selector_abstraction(kind) && mode == local_place() && allow_closed_member) {
+        val owner_site <- facts[formal].owner;
+        return if (owner_parameter(nodes, owner_site)) {
+            (syntax.mode == ValueFormal || syntax.mode == ReferenceFormal) &&
+                facts[formal].target_readonly != 0:UInt8 &&
+                owner_constraint_syntax(nodes, owner_site) == ReadonlyOwnerConstraint &&
+                facts[owner_site].owner_requirement == (NoOwnerRequirement:OwnerRequirement) && !requires_regional_owner(facts, owner_site)
+        } else { syntax.mode == ValueFormal }
+    };
     if (mode == local_place())
         return (scalar_kind(kind) || (selector_abstraction(kind) && facts[formal].selector_projection_call < used)) &&
             (syntax.mode == ValueFormal || syntax.mode == ExplicitValueFormal);
@@ -11453,7 +11478,8 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
             !callable_formals(nodes, revision, used, method, first) ||
             !supported_value_method(nodes, links, facts, method, first, used, revision) ||
             !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
-            failure != no_node()) return start;
+            (failure != no_node() && (failure >= used || facts[failure].kind != exception_type() ||
+                facts[failure].identity == no_node()))) return start;
         kind <- facts[method].kind;
         arity <- callable_interface_arity(nodes, links, facts, method, first, used, revision, false, true);
         if (arity == no_node()) return start;
@@ -11464,7 +11490,11 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
             (CheckedFunction:InterfaceCallableKind)
         } else { (CheckedProcedure:InterfaceCallableKind) };
         rows[header].membership <- FixedMethods;
-        rows[header].failure_identity <- no_node();
+        rows[header].failure_identity <- if (failure == no_node()) { no_node() } else { (facts[failure].identity) };
+        if (failure != no_node()) {
+            rows[header].failure_module <- facts[failure].identity_module;
+            (rows[header].failure_checked <- facts[failure].checked_exception):void
+        };
         if (placed_word_loan(facts, method)) {
             rows[header].storage_locator <- true;
             rows[header].owner_role <- first_owner_parameter(links, facts, first, facts[method].owner, arity);
@@ -11657,6 +11687,7 @@ export func append_callable_interfaces(source:const SourceBytes in S, lines:cons
     val ordinary <- false;
     val loan_result <- false;
     val sum_value <- false;
+    val family <- (no_node()):InterfaceRow;
     ref first = make UInt64 { no_node() };
     ref failure = make UInt64 { no_node() };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
@@ -11686,6 +11717,11 @@ export func append_callable_interfaces(source:const SourceBytes in S, lines:cons
             facts[at].reception == independent_value() && needs_body_check(demand, at) &&
             publishes_ordinary_call(exports, export_count, module_id, at, false);
         checked_loan <- placement || readonly_product || (source_only && selector_projection) || sum_value;
+        if (ordinary && !checked_loans_only && links[at].next_method != no_node()) {
+            family <- find_interface(contracts, count, module_id, at);
+            if (family != (no_node()):InterfaceRow &&
+                contracts[family].interface_kind == ordinary_value_family_interface()) { (ordinary <- false):void }
+        };
         if (ordinary && checked_loan == checked_loans_only &&
             (checked_loan || selector_projection || !source_only || links[at].published_extent_function ||
              ((!product_only || links[at].value_product_signature) &&
@@ -11966,7 +12002,7 @@ func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork
         publish_nominal_identity(facts, formal, module_id, row);
         return
     };
-    if (row.native_reception == local_place()) {
+    if (row.native_reception == local_place() && !selector_abstraction(row.value_kind)) {
         if (row.value_kind == scalar_enum() || brand_type(row.value_kind)) {
             publish_nominal_identity(facts, formal, module_id, row)
         };
