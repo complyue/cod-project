@@ -1,5 +1,7 @@
 # Module worlds and flat TLS bindings
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/ModuleWorlds.md). This copy preserves the bootstrap references that use this path.
+
 Design revision: 119 · Recorded: 2026-12-04 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority

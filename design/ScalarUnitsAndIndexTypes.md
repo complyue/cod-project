@@ -1,5 +1,7 @@
 # Scalar units, strict brands and array index domains
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/ScalarUnitsAndIndexTypes.md). This copy preserves the bootstrap references that use this path.
+
 Discussion revision: 51 · Recorded: 2026-12-04 · Status: alternatives under discussion.
 
 ## Design authority

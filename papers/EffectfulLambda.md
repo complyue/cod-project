@@ -1,5 +1,7 @@
 # Effectful Lambda — The Ultimate Trivially Composable Monad Library
 
+The maintained edition and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/blob/main/papers/EffectfulLambda.md). This copy preserves the original references.
+
 ## Abstract
 
 How much must the author of an effectful computation implement before other modules can compose it? We propose a CoD library in which authors define their operations and declare their effects, and one library definition supplies monadic sequencing for compatible actions. In the role of Haskell’s `m a`, the type `action[-> A] throwing X from F in O` identifies the normal result, the checked exceptions, the dynamic bindings required on invocation, and the owner of the callable receiver. A composite stores its operands as action fields and combines their invocation requirements by set union. We derive the unit and associativity laws when the compared computations have the same observable preparation and allocation behavior. A finite owner budget supplies a counterexample to unrestricted substitution. A fixed-answer model of delimited control identifies the additional information needed to invoke a captured continuation. The proposed action syntax still awaits compiler support.

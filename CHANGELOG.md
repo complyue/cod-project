@@ -5,6 +5,11 @@
 <a id="k-booter-tariff-replay-20261208"></a>
 **K-BOOTER-TARIFF-REPLAY-20261208.** The checked booter runs the written tariff with `effect proc`, `perform`, and `behave`. The command captures rate 10, changes the current rate to 20, and observes both values. Nested installation captures 20 and restores the outer selection on normal exit. When the handler throws during replay, its caller sees the current rate 31 in the catch before unwinding to the outer quote. The seed and checked booter agree on the renamed re-export. Missing captured scalars, including those required only by an unselected overload, fail at installation and preserve the existing object and both provider files. The checked compiler builds itself on an 8 MiB stack with byte-identical seed and booter C providers. The linked successor repeats the replay, the fixed startup tariff and the 127-edge import result. Depth rejection and missing capture preserve previous artifacts. [Linked replay](applications/cod-booter/workloads/startup-tariff/replay/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#entry-module-postpon-blocks)
 
+## 2026-12-08 — Publish the language design and four research repositories
+
+<a id="h-public-repository-split-20261208"></a>
+**H-PUBLIC-REPOSITORY-SPLIT-20261208.** The project user selected public derived repositories by default, human decisions in issues and PRs, and a local primary `main` tracking `origin/main` for each. The baseline was extracted from `697bac080f188be84b70c056bdab7f59954ba25f`. The language contracts and glossary are in [cod-lang](https://github.com/e-wrks/cod-lang/pull/2). Papers and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/pull/2), [eps](https://github.com/e-wrks/eps/pull/2), [cod-mem-mgmt](https://github.com/e-wrks/cod-mem-mgmt/pull/2), and [dsds](https://github.com/e-wrks/dsds/pull/2). The planned `cod-seed` has `seed/` and `booter/` stages and will publish milestone releases. The planned `cod-mate` owns `codup`, the language server and editor integrations. The planned `cod` owns `codp`, `cod`, `cfe` and `ffe`. [Tool ownership](https://github.com/e-wrks/cod-lang/issues/3) · [Formatter](https://github.com/e-wrks/cod-lang/pull/5)
+
 ## 2026-12-08 — Select the fixed tariff procedure before startup
 
 <a id="k-booter-tariff-startup-20261208"></a>

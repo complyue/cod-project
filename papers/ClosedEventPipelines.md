@@ -2,6 +2,8 @@
 
 # Closed Event Pipelines — Typed Feedback and Nonlocal Return
 
+The maintained edition and companion sources are in [eps](https://github.com/e-wrks/eps/blob/main/papers/ClosedEventPipelines.md). This copy preserves the original references.
+
 ## Abstract
 
 Which parts of a synchronous traversal belong in the type of a pipeline stage? We compare two higher-kinded signatures. One abstracts over the family that carries the items. The other also exposes the reply expected by the producer for each offer. The latter lets a checker distinguish a traversal that requires Boolean feedback from one that expects none. Both signatures leave behavioral choices to the stage implementation, including what reply to give for a filtered item. We compare factored stages with explicit loops, observing each offer, its reply, nonlocal return and cleanup. The comparison identifies the guarantees a caller needs to substitute one implementation for another, and the point at which asynchronous delivery ends the synchronous protocol.

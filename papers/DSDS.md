@@ -1,5 +1,7 @@
 # Domain-Specific Database Solutions in CoD — Direct Access and Native DML with DBMR
 
+The maintained edition and companion sources are in [dsds](https://github.com/e-wrks/dsds/blob/main/papers/DSDS.md). This copy preserves the original references.
+
 *Working paper, draft 5. The proposed server interface and DML service are research directions. The [application guide](../docs/BuildingADatabaseServiceInCoD.md) works through the reservation. [Design authority and scope](../design/DesignAuthorityRegistry.md#d-dbmr-service-research).*
 
 ## Abstract

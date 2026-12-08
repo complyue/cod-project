@@ -2,6 +2,8 @@
 
 # Composing Operations with Different Lifetimes — Scoped Callbacks and Region-Owned Plans
 
+The maintained edition and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/blob/main/papers/ComposingAcrossLifetimes.md). This copy preserves the original references.
+
 **Working paper · opening draft.** The [companion developer guide](../docs/BuildingReusableDomainOperations.md) turns the argument into API and code-review decisions.
 
 ## Abstract

@@ -1,5 +1,7 @@
 # CoD working papers
 
+The maintained papers and their companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects), [eps](https://github.com/e-wrks/eps), [cod-mem-mgmt](https://github.com/e-wrks/cod-mem-mgmt), and [dsds](https://github.com/e-wrks/dsds). The inventory below preserves links used by the bootstrap and earlier research.
+
 These working papers investigate the design of CoD. The table pairs each language question with a case that distinguishes alternative answers. The [design registry](../design/DesignAuthorityRegistry.md) records settled language contracts, and the [design topics](../docs/DesignTopics.md) track open decisions. Terms such as DCG, DBMR and HLVM appear in the [CoD glossary](../docs/CoDGlossary.md#regions-and-graphs).
 
 ## Writing abstracts and conclusions

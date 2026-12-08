@@ -1,5 +1,7 @@
 # Numeric literals and module defaults
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/NumericLiterals.md). This copy preserves the bootstrap references that use this path.
+
 ## Design authority
 
 Revision 6, 2026-12-03. Under [P-855](DesignAuthorityRegistry.md#p-855) a literal acquires a numeric brand only through its explicit postfix type. Under [P-854](DesignAuthorityRegistry.md#p-854), [array literals](CollectionsAndBuiltinContainers.md#static-array-literals) apply the ordered written-site defaults to their common element type. R5/P-782/P-783 is **continued** for builtin matching, inference before defaults, signed-literal grouping and explicit enum decoding. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)

@@ -1,5 +1,7 @@
 # Parser combinator lib support
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/ParserCombinatorLibSupport.md). This copy preserves the bootstrap references that use this path.
+
 Research WIP · revision 10 · 2026-12-08
 
 Can a reusable grammar be ordinary CoD data, while an effectful call on each rule delivers one of Megaparsec's four outcomes to its caller? The first workload is an expression grammar whose next production depends on an operator it just read. The same grammar must parse two source files into independently owned syntax trees. A second workload recovers two malformed declarations and still parses the following statement.

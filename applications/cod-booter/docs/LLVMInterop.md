@@ -1,5 +1,7 @@
 # Native C providers, LLVM bindings and scoped cleanup
 
+The [shared C interop contract](https://github.com/e-wrks/cod-lang/blob/main/design/NativeInterop.md) covers typed loans, owner-relative locations and native handles. This document also describes their bootstrap implementation.
+
 Revision 44 · 2026-12-04 · Confirmed for the first booter: synchronous calls, scoped native handles, LLVM session ownership, C declaration direction, typed `SourceRevision` failure generation and declared owner CTypes for borrowed handles.
 
 ## Design authority

@@ -1,5 +1,7 @@
 # Reuse implementation and practical validation plan
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/ReuseImplementationPlan.md). This copy preserves the bootstrap references that use this path.
+
 Plan revision: 22 · Recorded: 2026-12-06 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority

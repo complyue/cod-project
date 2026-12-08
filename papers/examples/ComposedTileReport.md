@@ -2,6 +2,8 @@
 
 # Composing three states and five writers in a tile inspector
 
+The maintained edition and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/blob/main/papers/examples/ComposedTileReport.md). This copy preserves the original references.
+
 The [CoD inspector](#cod) and the [Haskell inspector with `Ports m`](#haskell-with-named-operations)
 request the same eight operations. Their implementations below show where the state lives
 and which two journal destinations staging redirects. The [application comparison](#application-end-in-cod-and-haskell)

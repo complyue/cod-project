@@ -1,5 +1,7 @@
 # UTF-8 strings and C string arguments
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/Utf8Strings.md). This copy preserves the bootstrap references that use this path.
+
 Design revision 10 · 2026-12-08 · Qualified for UTF-8 text, owner-bound ADT fields and the first synchronous native argument profile.
 
 ## Design authority

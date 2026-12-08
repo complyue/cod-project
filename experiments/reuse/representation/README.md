@@ -1,5 +1,7 @@
 # Reuse stage 2 native representation model
 
+The maintained edition and companion sources are in [cod-mem-mgmt](https://github.com/e-wrks/cod-mem-mgmt/blob/main/experiments/reuse/representation/README.md). This copy preserves the original references.
+
 The GCC optimized and ASan/UBSan executions passed on x86-64 Linux. This model uses the existing native region layout and address helpers on a 4 KiB owner image. The image holds root locators, two managers, their descriptor storage and the supplied payloads. The two managers hold links and extents relative to the image. The only absolute backing address is in the live native storage controller, which is recreated when the model moves. [Stage 2 contract](https://github.com/complyue/cod-project/blob/500c78765e3db06b86af28e3e1b73d01e6984a29/design/ReuseImplementationPlan.md#2-validate-the-cod-adaptation-and-external-offers) · [Native region helpers](https://github.com/complyue/cod-project/blob/500c78765e3db06b86af28e3e1b73d01e6984a29/include/cod_region_storage.h#L62-L100)
 
 ## External offers and bounded construction

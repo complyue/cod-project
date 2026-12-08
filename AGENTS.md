@@ -79,6 +79,8 @@ Implement a well-founded, maintainable improvement once its scope is cleared. Co
 
 ## Design Authority and Value Lineage
 
+Make shared language changes in [e-wrks/cod-lang](https://github.com/e-wrks/cod-lang). The design copies here preserve bootstrap citations. This repository’s authority rules below govern its own decisions. Each derived repository uses its issues and PRs for new user decisions. See the [repository map](applications/cod-booter/README.md#next-stage-repositories-and-native-runtime).
+
 The [charter](design/RegionalSemanticPlatformCharter.md) governs design. The [registry](design/DesignAuthorityRegistry.md) owns qualified scope and its [decision evidence](CHANGELOG.md). Within an existing contract, read its scope, registry entry and necessary dependencies. Check for stale evidence, invalidation, conflicts or uncovered requirements. Repository, authorization and safety rules still apply.
 
 Before changing a design, read the governing charter clauses, original human evidence, registry and parent contracts. A change to behavior, tests, defaults or interfaces that alters the contract is a design change. New propositions, value relationships and substantive changes require human confirmation, as do changes to charter goals, principles or approval rules. Seek existing evidence first. Mark unresolved scope `pending-human` or `needs-reconfirmation` and wait for the decision on that scope.

@@ -1,5 +1,7 @@
 # Callable result-type inference
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/CallableResultInference.md). This copy preserves the bootstrap references that use this path.
+
 Design revision: 17 · Recorded: 2026-12-01 · Status: scoped result-inference contract with unique least common results.
 
 ## Design authority

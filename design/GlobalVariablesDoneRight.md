@@ -1,5 +1,7 @@
 # Global Variables Done Right: Module Worlds and TLS Bindings
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/GlobalVariablesDoneRight.md). This copy preserves the bootstrap references that use this path.
+
 *显式组合，动态上下文 · Explicit composition and dynamic context*
 
 Design revision 41 · 2026-11-30

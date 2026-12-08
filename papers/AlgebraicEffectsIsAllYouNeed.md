@@ -3,6 +3,8 @@
 
 # Algebraic Effects Is All You Need
 
+The maintained edition and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/blob/main/papers/AlgebraicEffectsIsAllYouNeed.md). This copy preserves the original references.
+
 **Software Defined HLVMs**
 
 ## Abstract
