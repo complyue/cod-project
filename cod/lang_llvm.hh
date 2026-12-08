@@ -8441,7 +8441,7 @@ public:
         if (input.graph_record) {
           regional(input.type.identity);
           for (const auto &field : program_->schemas.at(input.type.identity).fields)
-            if (field.storage != PlaceKind::value) regional(field.type.identity);
+            if (field.stores_target() && field.type.kind == Type::product) regional(field.type.identity);
         } else direct(input.type);
       }
     }

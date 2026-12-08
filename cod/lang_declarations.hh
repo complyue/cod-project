@@ -1608,13 +1608,18 @@ class ModuleBinder {
       return cod_provider_member_name(field.source->name.c_str());
     });
   }
-  bool native_graph_record(const Type &type, const Location &at) const {
+  bool native_graph_record(const Type &type, bool read_only, const Location &at) const {
     const auto &schema = product_schema(type, at);
     return !schema.owner_root_schema &&
         std::ranges::any_of(schema.fields, &CheckedSchema::Field::stores_target) &&
         std::ranges::all_of(schema.fields, [&](const auto &field) {
           if (!cod_provider_member_name(field.source->name.c_str())) return false;
           if (field.storage == PlaceKind::value) return field.type == Type::uint64;
+          if (field.type.kind == Type::array) {
+            const auto &array = program_.arrays.at(field.type.identity);
+            return read_only && field.storage == PlaceKind::reference && !field.source->raw_target &&
+                   array.index == Type::uint64 && array.element == Type::uint64;
+          }
           if (!native_record_layout(field.type, at)) return false;
           return std::ranges::all_of(program_.schemas.at(field.type.identity).fields,
               [](const auto &child) { return child.type == Type::uint64; });
@@ -1652,7 +1657,7 @@ class ModuleBinder {
       const bool view = readonly_views && parameter.declaration_kind == "ref" &&
           (type.kind == Type::array || type.kind == Type::product || (first_operand && type == Type::uint8));
       const bool graph_record = view && first_operand &&
-          type.kind == Type::product && native_graph_record(type, parameter.at);
+          type.kind == Type::product && native_graph_record(type, parameter.read_only, parameter.at);
       const bool text = text_type(type) && (form.body || readonly_views);
       if (retained_parent == inputs.size()) {
         if (type.kind != Type::c_type_marker) fail(parameter.at, "C constructor parent requires a 'handle type' name");

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Read selected catalog rows from C
+
+<a id="k-c-saved-catalog-rows-20261207"></a>
+**K-C-SAVED-CATALOG-ROWS-20261207.** The seed and checked booter generate the same readonly array view for a required named `UInt64` array member of a readonly catalog row. C selects the rows in the private builder, reopened catalog, and live RAM catalog through one interface. The linked report retains the original selection across a real move and field rebind, and a fresh getter sees the replacement. Both mixed-width orders pass, including a present empty array at the backing end, refused growth, and cleanup during outward completion. The imported row and array produce the same provider pair. [Typed C views](applications/cod-booter/docs/LLVMInterop.md#typed-c-views-and-independent-values)
+
 ## 2026-12-07 — Link the checked booter with its own generated C providers
 
 <a id="k-booter-self-provider-build-20261207"></a>
