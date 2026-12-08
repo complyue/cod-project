@@ -1632,7 +1632,9 @@ class BodyExtraction {
       // A lexical capture can supply a capability for the owner already
       // associated with a readonly reception. Receiving the loan alone cannot.
       const auto facts = owner_facts(provider);
-      if (outline.here && !native_loan && facts.owner_placement(actual) == OwnerPlacement::region)
+      const auto placement = facts.owner_placement(actual);
+      if (outline.here && !native_loan &&
+          (placement == OwnerPlacement::region || placement == OwnerPlacement::lexical))
         if (const auto allocator = facts.allocator_for(actual)) {
           outline.owner_parameters.at(role).read_only = false;
           outline.allocators.try_emplace(role, *allocator);
@@ -3383,8 +3385,12 @@ class BodyExtraction {
         const auto owner = owners.find(roles.front() - 1);
         expect(owner != owners.end(), expr.at, "native here loan needs the prepared actual owner");
         const std::optional actual_owner{owner->second};
-        if (native.returns_managed_array && owner_placement(*actual_owner) != OwnerPlacement::region)
-          implementation_gap(expr.at, "native here managed offer outside an ordinary region");
+        if (native.returns_managed_array) {
+          const auto placement = owner_placement(*actual_owner);
+          if (placement != OwnerPlacement::region &&
+              !(placement == OwnerPlacement::lexical && site->kind == Kind::here_body))
+            implementation_gap(expr.at, "native here managed offer without a represented backing");
+        }
         if (site->kind != Kind::here_body) {
           if (!forwarded) forwarded = forwarded_here(*site);
           check_here_forwarding(*site, *forwarded, contract, std::span(&actual_owner, 1), {});

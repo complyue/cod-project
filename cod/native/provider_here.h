@@ -210,7 +210,8 @@ static inline void cod_provider_write_here(cod_provider_text *header, cod_provid
         else cod_provider_check_outbound_view(stubs, name, count + i, i);
     }
     if (managed)
-        cod_provider_print(stubs, "    if (arg0->storage != COD_NATIVE_STORAGE_REGION) return COD_NATIVE_BOUNDARY_ERROR;\n");
+        cod_provider_print(stubs, "    if (arg0->storage != COD_NATIVE_STORAGE_REGION && arg0->storage != COD_NATIVE_STORAGE_LEXICAL)"
+            " return COD_NATIVE_BOUNDARY_ERROR;\n");
     cod_provider_print(stubs,
         "    cod_native_%s_state state = {*handle, body, context, COD_NATIVE_HERE_VALUE%s};\n"
         "    %s result = 0;\n"

@@ -5,11 +5,10 @@ using "./../semantics/OperandChecking.cod" {
     discarded_result_mode,
     OperandFacts, is_statement_operand, scalar_kind, source_array_loan, source_product_loan, product_kind, borrowed_ref, independent_value,
     present_target, absent_target, never_result, local_place, scalar_u8, array_slot_alias, array_slot_loan, outbound_array_loan,
-    OwnerRequirement { ManagedAllocator, LexicalAllocator }, requires_regional_owner, owner_parameter,
+    OwnerRequirement { ManagedAllocator, LexicalAllocator }, native_callback_lexical_owner,
 };
 using "./../syntax/ParserStorage.cod" {
-    ExprNodes, AstRow, no_node, name_syntax, NameSyntax { OrdinaryName }, region_holder_access,
-    RegionHolderAccess { NotRegionHolder },
+    ExprNodes, AstRow, no_node, name_syntax, NameSyntax { OrdinaryName },
     AstSlot { Occupied },
     ExprPayload { ModuleItem, Publication, DefaultPublicSet },
     inspect_callable, CallableSites, CallableSyntax { CEntry, ModuleCallable },
@@ -238,15 +237,12 @@ export func prepare_callback_spans(nodes:const ExprNodes in N, tree:const ParseR
             PreparedNativeOperand { val call <- call_site, val intrinsic <- intrinsic_handle, val regional_record <-, } |
                 !intrinsic && call < spans.size && (case views[call] of { PreparedObjectNativeHere -> true; _ -> false }) -> {
                 owner_site <- facts[at].owner;
-                if (owner_site < spans.size && !owner_parameter(nodes, owner_site) &&
-                    region_holder_access(nodes, owner_site) == NotRegionHolder &&
-                    !requires_regional_owner(facts, owner_site) &&
-                    (facts[at].kind == source_array_loan() || facts[at].kind == scalar_u8() ||
-                     (regional_record && facts[at].kind == source_product_loan())) &&
+                if (native_callback_lexical_owner(nodes, facts, owner_site) && !spans[owner_site].callback &&
                     facts[owner_site].owner_chain != no_node() &&
                     (facts[owner_site].owner_requirement == ManagedAllocator ||
                      facts[owner_site].owner_requirement == LexicalAllocator) &&
-                    !spans[owner_site].callback) {
+                    (facts[at].kind == source_array_loan() || facts[at].kind == scalar_u8() ||
+                     (regional_record && facts[at].kind == source_product_loan()))) {
                     spans[owner_site].callback <- true;
                     (owners <- owners + 1:UInt64):void
                 }
