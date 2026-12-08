@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Forward a list of sheet axes through ordinary calls
+
+<a id="k-sheet-axis-packs-20261208"></a>
+**K-SHEET-AXIS-PACKS-20261208.** The seed and checked booter run the fixed and expanded sheet calls through renamed imports. The fixed call reads 318. Forwarding the Slice pack reads 218 from the original SheetRow endpoint and signed step. By-value UInt64 packs preserve the opening-bid array and snapshot each expansion before subsequent operands. Both compilers use the variadic method when fixed operand types do not fit and reject ambiguous fixed methods or a second distinct variadic method. Refusal and deferred reads preserve preparation and cleanup order. Rejection preserves the existing object and generated C pair. The booter rebuilds itself on an 8 MiB stack with seed-identical C providers. Its successor repeats the sheet report under both bounds settings, the bid and cleanup controls, the startup tariff and the 127-edge import with preserving refusal at 128. [Linked report](applications/cod-booter/workloads/sheet-method-parameters/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#mirrored-slice-method-parameters)
+
 ## 2026-12-08 — Forward sheet slices through imported method groups
 
 <a id="k-imported-slice-methods-20261208"></a>
