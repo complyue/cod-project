@@ -587,6 +587,7 @@ struct Parameter {
   CallerPlace caller_place = CallerPlace::none;
   std::optional<Location> not_init_ref = {};
   bool raw_target = false;
+  std::shared_ptr<const Expression> mirrored_slice = {};
   bool selects_caller_place() const { return caller_place != CallerPlace::none; }
   bool selects_caller_ref_slot() const { return caller_place == CallerPlace::reference_slot; }
   bool initializes_caller_place() const { return caller_place == CallerPlace::initializing; }
@@ -737,6 +738,7 @@ struct Form {
   std::optional<Type> result_type;
   std::optional<Type> index_type;
   std::optional<Type> parent_type;
+  std::vector<std::unique_ptr<Form>> grouped_methods;
   Expr body;
   SourceSpan span = {};
 
@@ -1795,6 +1797,62 @@ class Parser {
     } while (grouped && take(","));
     if (grouped) expect("}");
   }
+  std::shared_ptr<const Expression> read_mirrored_slice() {
+    auto pattern = make(Expression::Kind::case_arm, expect("("));
+    read_slice_case_pattern(*pattern);
+    expect(")");
+    return finish(std::move(pattern));
+  }
+
+  void read_grouped_methods(Form &header) {
+    expect("{");
+    if (is("}")) fail(peek().at, "a method group needs a method");
+    while (!take("}")) {
+      const auto open = expect("(");
+      auto method = std::make_unique<Form>();
+      method->at = open.at;
+      method->kind = header.kind;
+      method->name = header.name;
+      method->exporting = header.exporting;
+      method->default_exporting = header.default_exporting;
+      method->parameters = header.parameters;
+      method->type_parameters = header.type_parameters;
+      method->owner_parameters = header.owner_parameters;
+      method->throws_types = header.throws_types;
+      method->result_type = header.result_type;
+      method->result_kind = header.result_kind;
+      method->result_const = header.result_const;
+      method->result_owner = header.result_owner;
+
+      for (size_t i = 0; i < method->parameters.size(); ++i) {
+        if (i != 0) expect(",");
+        auto &slot = method->parameters[i];
+        if (take("_")) continue;
+        if (slot.variadic || slot.here || slot.mirrored_slice ||
+            !is("(") || !starts_slice_case_pattern(0))
+          fail(peek().at, "expected a wildcard or mirrored slice in a grouped method slot");
+        slot.mirrored_slice = read_mirrored_slice();
+      }
+      expect(")");
+      expect("=>");
+      if (is("{")) {
+        method->body = block(false, false, false, true);
+        take(";");
+      } else {
+        const auto first = peek();
+        method->body = expression(0, HereAttachment::initializer_operand);
+        if (method->kind == Form::Kind::procedure && method->result_type != Type::void_type) {
+          auto result = make(Expression::Kind::return_value, first);
+          result->children.push_back(std::move(method->body));
+          method->body = finish(std::move(result));
+        }
+        if (!is("}")) expect(";");
+      }
+      method->span = {open.at.span.first, tokens_[cursor_ - 1].at.span.past};
+      header.grouped_methods.push_back(std::move(method));
+    }
+  }
+
   void callable(Form &form, bool inline_effect = false, bool expression_form = false) {
     form.conversion = take("conversion");
     if (form.conversion && !is("function")) fail(peek().at, "conversion requires a pure function");
@@ -1832,6 +1890,12 @@ class Parser {
             if (!pipeline && !form.parameters.empty() && !form.parameters.back().here)
               fail(peek().at, "here callable parameters must precede ordinary parameters");
             form.parameters.push_back(here_parameter());
+          } else if (!form.c_linkage && !form.symbolic && !expression_form && !pipeline &&
+                     is("(") && starts_slice_case_pattern(0)) {
+            auto pattern = read_mirrored_slice();
+            Parameter parameter{{}, Type::void_type, pattern->at, false, {}};
+            parameter.mirrored_slice = std::move(pattern);
+            form.parameters.push_back(std::move(parameter));
           } else form.parameters.push_back(parameter_declaration(true, true));
         } while (take(","));
         expect(")");
@@ -1891,6 +1955,15 @@ class Parser {
         fail(owner.at, "duplicate generic parameter '" + owner.name + "'");
     for (size_t i = 0; i + 1 < form.parameters.size(); ++i)
       if (form.parameters[i].variadic) fail(form.parameters[i].at, "only the last parameter can be variadic");
+    if (take("of")) {
+      if (!parameter_list || inline_effect || expression_form || form.c_linkage || form.symbolic ||
+          form.operation || form.conversion || !form.result_type ||
+          std::ranges::any_of(form.parameters, [](const auto &parameter) { return parameter.mirrored_slice != nullptr; }))
+        fail(form.at, "seed needs an ordinary public header for these grouped methods");
+      read_grouped_methods(form);
+      take(";");
+      return;
+    }
     const bool declaration = take(";");
     if (declaration && !parameter_list) fail(form.at, "a callable declaration requires a parameter list");
     if (inline_effect && !form.result_type) form.result_type = Type::void_type;
@@ -3649,6 +3722,10 @@ public:
   ParsedSource parse() {
     std::vector<std::unique_ptr<Form>> forms;
     const auto append = [&](std::unique_ptr<Form> form) {
+      if (!form->grouped_methods.empty()) {
+        for (auto &method : form->grouped_methods) forms.push_back(std::move(method));
+        return;
+      }
       form->span = {form->at.span.first, tokens_[cursor_ - 1].at.span.past};
       forms.push_back(std::move(form));
     };

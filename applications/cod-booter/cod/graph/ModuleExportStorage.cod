@@ -185,6 +185,7 @@ export data InterfacePayload =
     } |
     CheckedSourceLoanSignature {} |
     SliceConformance {} |
+    MirroredSelectorFormal { supplied:UInt8, stop_inclusive:bool, coordinate:OperatorOperand, step_kind:UInt8, } |
     CheckedSelectorProjection {
         supplied:UInt8, stop_inclusive:bool, projects_step:bool,
         coordinate:OperatorOperand, step_kind:UInt8, first_type:OperatorOperand, second_type:OperatorOperand,
