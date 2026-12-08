@@ -243,6 +243,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: a transferred region may be released before this deferred use\n", stderr);
     else if (diagnostic->stage == 5 && diagnostic->code == 218)
         fputs(": error: region custody is unproved at this use after consuming call entry\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 219)
+        fputs(": error: this procedure use needs a checked handler in its own invocation context\n", stderr);
     else if ((diagnostic->stage == 3 || diagnostic->stage == 4) && diagnostic->code == 230)
         fputs(": error: structural owner binding is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 50)
@@ -700,11 +702,15 @@ static void report_symbol(const cod_booter_symbol_diagnostic *diagnostic) {
     const unsigned char *module = spelling + diagnostic->spelling_size;
     const unsigned char *definition = module + diagnostic->module_size;
     const bool missing_claim = diagnostic->location.code == 152;
+    const bool missing_startup_procedure = diagnostic->location.code == 220;
     write_path_bytes(importer, diagnostic->importer_size);
     fprintf(stderr, ":%" PRIu64 ":%" PRIu64 ": error: ",
             diagnostic->location.first.line, diagnostic->location.first.column);
-    fputs(missing_claim ? "no linked managed acquisition for manager '" :
-                         "declaration conflicts with a protected symbol name '", stderr);
+    if (missing_startup_procedure)
+        fputs("no proved active startup procedure for '", stderr);
+    else
+        fputs(missing_claim ? "no linked managed acquisition for manager '" :
+                             "declaration conflicts with a protected symbol name '", stderr);
     write_path_bytes(spelling, diagnostic->spelling_size);
     fputs("' (canonical '", stderr);
     write_path_bytes(module, diagnostic->module_size);

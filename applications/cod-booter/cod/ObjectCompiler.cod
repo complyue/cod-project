@@ -238,6 +238,7 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
             export_used <- 0:UInt64;
             default_used <- 0:UInt64;
             interface_used <- 0:UInt64;
+            first_startup_procedure <- no_node();
         };
         objects = make ObjectPublications {
             commands = make NativeCommands(0:UInt64,

@@ -102,6 +102,7 @@ export func ordinary_value_family_interface() -> UInt8 { return 53:UInt8 }
 export func shallow_array_spare_interface() -> UInt8 { return 54:UInt8 }
 export func scalar_need_interface() -> UInt8 { return 55:UInt8 }
 export func generic_abstract_interface() -> UInt8 { return 56:UInt8 }
+export func startup_procedure_interface() -> UInt8 { return 57:UInt8 }
 
 export data CallableUseProof =
     UnselectedCallable {} |
@@ -209,6 +210,9 @@ export data InterfacePayload =
     ClosedMemberTerm { marker:UInt64, } |
     CallablePromise { parameters:UInt64, next_promise:UInt64, } |
     OrdinaryValueFamily { first_promise:UInt64, } |
+    StartupProcedureUse { module:UInt64, identity:UInt64, line:UInt64, column:UInt64, } |
+    StartupProcedureDefault { module:UInt64, identity:UInt64, ordinal:UInt64, } |
+    StartupProcedureOverride { identity:UInt64, } |
     GenericCallable {
         parameters:UInt64, constructor_of:UInt64, function_form:bool, field_initialization:bool,
         method_exit:GenericMethodExit, source_bytes:UInt64, dependency_sites:UInt64, next_method:UInt64, first_promise:UInt64,

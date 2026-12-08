@@ -527,9 +527,6 @@ func procedure_symbol_profile(nodes:const ExprNodes in N, bindings:const NameBin
                     };
                     0:UInt8
                 };
-                (SymbolicInvocation { val callee <-, }) -> {
-                    unproved_published_procedure_invocation(nodes, bindings, selected, at, used, revision, callee)
-                };
                 (EmptyCall { val callee <-, }) -> {
                     unproved_published_procedure_invocation(nodes, bindings, selected, at, used, revision, callee)
                 };
@@ -623,14 +620,18 @@ func check_scoped_signature(nodes:const ExprNodes in N, bindings:const NameBindi
     return false
 }
 
-func scoped_use_site(nodes:const ExprNodes in N, bindings:const NameBindings in B, revision:UInt64, at:UInt64)
-    -> UInt64 where {const owner N, const owner B} {
+func scoped_use_site(nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    selected:const SelectedExports in E, revision:UInt64, used:UInt64, at:UInt64)
+    -> UInt64 where {const owner N, const owner B, const owner E} {
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             ScopedProcedureDefinition -> at;
             SymbolicInvocation { val callee <-, } -> {
                 if (published_syntax_id(nodes, revision, at, callee) &&
-                    bindings[callee.index].kind == procedure_symbol_binding()) { (callee.index) } else { no_node() }
+                    (bindings[callee.index].kind == procedure_symbol_binding() ||
+                     selects_published_procedure_symbol(bindings, selected, callee.index, used))) {
+                    callee.index
+                } else { no_node() }
             };
             _ -> no_node()
         };
@@ -714,7 +715,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 procedure_diagnostic, at);
             return false
         };
-        scoped_site <- scoped_use_site(nodes, bindings, revision, at);
+        scoped_site <- scoped_use_site(nodes, bindings, selected, revision, used, at);
         if (scoped_site == at) {
             if (!inspect_scoped_procedure(nodes, revision, used, at, handler)) {
                 binding_diagnostic(nodes, result, module_binding_failed(), invalid_module_tree(), at);

@@ -20,6 +20,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CompletionChecking.cod" { CompletionSites, skipped_operand };
 using "./NativeCommands.cod" slot;
+using "./../semantics/NativeDeclarations.cod" { SuppliedViews, SuppliedView { StartupProcedureCall } };
 
 export data ScopedObjectOperation
     = NoScopedOperation {}
@@ -29,6 +30,7 @@ export data ScopedObjectOperation
         arity:UInt64, result:UInt8, installed:UInt64,
       }
     | ScopedBehave { handler:UInt64, first_argument:UInt64, }
+    | StartupProcedureInvocation { module:UInt64, identity:UInt64, }
     | LexicalProcedure { parent:UInt64, arity:UInt64, };
 
 export data ScopedObjectSite {
@@ -128,8 +130,9 @@ func capture_lexical_handle(rows:ScopedObjectSites in R, captures:ScopedCaptures
 
 export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseResult in T,
     names:const NameBindings in B, links:const NameWork in L, facts:const OperandFacts in F,
-    sites:const CompletionSites in X, rows:ScopedObjectSites in R, captures:ScopedCaptures in R) -> UInt64
-    where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner X, owner R} {
+    sites:const CompletionSites in X, views:const SuppliedViews in V,
+    rows:ScopedObjectSites in R, captures:ScopedCaptures in R) -> UInt64
+    where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner X, const owner V, owner R} {
     val used <- tree.used;
     val revision <- tree.revision;
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
@@ -182,6 +185,15 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
     val kind <- 0:UInt8;
     val actual_owner <- no_node();
     for (site in 0:UInt64 .. used) {
+        if (sites[site].event != skipped_operand() && site < views.size) {
+            case views[site] of {
+                StartupProcedureCall { val module <-, val identity <-, } -> {
+                    if (sites[site].registration != no_node()) return site;
+                    (rows[site].operation <- make StartupProcedureInvocation { module <- module; identity <- identity }):void
+                };
+                _ -> {}
+            }
+        };
         if (sites[site].event != skipped_operand() &&
             inspect_invocation(nodes, revision, used, site, invocation) == EffectfulInvocation &&
             names[invocation.callee].kind == procedure_symbol_binding()) {
