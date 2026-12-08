@@ -115,6 +115,12 @@ Two route edges in revision A can point at the same station. Both views stay val
 
 These distinctions allow a library to hide its graph layout while its caller can still tell which result survives. [Local same-region transfer](../design/RegionalOwnership.md#local-view-validity-after-ownership-transfer) · [Consuming replacement](../design/RegionalAndLexicalStorageRefactor.md#explicit-resize-consumes-and-replaces-the-region)
 
+### What a saved fare action must retain
+
+Run the fare helper as the last step of a saved search. It returns a reference to the caller’s result cell. At that point both the frontier cell and the result cell contain 80. Retiring the frontier distinguishes a receiver that kept the selected result from one that kept the candidate. A correct composition preserves the result owner and its original selection through forwarding. The receiver may live in a separate plan owner and take all three live roles as invocation arguments. Storing a cross-owner edge in the plan would violate the graph contract.
+
+If the result region grows, its base can change while its original byte offset still identifies the same cell. If the caller replaces and releases the region, equal offsets in the replacement confer no right to that cell. An image-local type entry can tell a reader how to interpret an abstract action field. The liveness of the actual result owner comes from the invocation. Returning an independent fare value is a different service contract, observable by changing the result cell after the search. [Action receiver and image-local types](../applications/monad/protocol.md#image-local-type-references-across-two-cfe-executables)
+
 ## What a future checker and editor should explain
 
 When replacement occurs on one branch, a later use of the old view needs its owner to survive on every path reaching that use. A deferred action needs the same evidence when it actually runs. An editor can explain a rejection by showing the binding that selected the owner, the operation that ended it and the subsequent attempt to read. A developer can then decide whether the action requires the old revision, an independent copy, or a fresh lookup in the current revision.

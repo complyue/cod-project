@@ -7,7 +7,7 @@
 
 ## Abstract
 
-A fulfillment team wants its planners to write routing policies. A publishing team wants
+CoD’s first production HLVM workload is its own parser. A grammar builder writes an external `cod.grammar` image for the installed `pcl.cod` parsing library. This provides an independent writer and reader before we ask two domain teams to build different languages. A fulfillment team wants its planners to write routing policies. A publishing team wants
 its editors to write release policies. Each application author should be able to build a
 domain-specific High Level Virtual Machine (HLVM) in CoD, choose its instructions and
 effects, and offer business users a **Domain Specific Graphical Programming Language**
@@ -27,6 +27,22 @@ and operational databases specific to each domain. The
 research question is what each new DSL costs its *language author* to
 build, what it costs a *domain user* to author and safely revise one business program, and
 how that program performs. We derive example traces and give separate tests for all three.
+
+## The CoD parser as an application of the parsing HLVM
+
+The library author defines rule types and their operations. The grammar author connects token, sequence, choice and named rules into the CoD grammar and supplies semantic actions in the supported vocabulary. The booter must compile the grammar builder and the production frontend containing the engine. Its existing reader can compile both sources before the first image exists. On the installed path, the frontend opens `cod.grammar` read-only, prepares a fresh parse session and invokes its entry. The rule graph belongs to the grammar owner. Each run has its own input, AST destination, state and live callbacks. [Rule interface](../design/ParserCombinatorLibSupport.md#the-rule-interface) · [External grammar workload](../applications/monad/protocol.md#external-codgrammar-as-the-first-hlvm-workload)
+
+A Haskell reader can think of `Parser Expr` as one instance of the `m a` idea. The grammar holds a rule for producing an expression and the driver runs it on an input. In CoD, `action[-> A] throwing X from F in O` gives the corresponding starting point for understanding a saved computation. An actual parser rule additionally takes the current session and result destination and selects one of four continuations. Its checked exception set X and incoming symbols F describe different facts from whether the rule consumed input. [Rule interface](../design/ParserCombinatorLibSupport.md#the-rule-interface)
+
+Consider `(char('a') *> char('b')) <|> char('a')` on `ac`. Matching `a` consumes input. Matching `b` now fails empty at offset 1. The sequence delivers a **consumed failure** to the choice, which skips its right rule. Wrapping the left sequence in `try` restores its checkpoint and exposes an empty failure. The right rule then succeeds, consuming one character. The symbol and checked-exception sets of the two component matchers can be identical in both examples. The parser library supplies the sequence and choice behavior once, including state and hints. A grammar author reuses it. Ordinary action sequencing supplies the order of entered calls. A direct implementation of `next(first())` that loses the left success class cannot give both answers. [PCL control rules](../design/ParserCombinatorLibSupport.md#how-the-combinators-route-control) · [Megaparsec’s bind implementation](https://github.com/mrkkrp/megaparsec/blob/7a40f5d1b13ab4ff4736676566f6adf458aae8a4/Text/Megaparsec/Internal.hs#L223-L246)
+
+The parser’s `empty` fails without consuming. A successful left parser commits even if its value is `false` and it consumed nothing. In Haskell notation, `pure False <|> q` returns false and skips q when the operands are parsers. The shipment’s Boolean action with a false result calls its right predicate. The same operator spelling selects the appropriate library operation from the operand types. One more equation separates parser choice from unrestricted rewriting. After `char('a')` succeeds, `char('a') *> empty` fails consumed. Replacing that expression with `empty` would let an enclosing choice take a different branch. Megaparsec documents this qualification on its MonadPlus instance. [Empty and ordered choice](https://github.com/mrkkrp/megaparsec/blob/7a40f5d1b13ab4ff4736676566f6adf458aae8a4/Text/Megaparsec/Internal.hs#L331-L385)
+
+A small executable cross-check with Haskell Parsec 3.1.18.0 exercised these commitment and empty-success examples. In one variation the left branch increments an external counter after matching `a`. After `try` and successful retry, the remaining input is `c` and the counter is 1. The Megaparsec source linked above supplies the reference for hint and error handling.
+
+A failed `try` restores the parser’s entry state and retains the error for reporting. A semantic action that wrote to an external service has already produced that effect. A grammar that requires speculative AST nodes or diagnostics to disappear must stage their publication or include their visibility in the parser checkpoint. [Parser checkpoint contract](../design/ParserCombinatorLibSupport.md#owners-checkpoints-and-publication)
+
+For a terminating parse, relate each stored rule and its typed edges to the reference rule it denotes. Matchers supply the base case. At sequence and choice, the children must agree on success or failure, consumption, value or error, state and hints. The library routes equal outcomes to equal continuations, so each parent preserves the observations. For consuming recursion such as parentheses the remaining input decreases at the recursive call. A repetition whose child can succeed indefinitely at the same state needs a progress contract of its own. Recognizing every type in the image proves neither that property nor that a child produces the AST type its parent expects. The small DBMR grammar experiment tested recursive composition and refusal of an unknown kind. Full delivery requires the four exits, typed ASTs and spans, two malformed initializers followed by a retained valid statement, and two independently live results. [Workloads and decisions](../design/ParserCombinatorLibSupport.md#workloads-and-decisions)
 
 ## Who defines the language, and who writes the program?
 
@@ -139,7 +155,7 @@ reselected or invalidated when the execution changes to live inventory. Every pa
 the business program the same requests, in order, for the same inputs and replies.
 [Typed DBMR programs and native executors](../design/SymbolicDynamicScope.md#typed-dbmr-programs-and-domain-vocabularies)
 
-An independently compiled planner may generate CoD types while composing a route. The prebuilt executor still owes every valid warehouse graph its documented meaning. Two generated types with the same fields can visit C and B in opposite orders. The companion study works out how a reader could identify the selected definition, load its call method from a target-specific sidecar, or compile it from pinned package inputs. [Cross-build soundness](EffectfulLambda.md#can-one-prebuilt-interpreter-execute-another-programs-composed-actions) · [Native sidecars](EffectfulLambda.md#shipping-the-generated-code-alongside-the-dbmr) · [On-demand compilation](EffectfulLambda.md#reproducing-a-generated-call-method-on-demand)
+The warehouse planner can publish a new ordering of C and B using the same library-defined receiver types. Both routes have the same action signature and request `@reserve`. If both warehouses decline, their request traces are C then B and B then C. Their edges select the order. An image-local type key gives the compatible reader the intended concrete meaning even when the two builds enumerate definitions differently. A known type with an unsupported call interpretation must be diagnosed before starting the program. [Cross-build execution](EffectfulLambda.md#can-one-prebuilt-interpreter-execute-another-programs-composed-actions)
 
 | Change requested by the business | What must be supplied again |
 | --- | --- |
@@ -265,8 +281,7 @@ legal step. Keep the original workflow open and publish the edited workflow unde
 name. Give each a fresh preview of revision 17 with copy approval granted and legal
 approval pending. The first workflow requests publication once. The second asks for
 legal approval and stops there. Both use the executor’s existing instruction methods.
-This experiment changes the business decision by editing only the program. A workflow
-that introduces a newly compiled method would also exercise the [native sidecar design](EffectfulLambda.md#shipping-the-generated-code-alongside-the-dbmr).
+This experiment changes the business decision by editing only the program. A new deadline rule can also be published if it is expressed using supported operations and an available time service. A workflow requiring an unavailable native operation fails admission; earlier approval requests must still number zero. [Reader coverage](EffectfulLambda.md#what-sound-execution-would-have-to-preserve)
 
 ## Shared ontology packages and DBMR databases
 

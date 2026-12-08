@@ -468,6 +468,8 @@ with a short spelling supplies a witness, not the asymptotic argument.
 
 ### Counting the things authors must supply
 
+The [action library](../applications/monad/surface/monad.cod) changes one count directly. An author adding a compatible camera or reporting action declares its invocation effects and supplies zero sequencing methods. Haskell’s three business transformers also derive their ordinary Monad instances. The comparison turns on the routing and scope code each approach still requires. With threshold 1, retry around staging publishes defect 2 with gain 4. Staging around retry publishes defects 1 and 2 with gains 3 and 4. The incoming effect union, two camera charges and final verdict agree. Hence that union cannot determine where an inspector wants publication to commit. Count each such policy wherever someone must write it before inferring an M + N bound. [Two publication scopes](#compose-the-inspection-retry-and-publication) · [Transformer definitions](examples/ThreeBusinessTransformers.hs)
+
 Take M independently named operation interfaces and N independently written scope forms.
 Use the same required operations, supported programs, admissible owners, failure policy and
 observations in every encoding. A scope can introduce bindings, call its body and restore

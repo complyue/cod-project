@@ -458,6 +458,8 @@ locate the first disagreement when one version departs from the contract. Observ
 queue, its admitted prefix and the window's terminal decision can expose that disagreement even
 when both public alarm logs happen to be empty.
 
+The shared action library can sequence decoding, normalization and admission in the submitting activation. The submitting procedure returns `void`. Under the serial admission contract above, a successful enqueue has already selected the destination. The worker can start after that activation has ended. Compare Split and Pair above. Both can declare the same effect symbols and normalize the same high readings. Routing B to trial leaves both sites quiet. Routing B to live produces one live alert once the two progress records cover those readings. The proof therefore needs the destination attached to the admitted reading and the worker’s progress rule. Within a fuel-sale frame it also needs the sampling rule that selects the old or new posted price. Taking the union of the stages’ effects supplies none of those business choices. [Worker histories](#a-worker-that-can-distinguish-the-histories) · [Receipt trace](#a-receipt-that-distinguishes-the-sampling-rules)
+
 If ingress and processing reside in separate CoD Actors, the receiver establishes its own dynamic
 context. An ordinary statically typed chan send is fire-and-forget. A systemic communication fault
 that makes subsequent sends likely to fail must be reported. An individual send supplies no

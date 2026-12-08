@@ -1,0 +1,80 @@
+# Proposed library source. Binary operators construct receivers in the operands'
+# owner. The destination of pure(item) supplies the owner for its saved value.
+export data (>>=)[A, B, X1, X2, F1, F2, owner O] {
+    action first:[-> A] throwing X1 from F1 in O,
+    action next:[A -> B] throwing X2 from F2 in O,
+}
+
+export proc (>>=)(action p:[-> A] throwing X1 from F1 in O,
+                  action k:[A -> B] throwing X2 from F2 in O)
+    -> ref (>>=)[A, B, X1, X2, F1, F2] in O where {A, B, X1, X2, F1, F2, owner O} {
+    return make (>>=)[A, B, X1, X2, F1, F2] in O {
+        first = p
+        next = k
+    }
+}
+
+proc const (>>=)[A, B, X1, X2, F1, F2].(())() -> B
+    throwing X1 | X2 from F1 | F2 {
+    return self.next(self.first())
+}
+
+# An independent value already available to the caller, e.g. an issued ReportId.
+export data pure[A] { value:A }
+
+func pure(item:A) -> ref pure[A] in O where {A, owner O} {
+    (value <- item):void
+}
+
+func const pure[A].(())() -> A { return self.value }
+
+# Run an action that selected a second action in the same owner.
+export data join[A, X1, X2, F1, F2, owner O] {
+    action select:[-> action[-> A] throwing X2 from F2 in O] throwing X1 from F1 in O,
+}
+
+export proc join(action source:[-> action[-> A] throwing X2 from F2 in O] throwing X1 from F1 in O)
+    -> ref join[A, X1, X2, F1, F2] in O where {A, X1, X2, F1, F2, owner O} {
+    return make join[A, X1, X2, F1, F2] in O { select = source }
+}
+
+proc const join[A, X1, X2, F1, F2].(())() -> A throwing X1 | X2 from F1 | F2 {
+    action selected = self.select()
+    return selected()
+}
+
+export data (<&>)[X1, X2, F1, F2, owner O] {
+    action first:[-> bool] throwing X1 from F1 in O,
+    action second:[-> bool] throwing X2 from F2 in O,
+}
+
+export proc (<&>)(action p:[-> bool] throwing X1 from F1 in O,
+                  action q:[-> bool] throwing X2 from F2 in O)
+    -> ref (<&>)[X1, X2, F1, F2] in O where {X1, X2, F1, F2, owner O} {
+    return make (<&>)[X1, X2, F1, F2] in O {
+        first = p
+        second = q
+    }
+}
+
+proc const (<&>)[X1, X2, F1, F2].(())() -> bool throwing X1 | X2 from F1 | F2 {
+    return self.first() && self.second()
+}
+
+export data (<|>)[X1, X2, F1, F2, owner O] {
+    action first:[-> bool] throwing X1 from F1 in O,
+    action second:[-> bool] throwing X2 from F2 in O,
+}
+
+export proc (<|>)(action p:[-> bool] throwing X1 from F1 in O,
+                  action q:[-> bool] throwing X2 from F2 in O)
+    -> ref (<|>)[X1, X2, F1, F2] in O where {X1, X2, F1, F2, owner O} {
+    return make (<|>)[X1, X2, F1, F2] in O {
+        first = p
+        second = q
+    }
+}
+
+proc const (<|>)[X1, X2, F1, F2].(())() -> bool throwing X1 | X2 from F1 | F2 {
+    return self.first() || self.second()
+}

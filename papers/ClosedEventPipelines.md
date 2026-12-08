@@ -319,6 +319,12 @@ false for the rejected 120 makes the service miss A's affordable seat. A differe
 can cache the first 80, enumerate B and eventually return the cached fare. A caller comparing
 only the final number will accept that implementation even though it made an extra inventory call.
 
+### What action sequencing preserves in the seat search
+
+The shared action operator can pass a normally returned Boolean to its next receiver. Who consumes that Boolean matters. On route A the filter rejects 120 and replies true to obtain the first 80. If the terminal replies false there, the seat source for A stops and the outer route traversal still opens B. If the terminal returns outward at the same 80, the seat source receives no Boolean, both active cursors close in order and B never opens. Those executions can declare exactly the same incoming effects.
+
+A plan may store the fare predicate and reuse it across searches. Each drive supplies the live terminal and its return destination. To prove the regional plan equivalent on this fixture, pair the successive offers, the recipient of each reply and each cursor close. A step that merely runs the next action on a false value fails at the first 80 if it continues A. Saving the drive’s terminal for the next search would outlive the supplying activation. The booking author can reuse the library’s sequencing and still rely on the traversal implementation for these two obligations. [Shared action operator](../applications/monad/protocol.md#composition) · [Three continuation traces](#three-continuations-at-the-first-acceptable-seat)
+
 ## Where a closed event pipeline ends
 
 Here *closed* describes a drive in which source, stages and terminal participate in one live chain of calls. The definition applies once the application supplies the endpoints. Earlier, an author could prepare `fares_for() |> affordable(100u64)` with both ends open. A region-owned version could survive its builder and serve several drives. Each drive still gets its own cursors, callbacks and control destinations. The choice to quote a ceiling, retain a particular tariff, or read the current caller's tariff is an independent part of the policy. This application uses a quoted ceiling of 100. [Three binding contracts](ComposingAcrossLifetimes.md#one-mutation-three-answers)
