@@ -15,6 +15,7 @@ using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member
 using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
 using "./NameResolution.cod" unsupported_parameter_default;
 using "./../syntax/ParserStorage.cod" { callable_group_header, first_parameter_default };
+using "./../syntax/ParserStorage.cod" { collect_default_recipe, ParameterDefaultRecipe { UnrepresentedDefault } };
 using "./CaseSchemas.cod" published_lexical_self_record;
 using "./CaseSchemas.cod" { bundled_reuse_type, ConstructorCaseFact { LexicalProductRoot, FreshRegionalRoot } };
 using "reuse/vector" { vector };
@@ -11667,13 +11668,15 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
     val group <- callable_group_header(nodes, revision, first_method);
     val first_default <- if (group == no_node()) { no_node() }
                          else { first_parameter_default(nodes, revision, used, group) };
+    ref default_recipe = make UnrepresentedDefault {};
+    collect_default_recipe(nodes, revision, used, first_default, default_recipe);
     for (unused in 0:UInt64 .. used) {
         if (method == no_node()) {
             write_interface_header(rows[start:InterfaceRow], module, head, ordinary_value_family_interface(),
                 0:UInt8, next - start - 1:UInt64);
             rows[start:InterfaceRow].membership <- if (has_pack) { VariadicMethod } else { FixedMethods };
             (rows[start:InterfaceRow].payload <- make OrdinaryValueFamily {
-                first_promise <- links[head].first_promise; first_default_site <- first_default
+                first_promise <- links[head].first_promise; first_default_site <- first_default; default_recipe <- default_recipe
             }):void;
             return next
         };

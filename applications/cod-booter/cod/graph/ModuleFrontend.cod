@@ -661,7 +661,7 @@ func scoped_use_site(nodes:const ExprNodes in N, bindings:const NameBindings in 
 export func bind_selected_module_recovering(source:const SourceBytes in S, nodes:const ExprNodes in N,
                                  selections:const CheckedSelections in C, selected_used:UInt64,
                                  selected:SelectedExports in X, bindings:NameBindings in Y,
-                                 work:NameWork in W, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
+                                 work:NameWork in W, spellings:const SourceBytes in I, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
                                  facts:AggregateFacts in F, views:SuppliedViews in H,
                                      emit_object:bool, provider_layout:bool, allow_structural:bool, bundled_path:BundledPathModule, result:ModuleBindingResult in R,
                                      recovery:ProductTypeRecovery in P) -> bool
@@ -671,7 +671,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         diagnostic <- 0:UInt8; node <- no_node(); enclosing_defer <- no_node(); has_closed_application <- false
     };
     if (!resolve_module_names_recovering(source, nodes, result.frontend.tree, selected, bindings, work,
-        interfaces, interface_used,
+        spellings, interfaces, interface_used,
         !emit_object, allow_structural, result.entry, bundled_path, selections, selected_used, names, recovery) ||
         !apply_module_name_uses(selections, selected_used, result.frontend.tree, work, bindings,
             selected, interfaces, interface_used, names)) {
