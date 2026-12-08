@@ -2117,9 +2117,6 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
                 return
             };
             failure_seen <- true;
-            if (facts[clause].kind != exception_type()) { (report.diagnostic <-
-                expected_exception_type()):void; };
-            if (report.diagnostic != 0:UInt8) { report.node <- annotation; return; };
         };
         if (report.diagnostic != 0:UInt8) { report.node <- clause; return; };
         clause <- links[clause].next;
@@ -5852,7 +5849,8 @@ func declared_readonly_value_family_loan(nodes:const ExprNodes in N, names:const
 
 func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, selected:const SelectedExports in E, definition:UInt64,
-    used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner L, const owner E} {
+    used:UInt64, revision:UInt64, declares_failure:bool in R)
+    -> bool where {const owner N, const owner B, const owner L, const owner E, owner R} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable) return false;
     ref clause = make SignatureSites {
@@ -5860,8 +5858,9 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
     };
     ref result = make UInt64 { no_node() };
     ref failure = make UInt64 { no_node() };
-    if (!find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) || failure != no_node() ||
+    if (!find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
         !find_signature_clause(nodes, revision, used, callable.signature, PointerResultClause, result)) return false;
+    declares_failure <- failure != no_node();
     val pointer <- result != no_node();
     if (!fixed_value_clauses(nodes, callable.signature, used, revision, false, pointer, no_node())) return false;
     if (pointer) {
@@ -5897,12 +5896,17 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
 }
 
 func source_value_family(nodes:const ExprNodes in N, names:const NameBindings in B,
-    links:const NameWork in L, selected:const SelectedExports in E, head:UInt64,
+    links:const NameWork in L, selected:const SelectedExports in E, head:UInt64, local:bool,
     used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner L, const owner E} {
     val member <- head;
+    val mirrored <- false;
+    val declares_failure <- false;
+    ref failure = make bool { false };
     for (unused in 0:UInt64 .. used) {
-        if (member == no_node()) return true;
-        if (!source_value_signature(nodes, names, links, selected, member, used, revision)) return false;
+        if (member == no_node()) return !declares_failure || (local && mirrored);
+        if (!source_value_signature(nodes, names, links, selected, member, used, revision, failure)) return false;
+        mirrored <- mirrored || links[member].mirrored_formals;
+        declares_failure <- declares_failure || failure;
         (member <- links[member].next_method):void
     };
     return false
@@ -6095,7 +6099,7 @@ export func check_source_value_families(source:const SourceBytes in S, nodes:con
         if (names[head].kind == callable_binding() && names[head].declaration == head &&
             (links[head].next_method != no_node() || links[head].mirrored_formals) && links[head].arithmetic_method == 0:UInt8 &&
             !transfer_name(source, nodes, definition_name(nodes, revision, used, head)) &&
-            source_value_family(nodes, names, links, selected, head, used, revision)) {
+            source_value_family(nodes, names, links, selected, head, true, used, revision)) {
             if (!collect_source_value_signatures(nodes, names, links, selected, views, cases, facts, head,
                 used, revision, report)) return false;
             if (!check_value_family(nodes, links, facts, head, used, revision, false, false, views, report)) return false
@@ -9025,7 +9029,7 @@ func mark_named_value_exports(nodes:const ExprNodes in N, names:const NameBindin
             };
             # Partially represented fixed imports use the ordinary family.
             # Complete named predecessors keep their existing call contract.
-            general <- represented && !complete && source_value_family(nodes, names, links, selected, head, used, revision);
+            general <- represented && !complete && source_value_family(nodes, names, links, selected, head, false, used, revision);
             if (general) {
                 method <- head;
                 for (unused in 0:UInt64 .. count) {
@@ -23092,8 +23096,10 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     val diagnostic <- 0:UInt8;
     val throws_annotation <- false;
     for (at in 0:UInt64 .. tree.used) {
-        throws_annotation <- inspect_signature(nodes, tree.revision, tree.used, at,
-            signature) == ThrowsSignatureClause;
+        # A grouped signature template remains in the syntax store.
+        # Only the ordinary bound methods have reached a header scope.
+        throws_annotation <- names[at].scope != no_node() &&
+            inspect_signature(nodes, tree.revision, tree.used, at, signature) == ThrowsSignatureClause;
         if (throws_annotation ||
             inspect_catch_binding(nodes, tree.revision, tree.used, at, caught)) {
             annotation <- if (throws_annotation) {

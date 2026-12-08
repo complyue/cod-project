@@ -6038,7 +6038,9 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
                     { (bindings[state.generic_method].kind <- generic_method_binding()):void }
             }
         };
-        if (!state.source_only) { (bindings[clause].scope <- state.scope_node):void };
+        if (!state.source_only || shape == ThrowsSignatureClause) {
+            (bindings[clause].scope <- state.scope_node):void
+        };
         if ((shape == PointerResultClause || shape == BorrowedResultClause || shape == FittedResultClause) &&
             state.generic_method != no_node()) {
             if (bindings[state.generic_method].kind == callable_binding()) {
