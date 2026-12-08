@@ -1058,10 +1058,9 @@ func incoming_storage_view(facts:const OperandFacts in F, owner_site:UInt64)
     return slot(facts[owner_site].owner_chain)
 }
 
-# A placement-aware formal receives a private two-word view through the
-# existing owner argument. Forwarded views already cover the whole call.
-# A regional view carries the controller. A lexical view uses the address
-# of its extent-chain slot as identity, including when no allocation is needed.
+# The private owner view carries a regional controller, a lexical allocation
+# chain, and an optional lexical span controller. Forward the original view
+# when the owner already came from a caller.
 func prepare_call_owner(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
     operand:UInt64) -> void where {const owner N, const owner F, owner C, owner P, const owner R} {
@@ -1096,14 +1095,25 @@ func prepare_storage_owner_view(nodes:const ExprNodes in N, facts:const OperandF
     if (controller == no_node() && owner_site != static_text_owner()) {
         prepare_owner_address(nodes, facts, code, plan, state, owner_site, chain)
     } else { emit(code, plan, word_constant(), chain, 0:UInt64) };
-    write_storage_owner_view(code, plan, destination, base, chain)
+    val span <- no_node();
+    if (moving_array_owner(state, owner_site)) {
+        (span <- new_slot(plan)):void;
+        command(code, plan, offset_address(), span, span_anchor(code, plan, state, facts, owner_site), 1:UInt64, 0:UInt64)
+    };
+    write_storage_owner_view(code, plan, destination, base, chain, span)
 }
 
 func write_storage_owner_view(code:NativeCommands in C, plan:NativePlan in P,
-    destination:UInt64, base:UInt64, chain:UInt64) -> void where {owner C, owner P} {
-    emit(code, plan, allocate_words(), destination, 2:UInt64);
+    destination:UInt64, base:UInt64, chain:UInt64, span:UInt64) -> void where {owner C, owner P} {
+    val span_word <- span;
+    if (span == no_node()) {
+        (span_word <- new_slot(plan)):void;
+        emit(code, plan, word_constant(), span_word, 0:UInt64)
+    };
+    emit(code, plan, allocate_words(), destination, 3:UInt64);
     emit(code, plan, store_target(), destination, base);
-    emit(code, plan, store_target(), descriptor_word(code, plan, destination, 1:UInt64), chain)
+    emit(code, plan, store_target(), descriptor_word(code, plan, destination, 1:UInt64), chain);
+    emit(code, plan, store_target(), descriptor_word(code, plan, destination, 2:UInt64), span_word)
 }
 
 func prepare_arguments(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
@@ -1290,7 +1300,9 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (facts[argument].kind == source_array_loan() &&
         callback_span_owner(state.lexical_spans, facts[argument].owner) &&
-        !state.lexical_spans[argument].callback_argument) {
+        !state.lexical_spans[argument].callback_argument &&
+        !(storage_locator_operand(facts, argument) && facts[argument].array_slot == no_node() &&
+          scalar_kind(facts[argument].array_scalar))) {
         plan.node <- actual;
         plan.diagnostic <- native_unsupported();
         return
@@ -1324,7 +1336,9 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             plan.diagnostic <- native_unsupported();
             return
         };
-        retain_storage_address(facts, code, plan, state, owner_site, slot(argument))
+        if (facts[argument].kind == source_array_loan()) {
+            adapt_array_loan(facts, code, plan, state, owner_site, slot(argument), true)
+        } else { retain_storage_address(facts, code, plan, state, owner_site, slot(argument)) }
     };
     if (facts[argument].owner_chain != no_node()) {
         prepare_call_owner(nodes, facts, code, plan, state, argument)
@@ -1413,6 +1427,40 @@ func resolve_storage_address(facts:const OperandFacts in F, code:NativeCommands 
     state:LoweringState in R, owner_site:UInt64, address:UInt64, bytes:UInt64) -> void
     where {const owner F, owner C, owner P, owner R} {
     resolve_storage_range(facts, code, plan, state, owner_site, address, bytes, bytes)
+}
+
+# A flat array under a statically known lexical span already uses its locator.
+# An incoming owner view may select either backing, or carry a direct address.
+func adapt_array_loan(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, owner_site:UInt64, address:UInt64, retain:bool) -> void
+    where {const owner F, owner C, owner P, owner R} {
+    if (moving_array_owner(state, owner_site)) return;
+    val controller <- region_controller(state, owner_site);
+    val view <- incoming_storage_view(facts, owner_site);
+    if (controller == no_node() && view == no_node()) return;
+    val ready <- no_node();
+    if (controller == no_node()) {
+        (controller <- descriptor_load(code, plan, view, 0:UInt64)):void;
+        val lexical <- new_block(plan);
+        val backed <- new_block(plan);
+        (ready <- new_block(plan)):void;
+        command(code, plan, branch_equal(), controller, 0:UInt64, lexical, backed);
+        position(code, plan, state, lexical);
+        emit(code, plan, copy_word(), controller, descriptor_load(code, plan, view, 2:UInt64));
+        command(code, plan, branch_equal(), controller, 0:UInt64, ready, backed);
+        position(code, plan, state, backed)
+    };
+    if (retain) {
+        command(code, plan, region_locator(), address, controller, address, 0:UInt64)
+    } else {
+        val header <- new_slot(plan);
+        emit(code, plan, word_constant(), header, 16:UInt64);
+        command(code, plan, region_address(), address, controller, address, header)
+    };
+    if (ready != no_node()) {
+        finish_block(code, plan, state, ready);
+        position(code, plan, state, ready)
+    }
 }
 
 func nullable_storage_address_from(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
@@ -2444,16 +2492,18 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         receive_record_call_result(facts, code, plan, state, at);
         return
     };
-    if (facts[at].kind == source_array_loan() ||
-        (facts[at].kind == source_sum_target() && storage_locator_operand(facts, at))) {
+    if (facts[at].kind == source_array_loan()) {
+        adapt_array_loan(facts, code, plan, state, facts[at].owner, slot(at), false);
+        return
+    };
+    if (facts[at].kind == source_sum_target() && storage_locator_operand(facts, at)) {
         val owner_site <- facts[at].owner;
         if (moving_array_owner(state, owner_site)) {
             plan.node <- at;
             plan.diagnostic <- native_unsupported();
             return
         };
-        val extent <- if (facts[at].kind == source_array_loan()) { 16:UInt64 } else { 1:UInt64 };
-        resolve_storage_address(facts, code, plan, state, owner_site, slot(at), extent)
+        resolve_storage_address(facts, code, plan, state, owner_site, slot(at), 1:UInt64)
     }
 }
 
@@ -2654,7 +2704,7 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
                 incoming_storage_view(facts, facts[binding].owner) != no_node()) {
                 selection <- new_slot(plan);
                 emit(code, plan, copy_word(), selection, slot(input));
-                retain_storage_address(facts, code, plan, state, facts[binding].owner, selection)
+                adapt_array_loan(facts, code, plan, state, facts[binding].owner, selection, true)
             };
             emit(code, plan, store_target(), slot(place), selection);
             emit(code, plan, copy_word(), slot(at), slot(input))
@@ -4321,6 +4371,7 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
     };
     if (facts[binding.initializer].owner != owner_site) return 0:UInt64;
     if (facts[at].kind == source_array_loan() && facts[binding.initializer].kind == source_array_loan()) {
+        if (moving_array_owner(state, owner_site)) return 0:UInt64;
         if (region_controller(state, owner_site) != no_node() || incoming_storage_view(facts, owner_site) != no_node())
             return 16:UInt64;
         return 0:UInt64
@@ -4433,7 +4484,9 @@ func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, li
             val controller <- direct_record_controller(facts, code, plan, state, at);
             if (binding.mode == PointerLocal) {
                 nullable_storage_address_from(facts, code, plan, state, facts[at].owner, controller, slot(at), retained_extent, true)
-            } else { retain_storage_address_from(facts, code, plan, state, facts[at].owner, controller, slot(at)) }
+            } else { if (facts[at].kind == source_array_loan()) {
+                adapt_array_loan(facts, code, plan, state, facts[at].owner, slot(at), true)
+            } else { retain_storage_address_from(facts, code, plan, state, facts[at].owner, controller, slot(at)) } }
         };
         return
     };
@@ -5678,6 +5731,19 @@ func lower_ordinary_array_storage(nodes:const ExprNodes in N, facts:const Operan
     finish_block(code, plan, state, ready);
     position(code, plan, state, lexical);
     val passed_head <- descriptor_load(code, plan, owner_view, 1:UInt64);
+    val span <- descriptor_load(code, plan, owner_view, 2:UInt64);
+    val stable <- new_block(plan);
+    val movable <- new_block(plan);
+    command(code, plan, branch_equal(), span, 0:UInt64, stable, movable);
+    position(code, plan, state, movable);
+    val offset <- new_slot(plan);
+    reserve_initialized_array(code, plan, state, offset, count, fill_value, no_node(), passed_head, first,
+        stride, alignment, data_offset, layout, c_layout, packed_byte, false, true);
+    val header <- new_slot(plan);
+    emit(code, plan, word_constant(), header, 16:UInt64);
+    command(code, plan, region_address(), target, span, offset, header);
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, stable);
     reserve_initialized_array(code, plan, state, target, count, fill_value, no_node(), passed_head, first,
         stride, alignment, data_offset, layout, c_layout, packed_byte, false, false);
     finish_block(code, plan, state, ready);
@@ -6545,7 +6611,7 @@ func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B
     if (!moving && (region_controller(state, owner_site) != no_node() || incoming_storage_view(facts, owner_site) != no_node())) {
         retained_view <- new_slot(plan);
         emit(code, plan, copy_word(), retained_view, slot(array));
-        retain_storage_address(facts, code, plan, state, owner_site, retained_view)
+        adapt_array_loan(facts, code, plan, state, owner_site, retained_view, true)
     };
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, index);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -6554,7 +6620,7 @@ func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B
         (view <- resolve_span_place(code, plan, state, facts, owner_site, slot(array), 16:UInt64)):void
     } else { if (retained_view != no_node()) {
         view <- retained_view;
-        resolve_storage_address(facts, code, plan, state, owner_site, view, 16:UInt64)
+        adapt_array_loan(facts, code, plan, state, owner_site, view, false)
     } };
     guard_array_index(code, plan, state, view, slot(index), syntax_first(nodes, state.syntax_used, at));
     if (moving) {
@@ -7577,7 +7643,7 @@ func lower_generic_managed_array(operations:const GenericBodyOperations in O, co
         view <- new_slot(plan);
         val unused_chain <- new_slot(plan);
         emit(code, plan, word_constant(), unused_chain, 0:UInt64);
-        write_storage_owner_view(code, plan, view, controller, unused_chain);
+        write_storage_owner_view(code, plan, view, controller, unused_chain, no_node());
         selection <- new_slot(plan);
         present <- new_slot(plan);
         if (dispatch) {
@@ -7664,7 +7730,7 @@ func lower_generic_managed_product(operations:const GenericBodyOperations in O,
     val view <- new_slot(plan);
     val chain <- new_slot(plan);
     emit(code, plan, word_constant(), chain, 0:UInt64);
-    write_storage_owner_view(code, plan, view, controller, chain);
+    write_storage_owner_view(code, plan, view, controller, chain, no_node());
     val selection <- new_slot(plan);
     val present <- new_slot(plan);
     if (dispatch) {
@@ -7708,7 +7774,7 @@ func lower_generic_loan_call(code:NativeCommands in C, plan:NativePlan in P, sta
         view <- new_slot(plan);
         val unused_chain <- new_slot(plan);
         emit(code, plan, word_constant(), unused_chain, 0:UInt64);
-        write_storage_owner_view(code, plan, view, controller, unused_chain)
+        write_storage_owner_view(code, plan, view, controller, unused_chain, no_node())
     };
     emit(code, plan, pass_argument(), first_word, 0:UInt64);
     if (pass_owner) { emit(code, plan, pass_argument(), view, 0:UInt64) };
@@ -7751,7 +7817,7 @@ func prepare_generic_call_argument(code:NativeCommands in C, plan:NativePlan in 
             chain <- new_slot(plan);
             emit(code, plan, word_constant(), chain, 0:UInt64)
         };
-        write_storage_owner_view(code, plan, prepared.view, controller, chain)
+        write_storage_owner_view(code, plan, prepared.view, controller, chain, no_node())
     };
     return
 }
@@ -8657,8 +8723,11 @@ func save_return_word(facts:const OperandFacts in F, code:NativeCommands in C, p
         } else { retain_storage_address_from(facts, code, plan, state, loan_owner, controller, destination) };
         return
     };
-    if (facts[result].kind == source_array_loan() ||
-        (facts[result].kind == source_sum_target() && facts[result].reception == borrowed_ref())) {
+    if (facts[result].kind == source_array_loan()) {
+        adapt_array_loan(facts, code, plan, state, facts[result].owner, destination, true);
+        return
+    };
+    if (facts[result].kind == source_sum_target() && facts[result].reception == borrowed_ref()) {
         val owner_site <- facts[result].owner;
         if (moving_array_owner(state, owner_site)) {
             plan.node <- site;
@@ -8875,7 +8944,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (captured != no_node()) { emit(code, plan, load_target(), slot(at), captured) }
         else { emit(code, plan, if (array_slot_alias(facts, declaration)) { load_target() } else { copy_word() },
             slot(at), slot(declaration)) };
-        resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 16:UInt64);
+        adapt_array_loan(facts, code, plan, state, facts[declaration].owner, slot(at), false);
         return
     };
     if (names[at].kind == here_receiver_binding() && declaration < at &&
@@ -8902,7 +8971,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         };
         if (facts[at].kind == source_array_loan() &&
             (regional_here_slot(state, declaration) || names[at].kind == local_binding())) {
-            resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 16:UInt64)
+            adapt_array_loan(facts, code, plan, state, facts[declaration].owner, slot(at), false)
         } else { if (facts[at].kind == source_product_loan() && storage_locator_operand(facts, declaration)) {
             resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 1:UInt64)
         } };
@@ -8953,9 +9022,11 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
                 val controller <- direct_record_controller(facts, code, plan, state, declaration);
                 if (binding.mode == PointerLocal) {
                     nullable_storage_address_from(facts, code, plan, state, facts[declaration].owner, controller, slot(at), width, false)
+                } else { if (kind == source_array_loan()) {
+                    adapt_array_loan(facts, code, plan, state, facts[declaration].owner, slot(at), false)
                 } else {
                     resolve_storage_range_from(facts, code, plan, state, facts[declaration].owner, controller, slot(at), width, width)
-                };
+                } };
                 return
             }
         }
@@ -9317,7 +9388,7 @@ func lower_exception_initializers(nodes:const ExprNodes in N, names:const NameBi
                 command(code, plan, offset_address(), place, root, offset, 1:UInt64);
                 emit(code, plan, exception_storage(), storage, owner_slot);
                 emit(code, plan, word_constant(), chain, 0:UInt64);
-                write_storage_owner_view(code, plan, view, storage, chain);
+                write_storage_owner_view(code, plan, view, storage, chain, no_node());
                 invoke_text_transfer(facts, code, plan, state, assignment, place, input, view, no_node());
                 (item <- next):void
             };

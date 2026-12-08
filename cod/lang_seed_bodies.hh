@@ -574,6 +574,7 @@ class BodyExtraction {
     std::map<size_t, size_t> prepared_owners;
     OwnerPlacements placements;
     bool regional_borrowed_result = false;
+    bool lexical_array_result = false;
   };
   struct PreparedMethodLoans {
     std::vector<std::optional<CheckedArgument>> arguments;
@@ -1571,6 +1572,12 @@ class BodyExtraction {
     return type.kind == Type::array && program.arrays.at(type.identity).source != &intrinsic_array_family();
   }
 
+  static bool intrinsic_scalar_array(const CheckedProgram &program, const Type &type) {
+    if (type.kind != Type::array) return false;
+    const auto &array = program.arrays.at(type.identity);
+    return array.source == &intrinsic_array_family() && scalar_type(array.element);
+  }
+
   static bool reference_array(const CheckedProgram &program, const Type &type) {
     return type.kind == Type::array && program.arrays.at(type.identity).storage != PlaceKind::value;
   }
@@ -1846,6 +1853,7 @@ class BodyExtraction {
       const Expression *site;
       size_t owner;
       bool regional;
+      bool lexical_array;
     };
     struct OwningOperandUse {
       const Expression *site;
@@ -2549,6 +2557,7 @@ class BodyExtraction {
       const auto owner = borrowed_result_owner(contract, expr.at);
       check_borrowed_result(contract, owner, value, expr.at);
       exit.regional_borrowed_result = returns_regional_loan(contract, owner);
+      exit.lexical_array_result = returns_lexical_array(contract, owner);
     }
 
     bool returns_regional_loan(const ResultContract &contract, size_t owner) const {
@@ -2557,10 +2566,15 @@ class BodyExtraction {
            regional_place_result(declarations(), *method_));
     }
 
+    bool returns_lexical_array(const ResultContract &contract, size_t owner) const {
+      return method_ && ordinary_loan_callable(*method_) && owner_placement(owner) == OwnerPlacement::lexical &&
+          contract.mode == ResultMode::borrowed_ref && intrinsic_scalar_array(declarations(), *contract.type);
+    }
+
     BorrowedReturn prepare_borrowed_return(const Expression &site, const ResultContract &contract,
                                            const Location &at) {
       const auto owner = borrowed_result_owner(contract, at);
-      return {&site, owner, returns_regional_loan(contract, owner)};
+      return {&site, owner, returns_regional_loan(contract, owner), returns_lexical_array(contract, owner)};
     }
 
     static void check_borrowed_result(const ResultContract &contract, size_t owner,
@@ -2667,9 +2681,13 @@ class BodyExtraction {
           adaptive_here_loan(type, mode);
       if (here_loan || (ordinary_loan_transport && (ordinary_bits_sum || (scalar_type(type) && !body_.input_placements.empty()))))
         body_.instance.frame.inputs.back().adaptive_address_owner = owner;
-      if (ordinary_borrow && !slot && ordinary_loan_callable(*method_) && named_array(declarations(), type) &&
+      const bool lexical_array = owner_placement(owner) == OwnerPlacement::lexical &&
+          intrinsic_scalar_array(declarations(), type);
+      if (ordinary_borrow && !slot && ordinary_loan_callable(*method_) &&
+          (named_array(declarations(), type) || lexical_array) &&
           !body_.instance.frame.inputs.back().regional_loan_owner) {
         body_.instance.frame.inputs.back().adaptive_array_owner = owner;
+        body_.instance.frame.inputs.back().lexical_array_view = lexical_array;
         body_.instance.bindings.at(local.binding).adaptive_array_target = true;
       }
       if (mode == ArgumentMode::owning_exception) exception_holders_.emplace(*local.place, *local.place);
@@ -4461,18 +4479,27 @@ class BodyExtraction {
       const bool array_result = result_owner && target.result.mode == ResultMode::borrowed_ref &&
           target.result.type && target.result.type->kind == Type::array;
       const bool static_array_result = array_result && owner == static_literal_owner && target.result.read_only;
+      const auto placement = facts.owner_placement(owner);
+      const bool lexical_array_result = array_result && placement == OwnerPlacement::lexical &&
+          intrinsic_scalar_array(program, *target.result.type);
       const bool placed_region_result = result_owner && regional_place_result(program, target) &&
-          facts.owner_placement(owner) == OwnerPlacement::region;
+          placement == OwnerPlacement::region;
       if (argument.type.kind == Type::raw_extent || (result_owner && target.result.fitted_extent()) ||
-          placed_region_result || (array_result && !static_array_result)) {
+          placed_region_result || (array_result && !static_array_result && !lexical_array_result)) {
         expect(!deferred && !target.source->c_linkage && target.here.empty() &&
-               facts.owner_placement(owner) == OwnerPlacement::region, at,
+               placement == OwnerPlacement::region, at,
                "seed needs a synchronous bounded extent or array result in a selected region");
         loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
         if (array_result || placed_region_result) {
           expect(ordinary_loan_callable(target), at, "seed needs an ordinary call for a regional borrowed result");
           loans.regional_borrowed_result = true;
         }
+      }
+      if (lexical_array_result) {
+        expect(!deferred && ordinary_loan_callable(target), at,
+               "seed needs an ordinary synchronous call for a lexical borrowed array result");
+        loans.placements.emplace(input_owner(loan.role), OwnerPlacement::lexical);
+        loans.lexical_array_result = true;
       }
       if (argument.type.kind == Type::array && !argument.binding_slot && ordinary_loan_callable(target) &&
           (argument.mode == ArgumentMode::borrowed_read || argument.mode == ArgumentMode::borrowed_ref)) {
@@ -4777,6 +4804,7 @@ class BodyExtraction {
       }
       op.borrowed_result = op.view = true;
       op.regional_borrowed_result = loans.regional_borrowed_result;
+      op.lexical_array_result = loans.lexical_array_result;
       op.read_only = target.result.read_only;
       op.nullable_view = target.result.nullable();
       if (op.nullable_view) op.targets.insert(null_target);
@@ -7793,8 +7821,9 @@ class BodyExtraction {
       const bool nullable_regional_array = nullable && placement == OwnerPlacement::region &&
           reference_array(declarations(), type);
       binding.adaptive_array_target = !receiving && !value && (!nullable || nullable_regional_array) &&
-          named_array(declarations(), type) &&
-          (placement == OwnerPlacement::region || (!placement && body_.instance.frame.owners.contains(owner)));
+          ((named_array(declarations(), type) &&
+            (placement == OwnerPlacement::region || (!placement && body_.instance.frame.owners.contains(owner)))) ||
+           (placement == OwnerPlacement::lexical && intrinsic_scalar_array(declarations(), type)));
       if (!receiving && !value && nullable && extraction_.reference_product(type) &&
           !initial->prepared_reference && placement == OwnerPlacement::region) {
         binding.retained_regional_target = true;
@@ -11294,6 +11323,7 @@ class BodyExtraction {
       auto operation = value_return(*result.type);
       operation.borrowed_result = true;
       operation.regional_borrowed_result = returned.regional;
+      operation.lexical_array_result = returned.lexical_array;
       add_operation(body.instance, *returned.site, std::move(operation));
       return Type::never;
     }
@@ -15942,6 +15972,7 @@ class BodyExtraction {
         input.regional_loan_owner.reset();
         input.adaptive_address_owner.reset();
         input.adaptive_array_owner.reset();
+        input.lexical_array_view = false;
       }
       body.instance.complete = true;
       program.methods[body.instance.method].instance = i;
