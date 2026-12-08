@@ -2193,7 +2193,7 @@ func resolve_list_items(source:const SourceBytes in S, nodes:const ExprNodes in 
             return;
         };
         bindings[item].scope <- state.scope_node;
-        if (kind == ArgumentSequence && argument_expansion_at(nodes, item) != no_node()) {
+        if (kind == ArgumentSequence && !call_actuals && argument_expansion_at(nodes, item) != no_node()) {
             reject_name(state, item, unsupported_variadic_body());
             return
         };

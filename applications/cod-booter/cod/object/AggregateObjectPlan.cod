@@ -1,6 +1,7 @@
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFact { FreshRegionalRoot };
 using "./../semantics/NameResolution.cod" { numeric_brand_type, shallow_spare_call, indexed_binding_destination };
 using "./../semantics/DeclarationTypes.cod" brand_backing;
+using "./../semantics/OperandChecking.cod" source_value_pack;
 using "./../semantics/OperandChecking.cod" {
     arithmetic_call_kind, arithmetic_copy_modes, arithmetic_left_owner, arithmetic_right_owner, ordinary_argument_value,
 };
@@ -146,6 +147,7 @@ export data ObjectAggregateOperation =
     IndexReferenceArray { array:UInt64, index:UInt64, binding:bool, extent32:UInt64, extent64:UInt64, } |
     BindReferenceArraySlot { destination:UInt64, source:UInt64, } |
     IndexArray { array:UInt64, index:UInt64, stride:UInt64, byte_stride:bool, backed_stride:UInt64, } |
+    IndexValuePack { pack:UInt64, index:UInt64, } |
     ReplaceBits { destination:UInt64, input:UInt64, words:UInt64, layout:UInt64, c_layout:UInt64, } |
     GenericOperationCopy { layout:UInt64, } |
     GenericOperationLayout { size32:UInt64, size64:UInt64, } |
@@ -487,6 +489,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             ProjectRecordField -> { (commands <- add_commands(commands, 40:UInt64)):void };
             ConstructReferenceArray -> { (commands <- add_commands(commands, 80:UInt64)):void };
             IndexReferenceArray -> { (commands <- add_commands(commands, 48:UInt64)):void };
+            IndexValuePack -> { (commands <- add_commands(commands, 36:UInt64)):void };
             BindReferenceArraySlot -> { (commands <- add_commands(commands, 24:UInt64)):void };
             IndexArray { val backed_stride <-, } | backed_stride != 0:UInt64 ->
                 { (commands <- add_commands(commands, 16:UInt64)):void };
@@ -1720,10 +1723,14 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 case views[at] of {
                     ObjectScalarIndex { val target <-, val index <-, } -> {
                         if (array_bounds_checked(facts, at) && facts[at].reference_index == no_node()) {
-                            (plans[at] <- make IndexArray {
-                                array <- target; index <- index; stride <- 1:UInt64;
-                                byte_stride <- facts[target].array_scalar == scalar_u8(); backed_stride <- 0:UInt64
-                            }):void
+                            if (facts[target].kind == source_value_pack()) {
+                                (plans[at] <- make IndexValuePack { pack <- target; index <- index }):void
+                            } else {
+                                (plans[at] <- make IndexArray {
+                                    array <- target; index <- index; stride <- 1:UInt64;
+                                    byte_stride <- facts[target].array_scalar == scalar_u8(); backed_stride <- 0:UInt64
+                                }):void
+                            }
                         }
                     };
                     _ -> {}

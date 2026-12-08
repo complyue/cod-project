@@ -40,7 +40,10 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/OperandChecking.cod" { has_byte_place, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" { is_raw_array_element, array_slot_alias };
-using "./../semantics/OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call, builtin_arithmetic_operation, ordinary_argument_value };
+using "./../semantics/OperandChecking.cod" {
+    selected_arithmetic_call, builtin_arithmetic_call, builtin_arithmetic_operation, ordinary_argument_value, source_value_pack,
+};
+using "./../syntax/ParserStorage.cod" argument_expansion_at;
 using "./../semantics/OperandChecking.cod" authored_bounds_call;
 using "./../semantics/ExceptionTypes.cod" first_bounds_argument;
 using "./../providers" ABIStorageRows;
@@ -62,7 +65,7 @@ using "./AggregateObjectPlan.cod" {
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, ArithmeticCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference, ProjectStoredAbstract, ProjectTextField,
         InitializeStoredReference, InitializeTextPlace, InitializeBitsField, ReceiveCaseFields, ReceiveBitsField, ReceiveTextField, LexicalSumTag,
-        ProjectBitsField, ProjectRecordField, ConstructArray, ConstructReferenceArray, IndexReferenceArray, BindReferenceArraySlot, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericRecordFieldLayout, GenericRecordLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementRead, GenericElementWrite, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
+        ProjectBitsField, ProjectRecordField, ConstructArray, ConstructReferenceArray, IndexReferenceArray, BindReferenceArraySlot, IndexArray, IndexValuePack, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericRecordFieldLayout, GenericRecordLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementRead, GenericElementWrite, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer, unresolved_decimal };
@@ -2369,6 +2372,200 @@ func lower_native_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     emit(code, plan, store_target(), payload, resource)
 }
 
+# A private pack contains its logical count, the segment count and that
+# many pointer/count pairs. The call owns the prepared segment storage.
+func pack_segment_address(code:NativeCommands in C, plan:NativePlan in P,
+    segments:UInt64, ordinal:UInt64) -> UInt64 where {owner C, owner P} {
+    val address <- new_slot(plan);
+    command(code, plan, advance_words(), address, segments, ordinal, 2:UInt64);
+    return address
+}
+
+func copy_pack_values(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    destination:UInt64, source:UInt64, bytes:UInt64) -> void where {owner C, owner P, owner R} {
+    val copy <- new_block(plan);
+    val done <- new_block(plan);
+    command(code, plan, branch_equal(), bytes, 0:UInt64, done, copy);
+    position(code, plan, state, copy);
+    command(code, plan, copy_bytes(), destination, source, bytes, 0:UInt64);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done)
+}
+
+func copy_forwarded_pack(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    destination:UInt64, pack:UInt64) -> void where {owner C, owner P, owner R} {
+    val limit <- descriptor_load(code, plan, pack, 1:UInt64);
+    val segments <- descriptor_word(code, plan, pack, 2:UInt64);
+    val ordinal <- new_slot(plan);
+    val written <- new_slot(plan);
+    val cursor <- new_slot(plan);
+    val one <- new_slot(plan);
+    val eight <- new_slot(plan);
+    emit(code, plan, word_constant(), ordinal, 0:UInt64);
+    emit(code, plan, word_constant(), written, 0:UInt64);
+    emit(code, plan, word_constant(), one, 1:UInt64);
+    emit(code, plan, word_constant(), eight, 8:UInt64);
+    val loop <- new_block(plan);
+    val next <- new_block(plan);
+    val done <- new_block(plan);
+    finish_block(code, plan, state, loop);
+    position(code, plan, state, loop);
+    command(code, plan, compare_words(), cursor, ordinal, limit, less_words());
+    command(code, plan, branch_equal(), cursor, 0:UInt64, done, next);
+    position(code, plan, state, next);
+    val segment <- pack_segment_address(code, plan, segments, ordinal);
+    val data <- descriptor_load(code, plan, segment, 0:UInt64);
+    val count <- descriptor_load(code, plan, segment, 1:UInt64);
+    val bytes <- new_slot(plan);
+    command(code, plan, checked_multiply(), bytes, count, eight, arithmetic_fault());
+    command(code, plan, advance_words(), cursor, destination, written, 1:UInt64);
+    copy_pack_values(code, plan, state, cursor, data, bytes);
+    command(code, plan, checked_add(), written, written, count, arithmetic_fault());
+    command(code, plan, checked_add(), ordinal, ordinal, one, arithmetic_fault());
+    finish_block(code, plan, state, loop);
+    position(code, plan, state, done)
+}
+
+func extend_value_pack(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    total:UInt64, count:UInt64, located:UInt64) -> void where {owner C, owner P, owner R} {
+    command(code, plan, checked_add(), total, total, count, arithmetic_fault());
+    guard_word(code, plan, state, arithmetic_fault(), false, invalid_capacity_identity(), located);
+    val fits <- array_count_fits(code, plan, total, 8:UInt64, 0:UInt64);
+    guard_word(code, plan, state, fits, true, invalid_capacity_identity(), located)
+}
+
+func snapshot_pack_segment(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, actual:UInt64, destination:UInt64, allocation_head:UInt64,
+    total:UInt64, count:UInt64, located:UInt64) -> void where {const owner F, owner C, owner P, owner R} {
+    val forwarded <- facts[actual].kind == source_value_pack();
+    val source <- slot(actual);
+    if (!forwarded && moving_array_owner(state, facts[actual].owner)) {
+        (source <- resolve_span_place(code, plan, state, facts, facts[actual].owner, source, 16:UInt64)):void
+    };
+    emit(code, plan, load_target(), count, source);
+    extend_value_pack(code, plan, state, total, count, located);
+    val nonempty <- new_block(plan);
+    val done <- new_block(plan);
+    emit(code, plan, word_constant(), destination, 0:UInt64);
+    command(code, plan, branch_equal(), count, 0:UInt64, done, nonempty);
+    position(code, plan, state, nonempty);
+    val bytes <- new_slot(plan);
+    val stride <- new_slot(plan);
+    emit(code, plan, word_constant(), stride, 8:UInt64);
+    command(code, plan, checked_multiply(), bytes, count, stride, arithmetic_fault());
+    command(code, plan, lexical_extent(), destination, bytes, allocation_head, 8:UInt64);
+    guard_word(code, plan, state, destination, true, out_of_memory_identity(), located);
+    if (forwarded) { copy_forwarded_pack(code, plan, state, destination, source) }
+    else {
+        val data <- new_slot(plan);
+        emit(code, plan, array_data(), data, source);
+        command(code, plan, copy_bytes(), destination, data, bytes, 0:UInt64)
+    };
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done)
+}
+
+func prepare_value_pack_inputs(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    pack:UInt64, allocation_head:UInt64, total:UInt64, first:UInt64, first_tail:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    val argument <- first;
+    val in_tail <- false;
+    val placed <- 0:UInt64;
+    val actual <- no_node();
+    val cells <- new_slot(plan);
+    val length <- new_slot(plan);
+    val located <- no_node();
+    for (unused in 0:UInt64 .. state.syntax_used) {
+        if (argument == no_node() || !state.live || plan.diagnostic != 0:UInt8) return;
+        actual <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, argument);
+        in_tail <- in_tail || argument == first_tail;
+        if (!in_tail) {
+            prepare_argument(nodes, names, links, interfaces, facts, sites, code, plan, state, argument, actual)
+        } else {
+            located <- syntax_first(nodes, state.syntax_used, actual);
+            if (argument_expansion_at(nodes, argument) != no_node()) {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
+                if (!state.live || plan.diagnostic != 0:UInt8) return;
+                snapshot_pack_segment(facts, code, plan, state, actual, cells, allocation_head, total, length, located)
+            } else {
+                prepare_argument(nodes, names, links, interfaces, facts, sites, code, plan, state, argument, actual);
+                if (!state.live || plan.diagnostic != 0:UInt8) return;
+                emit(code, plan, place_address(), cells, slot(argument));
+                emit(code, plan, word_constant(), length, 1:UInt64);
+                extend_value_pack(code, plan, state, total, length, located)
+            };
+            emit(code, plan, store_target(), descriptor_word(code, plan, pack, 2:UInt64 + placed * 2:UInt64), cells);
+            emit(code, plan, store_target(), descriptor_word(code, plan, pack, 3:UInt64 + placed * 2:UInt64), length);
+            (placed <- placed + 1:UInt64):void
+        };
+        (argument <- links[argument].next):void
+    };
+    (plan.diagnostic <- invalid_native_module()):void
+}
+
+func pass_value_pack_prefix(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
+    first:UInt64, first_tail:UInt64, used:UInt64) -> void where {const owner L, owner C, owner P} {
+    val argument <- first;
+    for (unused in 0:UInt64 .. used) {
+        if (argument == first_tail) return;
+        emit(code, plan, pass_argument(), slot(argument), 0:UInt64);
+        (argument <- links[argument].next):void
+    };
+    (plan.diagnostic <- invalid_native_module()):void
+}
+
+func lower_value_pack_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    call:UInt64, first:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    val pack <- new_slot(plan);
+    emit(code, plan, allocate_words(), pack, 2:UInt64 + 2:UInt64 * facts[call].pack_segments);
+    val total <- new_slot(plan);
+    emit(code, plan, word_constant(), total, 0:UInt64);
+    val allocations <- new_slot(plan);
+    val allocation_head <- new_slot(plan);
+    emit(code, plan, word_constant(), allocations, 0:UInt64);
+    emit(code, plan, place_address(), allocation_head, allocations);
+    val exception_target <- state.exception_target;
+    val return_target <- state.return_target;
+    val abandoned <- new_block(plan);
+    val returning <- if (return_target == no_node()) { no_node() } else { new_block(plan) };
+    state.exception_target <- abandoned;
+    state.return_target <- returning;
+    val first_tail <- facts[call].pack_first;
+    prepare_value_pack_inputs(nodes, names, links, interfaces, facts, sites, code, plan, state,
+        pack, allocation_head, total, first, first_tail);
+    val entered <- state.live && plan.diagnostic == 0:UInt8;
+    state.exception_target <- exception_target;
+    state.return_target <- return_target;
+    if (entered) {
+        emit(code, plan, store_target(), descriptor_word(code, plan, pack, 0:UInt64), total);
+        val segments <- new_slot(plan);
+        emit(code, plan, word_constant(), segments, facts[call].pack_segments);
+        emit(code, plan, store_target(), descriptor_word(code, plan, pack, 1:UInt64), segments);
+        pass_value_pack_prefix(links, code, plan, first, first_tail, state.syntax_used);
+        emit(code, plan, pass_argument(), pack, 0:UInt64);
+        command(code, plan, invoke_function(), plan.function_base + facts[call].call_definition,
+            slot(call), call_category(), call_site());
+        emit(code, plan, text_release(), allocations, 0:UInt64);
+        propagate_invocation_failure(code, plan, state, slot(call), no_node())
+    };
+    val next <- if (state.live) { new_block(plan) } else { no_node() };
+    if (next != no_node()) { finish_block(code, plan, state, next) };
+    position(code, plan, state, abandoned);
+    emit(code, plan, text_release(), allocations, 0:UInt64);
+    finish_block(code, plan, state, exception_target);
+    if (returning != no_node()) {
+        position(code, plan, state, returning);
+        emit(code, plan, text_release(), allocations, 0:UInt64);
+        finish_block(code, plan, state, return_target)
+    };
+    if (next != no_node()) { position(code, plan, state, next) }
+}
+
 func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                 facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                 plan:NativePlan in P, state:LoweringState in R, at:UInt64, arguments:UInt64, first:UInt64, symbolic:bool) -> void
@@ -2414,6 +2611,10 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
     if (!first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, arguments, ArgumentSequence, first_argument)) {
         plan.diagnostic <- invalid_native_module();
         return;
+    };
+    if (facts[at].pack_segments != no_node()) {
+        lower_value_pack_call(nodes, names, links, interfaces, facts, sites, code, plan, state, at, first_argument);
+        return
     };
     val prefix <- builtin_prefix_operation(facts, at);
     if (prefix != 0:UInt64) {
@@ -6764,6 +6965,45 @@ func guard_array_index(code:NativeCommands in C, plan:NativePlan in P, state:Low
     guard_bounds(code, plan, state, in_bounds, index, count, source_offset)
 }
 
+func lower_value_pack_index(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, pack:UInt64, index:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, pack);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, index);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val descriptor <- slot(pack);
+    guard_array_index(code, plan, state, descriptor, slot(index), syntax_first(nodes, state.syntax_used, at));
+    val segments <- descriptor_word(code, plan, descriptor, 2:UInt64);
+    val ordinal <- new_slot(plan);
+    val remaining <- new_slot(plan);
+    val one <- new_slot(plan);
+    emit(code, plan, word_constant(), ordinal, 0:UInt64);
+    emit(code, plan, copy_word(), remaining, slot(index));
+    emit(code, plan, word_constant(), one, 1:UInt64);
+    val loop <- new_block(plan);
+    val next <- new_block(plan);
+    val found <- new_block(plan);
+    finish_block(code, plan, state, loop);
+    position(code, plan, state, loop);
+    val segment <- pack_segment_address(code, plan, segments, ordinal);
+    val length <- descriptor_load(code, plan, segment, 1:UInt64);
+    val belongs <- new_slot(plan);
+    command(code, plan, compare_words(), belongs, remaining, length, less_words());
+    command(code, plan, branch_equal(), belongs, 0:UInt64, next, found);
+    position(code, plan, state, next);
+    command(code, plan, checked_subtract(), remaining, remaining, length, arithmetic_fault());
+    command(code, plan, checked_add(), ordinal, ordinal, one, arithmetic_fault());
+    finish_block(code, plan, state, loop);
+    position(code, plan, state, found);
+    val data <- descriptor_load(code, plan, segment, 0:UInt64);
+    command(code, plan, advance_words(), slot(at), data, remaining, 1:UInt64);
+    if (facts[at].reception == independent_value())
+        { emit(code, plan, load_target(), slot(at), slot(at)) };
+}
+
 func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -9117,7 +9357,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     val captured <- captured_place(code, plan, state, at);
     if (selector_value(facts[at].kind) || selector_abstraction(facts[at].kind) ||
-        facts[at].kind == matched_slice_field()) {
+        facts[at].kind == matched_slice_field() || facts[at].kind == source_value_pack()) {
         if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
         else { emit(code, plan, load_target(), slot(at), captured) };
         return
@@ -10312,6 +10552,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             BindReferenceArraySlot { val destination <-, val source <-, } -> {
                 lower_reference_array_binding(nodes, names, links, interfaces, facts, sites, code, plan, state,
                     at, destination, source);
+                return
+            };
+            IndexValuePack { val pack <-, val index <-, } -> {
+                lower_value_pack_index(nodes, names, links, interfaces, facts, sites, code, plan, state, at, pack, index);
                 return
             };
             IndexArray { val array <-, val index <-, val stride <-, val byte_stride <-, val backed_stride <-, } -> {
