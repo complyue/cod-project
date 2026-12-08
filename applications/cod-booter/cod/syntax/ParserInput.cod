@@ -3,7 +3,7 @@ using "ASCII" ASCII {
     LEFT_BRACE, RIGHT_BRACE, PIPE
 };
 using "./Lexer.cod" {
-    const_word, exception_word, identifier, in_word, lexical_error, not_word, own_word, owner_word, punctuation,
+    symbol_name, const_word, exception_word, identifier, in_word, lexical_error, not_word, own_word, owner_word, punctuation,
     reserved_lexical_binder, reserved_module_name, postpon_word, catch_word, eager_arithmetic_code,
     val_word, ref_word, ptr_word,
 };
@@ -12,7 +12,7 @@ using "./ParserStorage.cod" {
 };
 using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./ParserStorage.cod" ExprPayload {
-    NameReference, ModuleSyntax, ModuleItem, BlockSyntax, ScopeSyntax, BlockItem, AnnotatedBinding,
+    SymbolReference, NameReference, ModuleSyntax, ModuleItem, BlockSyntax, ScopeSyntax, BlockItem, AnnotatedBinding,
         OwnerQualifiedType, AppliedType, TypeListItem, StructuralOwnerConstraint
 };
 using "./ParserStorage.cod" AstSlot { Occupied };
@@ -476,6 +476,23 @@ export func reset_parse_result(first:UInt64, result:ParseResult in R) -> void wh
     result.lexical_reports <- 0:UInt64;
     result.exhausted <- false;
     return;
+}
+
+func expected_symbol() -> UInt8 { return 18:UInt8; }
+
+export func parse_symbol(tokens:const Tokens in T, nodes:ExprNodes in A,
+                         result:ParseResult in R, past:UInt64) -> bool
+    where {const owner T, owner A, owner R} {
+    val at <- result.next;
+    if (at >= past || tokens[at].kind != symbol_name()) {
+        result.diagnostic <- expected_symbol();
+        return false;
+    } else {};
+    val first <- tokens[at].first;
+    append_syntax_node(nodes, result, first, tokens[at].past, make SymbolReference {});
+    if (result.diagnostic != 0:UInt8) return false;
+    result.next <- at + 1:UInt64;
+    return true;
 }
 
 export func parse_module_name(source:const SourceBytes in S, tokens:const Tokens in T,

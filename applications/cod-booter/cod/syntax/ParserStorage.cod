@@ -1725,12 +1725,14 @@ func signature_step(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
 }
 
 func read_signature_header(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
-                            name:const NodeId in I, parameters:const NodeLink in P, required:NameSyntax,
+                            name:const NodeId in I, parameters:const NodeLink in P,
                             sites:SignatureSites in S, shape:SignatureSyntax) -> SignatureSyntax
     where {const owner N, const owner I, const owner P, owner S} {
     if (!published_syntax_id(nodes, revision, at, name) ||
-        name_syntax(nodes, at, name.index) != required ||
         !optional_syntax_link(nodes, revision, at, parameters, sites.parameter_tail))
+        return InvalidSignature:SignatureSyntax;
+    val syntax <- name_syntax(nodes, at, name.index);
+    if (syntax != (SymbolicName:NameSyntax) && (shape == (ScopedProcedureHead:SignatureSyntax) || syntax != (OrdinaryName:NameSyntax)))
         return InvalidSignature:SignatureSyntax;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     if (sites.parameter_tail != no_node() &&
@@ -1749,12 +1751,10 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (CallableHeader { val name <- name, val formals <- parameters, }) -> {
-                    read_signature_header(nodes, revision, at, name, formals, OrdinaryName:NameSyntax,
-                                          sites, SignatureHead:SignatureSyntax)
+                    read_signature_header(nodes, revision, at, name, formals, sites, SignatureHead:SignatureSyntax)
                 };
                 (ScopedProcedureHeader { val name <- name, val formals <- parameters, }) -> {
-                    read_signature_header(nodes, revision, at, name, formals, SymbolicName:NameSyntax,
-                                          sites, ScopedProcedureHead:SignatureSyntax)
+                    read_signature_header(nodes, revision, at, name, formals, sites, ScopedProcedureHead:SignatureSyntax)
                 };
                 (ValueResult { val previous <- previous, val target <- type_name, val readonly <- readonly, }) -> {
                     signature_step(nodes, revision, at, previous, target, readonly, sites, ValueResultClause:SignatureSyntax)

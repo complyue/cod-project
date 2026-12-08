@@ -119,7 +119,7 @@ using "./../graph/ModuleExports.cod" {
     array_slot_callable_shape, named_value_family_shape,
     symbol_export, abstract_type_export, lexical_builder_export, scalar_type_export, aggregate_export_shape,
     numeric_record_shape, graph_record_shape, graph_array_record_shape, graph_word_record_shape,
-    niladic_void_procedure_symbol_shape, u64_symbol_shape, enum_symbol_shape, scalar_symbol_shape,
+    niladic_void_procedure_symbol_shape, niladic_u64_procedure_symbol_shape, u64_symbol_shape, enum_symbol_shape, scalar_symbol_shape,
     CheckedSelections, CheckedSelection { SelectedResource }, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     checked_selection_site, project_public_import, same_selection_spelling,
     generic_product_export, placement_only_product_shape, generic_array_export, generic_abstract_export, generic_callable_export, brand_export, region_schema_export,
@@ -9842,15 +9842,19 @@ func publish_selection(selected:const SelectedExports in E, site:UInt64,
     return selected[site:AstRow].kind != 0:UInt8;
 }
 
-export func niladic_void_procedure_symbol(nodes:const ExprNodes in N, names:const NameBindings in B,
-    target:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
+export func published_procedure_symbol_shape(nodes:const ExprNodes in N, names:const NameBindings in B,
+    target:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B} {
     ref contract = make ProcedureSymbolSites {
         symbol <- no_node(); input_tail <- no_node(); result_type <- no_node(); arrow <- no_node()
     };
     ref result = make ProcedureTypeSites { name <- no_node(); mode <- ValueFormal; readonly <- false };
-    return inspect_procedure_symbol(nodes, revision, used, target, contract) && contract.input_tail == no_node() &&
-        inspect_procedure_type(nodes, revision, used, contract.result_type, result) &&
-        result.mode == ValueFormal && !result.readonly && names[result.name].kind == builtin_void()
+    if (!inspect_procedure_symbol(nodes, revision, used, target, contract) || contract.input_tail != no_node() ||
+        !inspect_procedure_type(nodes, revision, used, contract.result_type, result) ||
+        result.mode != ValueFormal || result.readonly) return 0:UInt8;
+    val kind <- names[result.name].kind;
+    if (kind == builtin_void()) return niladic_void_procedure_symbol_shape();
+    if (kind == builtin_u64()) return niladic_u64_procedure_symbol_shape();
+    return 0:UInt8
 }
 
 func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
@@ -9868,9 +9872,10 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
     if (kind == ordinary_selection() || kind == symbolic_selection())
         return publish_selection(selected, target, exports, at);
     if (kind == procedure_symbol_binding()) {
-        if (!niladic_void_procedure_symbol(nodes, names, target, used, revision)) return false;
+        val procedure_shape <- published_procedure_symbol_shape(nodes, names, target, used, revision);
+        if (procedure_shape == 0:UInt8) return false;
         exports[at:ExportRow].kind <- symbol_export();
-        exports[at:ExportRow].shape <- niladic_void_procedure_symbol_shape();
+        exports[at:ExportRow].shape <- procedure_shape;
         return true
     };
     if (generic_type_binding(kind)) {

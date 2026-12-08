@@ -6,6 +6,7 @@ using "ASCII" ASCII {
     PIPE, RIGHT_BRACE
 };
 using "./ParserInput.cod" {
+    parse_symbol,
     ParseResult, append_syntax_node, append_block_item, append_block, append_qualified_type,
     exception_binder_width, expected_name, expected_type, parse_binding_name, parse_local_binding_name,
     parse_identifier, parse_named_type, punct_at, punct_pair_at, reset_parse_result, expected_c_linkage, closing_token,
@@ -106,7 +107,6 @@ func expected_try_clause() -> UInt8 { return 13:UInt8; }
 func expected_catch_header() -> UInt8 { return 14:UInt8; }
 func expected_catch_name() -> UInt8 { return 15:UInt8; }
 export func catch_all_must_be_last() -> UInt8 { return 17:UInt8; }
-func expected_symbol() -> UInt8 { return 18:UInt8; }
 func expected_binding_operator() -> UInt8 { return 21:UInt8; }
 func unsupported_fixed_reference_group() -> UInt8 { return 148:UInt8 }
 func expected_condition_open() -> UInt8 { return 27:UInt8; }
@@ -720,21 +720,6 @@ func parse_try(source:const SourceBytes in S, tokens:const Tokens in T,
         return;
     } else {};
     append_protected_block(nodes, result, first, body, last, false);
-}
-
-export func parse_symbol(tokens:const Tokens in T, nodes:ExprNodes in A,
-                         result:ParseResult in R, past:UInt64) -> bool
-    where {const owner T, owner A, owner R} {
-    val at <- result.next;
-    if (at >= past || tokens[at].kind != symbol_name()) {
-        result.diagnostic <- expected_symbol();
-        return false;
-    } else {};
-    val first <- tokens[at].first;
-    append_syntax_node(nodes, result, first, tokens[at].past, make SymbolReference {});
-    if (result.diagnostic != 0:UInt8) return false;
-    result.next <- at + 1:UInt64;
-    return true;
 }
 
 func parse_behave(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -2102,7 +2087,9 @@ export func parse_callable(source:const SourceBytes in S, tokens:const Tokens in
         } else {};
         (result.next <- result.next + 1:UInt64):void;
     } else {};
-    parse_callable_signature(source, tokens, nodes, result, past, native, !native && !lexical);
+    val symbolic <- !native && !function_form && !lexical && result.next < past &&
+        tokens[result.next].kind == symbol_name();
+    parse_callable_signature(source, tokens, nodes, result, past, native, !native && !lexical, symbolic);
     if (result.diagnostic != 0:UInt8) return;
     val header <- result.root;
     if (native && punct_at(source, tokens, result.next, past) == SEMICOLON) {
@@ -2112,7 +2099,7 @@ export func parse_callable(source:const SourceBytes in S, tokens:const Tokens in
         });
         return;
     } else {};
-    if (!native && !lexical && punct_at(source, tokens, result.next, past) == SEMICOLON) {
+    if (!native && !lexical && !symbolic && punct_at(source, tokens, result.next, past) == SEMICOLON) {
         append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, header),
             make CallablePromise {
             header <- make NodeId { revision <- result.revision; index <- header; };

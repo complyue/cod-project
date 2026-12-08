@@ -4291,6 +4291,26 @@ func returns_function_value(nodes:const ExprNodes in N, bindings:const NameBindi
         bindings[sites.annotation].kind == function_value_annotation()
 }
 
+func resolve_call_head(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:NameWork in W, state:NameState in R, callee:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    if (name_syntax(nodes, state.syntax_used, callee) != SymbolicName) {
+        resolve_expression(source, nodes, bindings, work, state, callee);
+        return
+    };
+    bindings[callee].scope <- state.scope_node;
+    bindings[callee].finalizer <- state.finalizer;
+    work[callee].effect_prefix <- state.effect_prefix;
+    resolve_value(source, nodes, bindings, work, state, callee, true, false);
+    if (state.diagnostic != 0:UInt8 || bindings[callee].kind != procedure_symbol_binding()) return;
+    val first <- work[bindings[callee].declaration].next_method;
+    if (first == no_node()) {
+        reject_name(state, callee, unsupported_scoped_procedure());
+        return
+    };
+    remember(bindings, callee, first, callable_binding())
+}
+
 func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                          work:NameWork in W, state:NameState in R, at:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -4761,7 +4781,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         reject_name(state, at, invalid_module_tree());
                         return;
                     };
-                    resolve_expression(source, nodes, bindings, work, state, callee.index);
+                    resolve_call_head(source, nodes, bindings, work, state, callee.index);
                     reject_noncallable_shadow(nodes, bindings, work, state, callee.index);
                     if (state.diagnostic != 0:UInt8) return;
                     mark_shallow_spare_selector(source, nodes, work, at, callee.index, arguments.index,
@@ -4802,7 +4822,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         reject_name(state, at, invalid_module_tree());
                         return;
                     };
-                    resolve_expression(source, nodes, bindings, work, state, callee.index);
+                    resolve_call_head(source, nodes, bindings, work, state, callee.index);
                     reject_noncallable_shadow(nodes, bindings, work, state, callee.index);
                     if (state.diagnostic != 0:UInt8) return;
                     mark_shallow_spare_selector(source, nodes, work, at, callee.index, no_node(),
@@ -5594,6 +5614,20 @@ func register_named_override(source:const SourceBytes in S, nodes:const ExprNode
     remember(bindings, form, family, callable_binding())
 }
 
+func register_procedure_method(bindings:NameBindings in B, work:NameWork in W, state:NameState in R,
+    name:UInt64, form:UInt64, found:UInt64) -> bool where {owner B, owner W, owner R} {
+    if (found == no_node() || bindings[found].kind != procedure_symbol_binding()) {
+        reject_name(state, name, unsupported_procedure_symbol());
+        return false
+    };
+    val declaration <- bindings[found].declaration;
+    work[form].next_method <- work[declaration].next_method;
+    work[declaration].next_method <- form;
+    remember(bindings, name, declaration, procedure_symbol_binding());
+    remember(bindings, form, form, callable_binding());
+    return true
+}
+
 func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                          selected:const SelectedExports in E, selections:const CheckedSelections in C,
                          selected_used:UInt64, work:NameWork in W, state:NameState in R,
@@ -5637,139 +5671,143 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
             name <- signature_name(nodes, state.syntax_revision, state.syntax_used, sites.signature);
             if (name == no_node()) { reject_name(state, form, invalid_module_tree()); return; };
             found <- lookup(source, nodes, work, name, 0:UInt64, state.used);
-            candidate <- work[name].module_selection;
-            predecessor <- arithmetic_selection(selections, selected_used, candidate, state.syntax_revision, interfaces, published);
-            named_predecessor <- named_predecessor_selection(nodes, selections, selected_used, candidate,
-                state.syntax_used, state.syntax_revision, interfaces, published, named_site);
-            operation <- arithmetic_name(source, nodes, name);
-            if (predecessor != (no_node()):InterfaceRow) {
-                inherited_operation <- case interfaces[predecessor].payload of {
-                    ArithmeticFamily { val operation <-, } -> operation;
-                    _ -> 0:UInt8
-                };
-                if (inherited_operation == 0:UInt8 || (operation != 0:UInt8 && operation != inherited_operation)) {
-                    reject_name(state, name, unproved_module_binding());
-                    return
-                };
-                (operation <- inherited_operation):void
-            };
-            if (operation != 0:UInt8) {
-                if (candidate != no_node() && (predecessor == (no_node()):InterfaceRow ||
-                    !permits_module_family_extension(selections, selected_used, candidate, state.syntax_revision))) {
-                    reject_name(state, name, unproved_module_binding());
-                    return
-                };
-                register_arithmetic_method(source, nodes, bindings, work, state, name, form, found, predecessor, operation)
-            } else { if (named_predecessor != (no_node():InterfaceRow)) {
-                generic_predecessor <- interfaces[named_predecessor].interface_kind == generic_callable_interface();
-                text_predecessor <- interfaces[named_predecessor].interface_kind == source_text_family_interface();
-                if (if (text_predecessor) { (sites.function_form) } else {
-                    (!generic_predecessor && !sites.function_form) || module_item_publication(nodes, state.syntax_used, item)
-                }) {
-                    reject_name(state, name, unproved_module_binding());
-                    return
-                };
-                register_named_override(source, nodes, bindings, work, state,
-                    name, form, found, candidate, named_predecessor, named_site,
-                    generic_predecessor || text_predecessor || interfaces[named_predecessor].interface_kind == named_value_family_interface(),
-                    if (generic_predecessor) { GenericPredecessorReady } else {
-                        if (text_predecessor) { TextPredecessorReady } else { NamedPredecessorReady }
-                    })
-            } else { if (found != no_node() && bindings[found].kind == generic_product_binding()) {
-                product <- bindings[found].declaration;
-                if (work[product].next_method != no_node()) {
-                    reject_name(state, form, unsupported_generic_constructor());
-                    return
-                };
-                # The product is the root of its constructor family.
-                work[product].next_method <- form;
-                remember(bindings, form, product, generic_constructor_binding());
-            } else { if (found != no_node() && bindings[found].kind == constructor_type()) {
-                arm <- bindings[found].declaration;
-                if (work[arm].next_method != no_node() || sites.body == no_node() ||
-                    module_item_publication(nodes, state.syntax_used, item)) {
-                    reject_name(state, form, unsupported_constructor_initializer());
-                    return
-                };
-                work[arm].next_method <- form;
-                remember(bindings, form, arm, sum_constructor_binding())
+            if (name_syntax(nodes, state.syntax_used, name) == SymbolicName) {
+                if (!register_procedure_method(bindings, work, state, name, form, found)) return
             } else {
-                if (found == no_node() && selected[name:AstRow].constructor_selection != no_node()) {
-                    reject_name(state, form, unsupported_constructor_initializer());
-                    return;
-                };
-                variadic <- variadic_method_formal(nodes, state.syntax_revision, state.syntax_used,
-                    form) != no_node();
-                if (found != no_node() && bindings[found].kind == ordinary_selection() &&
-                    (extensible_selection(nodes, selected, bindings[found].declaration,
-                        state.syntax_revision, state.syntax_used) ||
-                     (bindings[found].module_use == (SelectedValue:ModuleNameUse) &&
-                      permits_module_family_extension(selections, selected_used, work[found].module_selection,
-                          state.syntax_revision)))) {
-                    family <- bindings[found].declaration;
-                    inherited <- if (bindings[found].module_use == (SelectedValue:ModuleNameUse)) {
-                        checked_selection_membership(selections, selected_used, work[found].module_selection,
-                            state.syntax_revision, interfaces, published)
-                    } else { selected_family_membership(selected, family, interfaces, published) };
-                    if (inherited == (VariadicMethod:FamilyMembership) ||
-                        (variadic && inherited == (FixedMethods:FamilyMembership))) {
-                        reject_name(state, form, conflicting_variadic_family());
-                        return
-                    }
-                };
-                if (found != no_node() && bindings[found].kind == callable_binding()) {
-                    family <- bindings[found].declaration;
-                    if (variadic_method_formal(nodes, state.syntax_revision, state.syntax_used,
-                        form) != no_node() ||
-                        variadic_method_formal(nodes, state.syntax_revision, state.syntax_used,
-                            family) != no_node()) {
-                        reject_name(state, form, conflicting_variadic_family());
-                        return
-                    }
-                };
                 candidate <- work[name].module_selection;
-                if (found == no_node() && state.module_candidates && candidate != no_node()) {
-                    if (!allow_families || !permits_module_family_extension(selections, selected_used,
-                        candidate, state.syntax_revision)) {
+                predecessor <- arithmetic_selection(selections, selected_used, candidate, state.syntax_revision, interfaces, published);
+                named_predecessor <- named_predecessor_selection(nodes, selections, selected_used, candidate,
+                    state.syntax_used, state.syntax_revision, interfaces, published, named_site);
+                operation <- arithmetic_name(source, nodes, name);
+                if (predecessor != (no_node()):InterfaceRow) {
+                    inherited_operation <- case interfaces[predecessor].payload of {
+                        ArithmeticFamily { val operation <-, } -> operation;
+                        _ -> 0:UInt8
+                    };
+                    if (inherited_operation == 0:UInt8 || (operation != 0:UInt8 && operation != inherited_operation)) {
                         reject_name(state, name, unproved_module_binding());
                         return
                     };
-                    inherited <- checked_selection_membership(selections, selected_used, candidate,
-                        state.syntax_revision, interfaces, published);
-                    if (inherited == (VariadicMethod:FamilyMembership) ||
-                        (variadic && inherited == (FixedMethods:FamilyMembership))) {
-                        reject_name(state, form, conflicting_variadic_family());
+                    (operation <- inherited_operation):void
+                };
+                if (operation != 0:UInt8) {
+                    if (candidate != no_node() && (predecessor == (no_node()):InterfaceRow ||
+                        !permits_module_family_extension(selections, selected_used, candidate, state.syntax_revision))) {
+                        reject_name(state, name, unproved_module_binding());
                         return
                     };
-                    if (!select_on_lexical_miss(bindings, work, state, name,
-                        (SelectedValue:ModuleNameUse), false)) {
-                        reject_name(state, name, invalid_module_tree());
+                    register_arithmetic_method(source, nodes, bindings, work, state, name, form, found, predecessor, operation)
+                } else { if (named_predecessor != (no_node():InterfaceRow)) {
+                    generic_predecessor <- interfaces[named_predecessor].interface_kind == generic_callable_interface();
+                    text_predecessor <- interfaces[named_predecessor].interface_kind == source_text_family_interface();
+                    if (if (text_predecessor) { (sites.function_form) } else {
+                        (!generic_predecessor && !sites.function_form) || module_item_publication(nodes, state.syntax_used, item)
+                    }) {
+                        reject_name(state, name, unproved_module_binding());
                         return
                     };
-                    work[state.used].active <- name;
-                    (state.used <- state.used + 1:UInt64):void
+                    register_named_override(source, nodes, bindings, work, state,
+                        name, form, found, candidate, named_predecessor, named_site,
+                        generic_predecessor || text_predecessor || interfaces[named_predecessor].interface_kind == named_value_family_interface(),
+                        if (generic_predecessor) { GenericPredecessorReady } else {
+                            if (text_predecessor) { TextPredecessorReady } else { NamedPredecessorReady }
+                        })
+                } else { if (found != no_node() && bindings[found].kind == generic_product_binding()) {
+                    product <- bindings[found].declaration;
+                    if (work[product].next_method != no_node()) {
+                        reject_name(state, form, unsupported_generic_constructor());
+                        return
+                    };
+                    # The product is the root of its constructor family.
+                    work[product].next_method <- form;
+                    remember(bindings, form, product, generic_constructor_binding());
+                } else { if (found != no_node() && bindings[found].kind == constructor_type()) {
+                    arm <- bindings[found].declaration;
+                    if (work[arm].next_method != no_node() || sites.body == no_node() ||
+                        module_item_publication(nodes, state.syntax_used, item)) {
+                        reject_name(state, form, unsupported_constructor_initializer());
+                        return
+                    };
+                    work[arm].next_method <- form;
+                    remember(bindings, form, arm, sum_constructor_binding())
                 } else {
-                    if (found != no_node() && bindings[found].kind == callable_binding()) {
+                    if (found == no_node() && selected[name:AstRow].constructor_selection != no_node()) {
+                        reject_name(state, form, unsupported_constructor_initializer());
+                        return;
+                    };
+                    variadic <- variadic_method_formal(nodes, state.syntax_revision, state.syntax_used,
+                        form) != no_node();
+                    if (found != no_node() && bindings[found].kind == ordinary_selection() &&
+                        (extensible_selection(nodes, selected, bindings[found].declaration,
+                            state.syntax_revision, state.syntax_used) ||
+                         (bindings[found].module_use == (SelectedValue:ModuleNameUse) &&
+                          permits_module_family_extension(selections, selected_used, work[found].module_selection,
+                              state.syntax_revision)))) {
                         family <- bindings[found].declaration;
-                        work[form].next_method <- work[family].next_method;
-                        work[family].next_method <- form;
-                        remember(bindings, name, family, callable_binding());
-                    } else {
-                        if (allow_families && found != no_node() && bindings[found].kind == ordinary_selection() &&
-                            (extensible_selection(nodes, selected, bindings[found].declaration,
-                                state.syntax_revision, state.syntax_used) ||
-                             (bindings[found].module_use == (SelectedValue:ModuleNameUse) &&
-                              permits_module_family_extension(selections, selected_used,
-                                  work[found].module_selection, state.syntax_revision)))) {
-                            remember(bindings, name, bindings[found].declaration, ordinary_selection());
-                        } else {
-                            declare_name(source, nodes, bindings, work, state, name, form, callable_binding(), unproved_module_binding());
+                        inherited <- if (bindings[found].module_use == (SelectedValue:ModuleNameUse)) {
+                            checked_selection_membership(selections, selected_used, work[found].module_selection,
+                                state.syntax_revision, interfaces, published)
+                        } else { selected_family_membership(selected, family, interfaces, published) };
+                        if (inherited == (VariadicMethod:FamilyMembership) ||
+                            (variadic && inherited == (FixedMethods:FamilyMembership))) {
+                            reject_name(state, form, conflicting_variadic_family());
+                            return
                         }
                     };
-                };
-                if (state.diagnostic != 0:UInt8) return;
-                remember(bindings, form, bindings[name].declaration, callable_binding());
-            } } } };
+                    if (found != no_node() && bindings[found].kind == callable_binding()) {
+                        family <- bindings[found].declaration;
+                        if (variadic_method_formal(nodes, state.syntax_revision, state.syntax_used,
+                            form) != no_node() ||
+                            variadic_method_formal(nodes, state.syntax_revision, state.syntax_used,
+                                family) != no_node()) {
+                            reject_name(state, form, conflicting_variadic_family());
+                            return
+                        }
+                    };
+                    candidate <- work[name].module_selection;
+                    if (found == no_node() && state.module_candidates && candidate != no_node()) {
+                        if (!allow_families || !permits_module_family_extension(selections, selected_used,
+                            candidate, state.syntax_revision)) {
+                            reject_name(state, name, unproved_module_binding());
+                            return
+                        };
+                        inherited <- checked_selection_membership(selections, selected_used, candidate,
+                            state.syntax_revision, interfaces, published);
+                        if (inherited == (VariadicMethod:FamilyMembership) ||
+                            (variadic && inherited == (FixedMethods:FamilyMembership))) {
+                            reject_name(state, form, conflicting_variadic_family());
+                            return
+                        };
+                        if (!select_on_lexical_miss(bindings, work, state, name,
+                            (SelectedValue:ModuleNameUse), false)) {
+                            reject_name(state, name, invalid_module_tree());
+                            return
+                        };
+                        work[state.used].active <- name;
+                        (state.used <- state.used + 1:UInt64):void
+                    } else {
+                        if (found != no_node() && bindings[found].kind == callable_binding()) {
+                            family <- bindings[found].declaration;
+                            work[form].next_method <- work[family].next_method;
+                            work[family].next_method <- form;
+                            remember(bindings, name, family, callable_binding());
+                        } else {
+                            if (allow_families && found != no_node() && bindings[found].kind == ordinary_selection() &&
+                                (extensible_selection(nodes, selected, bindings[found].declaration,
+                                    state.syntax_revision, state.syntax_used) ||
+                                 (bindings[found].module_use == (SelectedValue:ModuleNameUse) &&
+                                  permits_module_family_extension(selections, selected_used,
+                                      work[found].module_selection, state.syntax_revision)))) {
+                                remember(bindings, name, bindings[found].declaration, ordinary_selection());
+                            } else {
+                                declare_name(source, nodes, bindings, work, state, name, form, callable_binding(), unproved_module_binding());
+                            }
+                        };
+                    };
+                    if (state.diagnostic != 0:UInt8) return;
+                    remember(bindings, form, bindings[name].declaration, callable_binding());
+                } } } };
+            };
             if (state.diagnostic != 0:UInt8) return
         };
         item <- work[item].next;
@@ -7302,7 +7340,9 @@ func resolve_module_form(source:const SourceBytes in S, nodes:const ExprNodes in
     };
     if (mode == ModuleCallable || mode == ModuleCallablePromise || mode == CProvider ||
         mode == CEntry) {
-        if (published && mode == ModuleCallable) {
+        if (published && mode == ModuleCallable &&
+            name_syntax(nodes, state.syntax_used, signature_name(nodes, state.syntax_revision,
+                state.syntax_used, callable.signature)) != SymbolicName) {
             record_callable_publication(nodes, work, state, bindings[form].declaration, form);
             if (state.diagnostic != 0:UInt8) return
         };
