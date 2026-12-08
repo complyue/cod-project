@@ -250,6 +250,8 @@ export data InterfacePayload =
         locator:bool, pass_owner:bool, reserves_storage:bool,
     } |
     RecipeBodyReturn { has_value:bool, } |
+    RecipeBodyStaticArray { count:UInt64, explicit_element:bool, } |
+    RecipeStaticArrayInteger { magnitude:UInt64, negative:bool, annotation:UInt8, } |
     RecipeBodyCase { concrete:bool, binds_present:bool, } |
     RecipeBodyRange { binding:UInt64, } |
     RecipeBodyIndexedWrite { binds_target:bool, } |
@@ -393,6 +395,7 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyHereCall -> true;
         RecipeBodyNestedCall -> true;
         RecipeBodyReturn -> true;
+        RecipeBodyStaticArray -> true;
         RecipeBodyCase -> true;
         RecipeBodyRange -> true;
         RecipeBodyIndexedWrite -> true;

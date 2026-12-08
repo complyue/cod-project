@@ -1,0 +1,16 @@
+default Int32, Int64
+
+export type SheetRow =: UInt32
+export type EditionRow =: UInt32
+
+export func empty_for_axis(row:I) -> const array[UInt32, I] in static where {I} {
+    return UInt32[]
+}
+
+export func empty_for_element(example:E) -> const array[E] in static where {E} {
+    return E[]
+}
+
+export func adjustments(row:I, shipment:S) -> const array[Int64, I] in static where {I, S} {
+    return [3, -2, 2147483648]
+}

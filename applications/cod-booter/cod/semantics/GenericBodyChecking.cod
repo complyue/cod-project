@@ -3,7 +3,10 @@ using "./GenericTypes.cod" { ConcreteMembers, ClosedTypeScope, compare_closed_ty
 using "./../graph/ModuleExportStorage.cod" { ordinary_value_family_interface, interface_u64_word, interface_bool_word, interface_enum_word, enum_type, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode, find_interface, InterfaceCallableKind { CheckedFunction },
     InterfacePayload { GenericCallable, RecipeBodyFamilyCall, RecipeBodyNestedCall, OrdinaryValueFamily } };
 using "./CaseSchemas.cod" published_erased_offer_field;
-using "./DeclarationTypes.cod" brand_backing;
+using "./DeclarationTypes.cod" { brand_backing, positive_integer_fits, integer_literal_fits, integer_literal_bits };
+using "./NameResolution.cod" { static_text_owner, builtin_i64 };
+using "./NativeDeclarations.cod" { completed_array_index, ArrayIndexDomain };
+using "./../graph/ModuleExportStorage.cod" InterfacePayload { RecipeBodyStaticArray, RecipeStaticArrayInteger };
 using "./NameResolution.cod" abstract_type_binding;
 using "./NameResolution.cod" { NameWork, builtin_u8, builtin_u32, builtin_u64, builtin_bool, builtin_string, numeric_brand_type, builtin_void, builtin_f32, builtin_f64, record_type, source_call_scalar, callable_binding };
 using "./../syntax/ParserStorage.cod" { no_node, ArithmeticOperation, ComparisonRelation, ComparisonRelation { Equal, Unequal }, FormalMode, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
@@ -160,6 +163,11 @@ export data GenericBodyOperation =
     ReturnGenericExtentBytes { input:UInt64, } |
     ReturnGenericLayout { type:TypeKey, owner_formal:UInt64, alignment:bool, } |
     ReturnGenericArrayLayout { element:TypeKey, owner_formal:UInt64, count:UInt64, source_offset:UInt64, } |
+    ReturnGenericStaticArray {
+        module:UInt64, site:UInt64, count:UInt64, element:UInt8,
+        axis_module:UInt64, axis_identity:UInt64, axis_kind:UInt8,
+    } |
+    GenericStaticArrayElement { bits:UInt64, } |
     GenericFormalPlacement { formal:UInt64, role:UInt64, receives_view:bool, checks_fields:bool, layout_owner:bool, };
 export array GenericBodyOperations[UInt64]:GenericBodyOperation;
 
@@ -3576,6 +3584,64 @@ func read_body_store_input(rows:const ModuleInterfaces in I, type_interfaces:con
     return true
 }
 
+func static_array_integer_width(actual:UInt8, expected:UInt8) -> bool {
+    return actual == 0:UInt8 || actual == expected ||
+        (actual == builtin_u8() && expected == builtin_u32()) ||
+        ((actual == builtin_u8() || actual == builtin_u32()) && (expected == builtin_u64() || expected == builtin_i64()))
+}
+
+func finish_static_array_return(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
+    type_work:const NameWork in H, members:const ConcreteMembers in M, cursor:BodyCursor in C,
+    result:const BodyValue in R, operations:GenericBodyOperations in P, site:UInt64, count:UInt64, explicit_element:bool) -> bool
+    where {const owner I, const owner J, const owner H, const owner M, owner C, const owner R, owner P} {
+    if (result.category != ConcreteArrayType || result.identity >= members.array_count ||
+        result.role != static_text_owner() || result.mode != ReferenceFormal || !result.readonly) return false;
+    val member <- result.identity;
+    val element <- members.arrays[member].element.type_kind;
+    if (members.arrays[member].element.category != ScalarType || !positive_integer_fits(0:UInt64, element)) return false;
+    if (explicit_element) {
+        const ref scope = make ClosedTypeScope {
+            published <- cursor.published; parameters <- cursor.first; arguments <- cursor.argument_first; arity <- cursor.arity
+        };
+        val matched <- compare_closed_type(rows, cursor.past, members.products, members.arrays, members.arguments,
+            members.arrays[member].element, cursor.next, 0:UInt64, scope);
+        if (matched == no_node()) return false;
+        (cursor.next <- matched):void
+    };
+    if (count > cursor.past - cursor.next) return false;
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+    if (!completed_array_index(members.arrays[member].index, type_work, type_interfaces, cursor.type_interfaces_count, cursor.local_module, index) ||
+        (count != 0:UInt64 && !positive_integer_fits(count - 1:UInt64, index.backing))) return false;
+    if (cursor.emit_operations) {
+        if (cursor.operations >= operations.size || count >= operations.size - cursor.operations) return false;
+        operations[cursor.operations] <- make ReturnGenericStaticArray {
+            module <- rows[site:InterfaceRow].defining_module; site <- rows[site:InterfaceRow].declaration; count <- count;
+            element <- element; axis_module <- members.arrays[member].index.module;
+            axis_identity <- members.arrays[member].index.identity; axis_kind <- members.arrays[member].index.type_kind
+        };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    val bits <- 0:UInt64;
+    for (at in cursor.next .. cursor.next + count) {
+        case rows[at:InterfaceRow].payload of {
+            RecipeStaticArrayInteger { val magnitude <-, val negative <-, val annotation <-, } -> {
+                if (!static_array_integer_width(annotation, element) ||
+                    (annotation != 0:UInt8 && !integer_literal_fits(magnitude, negative, annotation)) ||
+                    !integer_literal_fits(magnitude, negative, element)) return false;
+                (bits <- integer_literal_bits(magnitude, negative, element)):void
+            };
+            _ -> { return false }
+        };
+        if (cursor.emit_operations) {
+            operations[cursor.operations] <- make GenericStaticArrayElement { bits <- bits };
+            (cursor.operations <- cursor.operations + 1:UInt64):void
+        }
+    };
+    cursor.next <- cursor.next + count;
+    cursor.normal <- false;
+    return true
+}
+
 func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J, type_work:const NameWork in H, members:const ConcreteMembers in M,
     values:BodyValues in V, cursor:BodyCursor in C,
     managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, result:const BodyValue in R, depth:UInt64) -> bool
@@ -3798,6 +3864,10 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                     } };
                     (cursor.normal <- false):void
                 } } } } }
+            };
+            RecipeBodyStaticArray { val count <-, val explicit_element <-, } -> {
+                if (!finish_static_array_return(rows, type_interfaces, type_work, members, cursor, result,
+                    operations, row, count, explicit_element)) return false
             };
             RecipeBodyLoanCall { val definition <-, } -> {
                 if (!read_body_operand(rows, products, fields, values, cursor, false, false, destination) ||

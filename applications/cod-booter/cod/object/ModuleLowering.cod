@@ -21,6 +21,8 @@ using "./InitializationChecking.cod" publish_initialization_commands;
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish, concrete_type_word };
 using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
+using "./NativeCommands.cod" { generic_array_literal, array_literal_member };
+using "./../semantics/GenericBodyChecking.cod" GenericBodyOperation { ReturnGenericStaticArray, GenericStaticArrayElement };
 using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, syntax_past };
 using "./../semantics/NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../semantics/NameResolution.cod" { static_array_literal_binding, static_text_owner };
@@ -7924,6 +7926,7 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
     val recipe <- no_node();
     val width <- no_node();
     val controller <- no_node();
+    val packed <- 0:UInt64;
     for (step in first .. past) {
         if (at == past || !state.live || plan.diagnostic != 0:UInt8) return;
         next <- at + 1:UInt64;
@@ -8230,6 +8233,21 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     };
                     _ -> { plan.diagnostic <- invalid_native_module(); return };
                 }
+            };
+            ReturnGenericStaticArray { val module <-, val site <-, val count <-, val element <-,
+                val axis_module <-, val axis_identity <-, val axis_kind <-, } -> {
+                if (count > past - next) { plan.diagnostic <- invalid_native_module(); return };
+                packed <- if (element == builtin_u8()) { 1:UInt64 } else { 0:UInt64 };
+                command(code, plan, generic_array_literal(), returned_word(), module, site, count * 2:UInt64 + packed);
+                command(code, plan, array_literal_member(), element:UInt64, axis_kind:UInt64, axis_module, axis_identity);
+                for (entry in next .. next + count) {
+                    case operations[entry] of {
+                        GenericStaticArrayElement { val bits <-, } -> emit(code, plan, array_literal_element(), bits, 0:UInt64);
+                        _ -> { plan.diagnostic <- invalid_native_module(); return }
+                    }
+                };
+                next <- next + count;
+                finish_block(code, plan, state, state.return_target)
             };
             ReturnGenericFit { val input <-, } -> {
                 if (input == no_node()) {

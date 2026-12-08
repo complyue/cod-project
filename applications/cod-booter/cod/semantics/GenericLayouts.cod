@@ -19,6 +19,7 @@ using "./GenericTypes.cod" {
     ConcreteMembers, Product, TypeKey, TypeKeys, MemberField, MemberInitializerWrite, same_type,
     TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType },
     matches_member_application, find_member_field, intrinsic_array_declaration, array_recipe_past, array_recipe_body,
+    find_intrinsic_array_member, write_intrinsic_array_member,
 };
 
 array ConstructorChecks[UInt64]:bool;
@@ -534,35 +535,18 @@ func complete_abstract_member(names:const NameBindings in B, schemas:const Aggre
     return member
 }
 
-func set_array_type_argument(target:TypeKey in T, arguments:const TypeKeys in A, at:UInt64) -> void
-    where {owner T, const owner A} {
-    target.category <- arguments[at].category;
-    target.type_kind <- arguments[at].type_kind;
-    target.mode <- arguments[at].mode;
-    target.module <- arguments[at].module;
-    (target.identity <- arguments[at].identity):void
-}
-
 func complete_intrinsic_array(members:ConcreteMembers in M, layouts:Layouts in W, arguments:UInt64, arity:UInt64)
     -> UInt64 where {owner M, owner W} {
     if (arity != 2:UInt64) return no_node();
-    val declaration <- intrinsic_array_declaration();
-    for (candidate in 0:UInt64 .. layouts.array_count) {
-        if (members.arrays[candidate].module == 0:UInt64 && members.arrays[candidate].declaration == declaration &&
-            equal_arguments(members.arguments, members.arrays[candidate].arguments, arguments, arity)) return candidate
-    };
+    val retained <- find_intrinsic_array_member(members, layouts.array_count,
+        members.arguments[arguments], members.arguments[arguments + 1:UInt64]);
+    if (retained != no_node()) return retained;
     val member <- layouts.array_count;
     if (member >= members.arrays.size) {
         (layouts.exhausted <- true):void;
         return no_node()
     };
-    members.arrays[member].module <- 0:UInt64;
-    members.arrays[member].declaration <- declaration;
-    members.arrays[member].arguments <- arguments;
-    members.arrays[member].arity <- arity;
-    set_array_type_argument(members.arrays[member].element, members.arguments, arguments);
-    set_array_type_argument(members.arrays[member].index, members.arguments, arguments + 1:UInt64);
-    members.arrays[member].complete <- true;
+    write_intrinsic_array_member(members, member, arguments);
     layouts.array_count <- member + 1:UInt64;
     return member
 }

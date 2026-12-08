@@ -1,0 +1,23 @@
+using "./Manifest.cod" {SheetRow, EditionRow, empty_for_axis, empty_for_element, adjustments};
+using "./Archive.cod" for_shipment;
+
+func row_count(rows:const array[E, I] in O) -> UInt64 where {E, I, const owner O} {
+    return rows.size
+}
+
+export func "C" manifest_report() -> UInt64 {
+    const ref sheet = empty_for_axis(0:SheetRow);
+    const ref sheet_again = empty_for_axis(1:SheetRow);
+    const ref edition = empty_for_axis(0:EditionRow);
+    const ref narrow = empty_for_element(0:UInt32);
+    const ref wide = empty_for_element(0:UInt64);
+    if (!(sheet is sheet_again && sheet is not edition && narrow is not wide &&
+        sheet.size + edition.size + narrow.size + wide.size == 0:UInt64)) { return 0:UInt64 }
+
+    const ref original = adjustments(0:SheetRow, 3:UInt32);
+    const ref archived = for_shipment(1:SheetRow, 5:UInt64);
+    const ref other_axis = for_shipment(0:EditionRow, 3:UInt32);
+    if (original is archived && original is not other_axis && row_count(archived) == 3:UInt64 &&
+        original[1:SheetRow] == -2:Int64 && other_axis[2:EditionRow] == 2147483648:Int64) { return 1:UInt64 }
+    return 0:UInt64
+}
