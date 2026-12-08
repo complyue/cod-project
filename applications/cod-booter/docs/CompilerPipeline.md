@@ -1,8 +1,10 @@
 # Compiler modes, selectable stages and persistent stage reuse
 
-Revision 23 · 2026-12-07 · Compiler modes, option precedence and stage controls confirmed. Persistent artifact design remains a planning draft.
+Revision 24 · 2026-12-07 · Compiler modes, option precedence and stage controls confirmed. Persistent artifact design remains a planning draft.
 
 ## Design authority
+
+R24 restricts source defaults for whole-build settings to the command’s `__main__.cod` under [P-884](../../../design/DesignAuthorityRegistry.md#p-884). R23 is **continued** for precedence and module-local options. The compiler diagnoses a misplaced whole-build setting at its source. [User decision](../../../CHANGELOG.md#h-entry-only-build-defaults-20261207)
 
 R23 records [command-line and module defaults](#command-line-and-module-defaults) under [P-884](../../../design/DesignAuthorityRegistry.md#p-884). The selected entry sets shared compilation parameters, and each defining module sets its own local parameters. R22 is **continued** for compiler modes, artifacts and target ownership. The first layout consumer is the mixed-width lexical catalog. [User decision](../../../CHANGELOG.md#h-compiler-option-defaults-20261207)
 
@@ -72,9 +74,11 @@ Every command-line compilation parameter has a corresponding module setting. Wri
 | Scope of the parameter | Effective value |
 | --- | --- |
 | Compilation of an individual module, such as lexical `ptr_bits` | The defining module’s setting, then the command-line value, then the compiler default. An import or re-export preserves the defining site. An explicit per-owner width takes priority for that owner. |
-| One resource or decision for the whole compilation, such as `graph_capacity` | The selected entry module’s setting, then the command-line value, then the compiler default. A dependency’s setting applies when it is selected as the entry of its own build. |
+| One resource or decision for the whole compilation, such as `graph_capacity` | The selected entry module’s setting, then the command-line value, then the compiler default. |
 
-For example, invoke the booter with `--graph-capacity 512M`. If the entry declares `default (67108864 -> graph_capacity)`, the common module graph gets a 64 MiB limit, including work done for imported libraries. A library that declares `default (8388608 -> graph_capacity)` can use its 8 MiB limit when built as the entry. Import order has no effect. Establish the entry setting before the shared resource consumes its limit. Reused compilation results must remain valid for the effective options that affected them. [Graph budget](ModuleGraph.md#graph-and-stringtable-capacity-options)
+A source default for **any whole-build setting** is legal only in a command entry’s `__main__.cod`, including a nested entry such as `tools/report/__main__.cod`. Examples are `graph_capacity`, `string_table_cap` and `max_diagnostics`. In any other source module, report a compile-time error at the option even when the value equals the effective command setting or the file is checked directly. For example, a diagnostic in `shared/catalog.cod` can say “`graph_capacity` sets the budget for the entire compilation. Move this default to the command’s `__main__.cod` or supply the budget with `--graph-capacity` on the command line.” A library can declare its own lexical `ptr_bits` default. [Entry selection](../../../design/ModuleWorlds.md#packages-namespaces-and-entry-selection)
+
+For example, invoke the booter with `--graph-capacity 512M`. If the selected `tools/report/__main__.cod` declares `default (67108864 -> graph_capacity)`, the common module graph gets a 64 MiB limit, including work done for imported libraries. Another command can choose its own budget in its own `__main__.cod`. Establish the entry setting before the shared resource consumes its limit. Reused compilation results must remain valid for the effective options that affected them. [Graph budget](ModuleGraph.md#graph-and-stringtable-capacity-options)
 
 Command selection, the operands identifying the entry or requested artifacts, and the application arguments after `--` retain their driver meanings. The [lexical width workload](../../../design/RegionalAndLexicalStorageRefactor.md#selecting-the-width-of-a-lexical-owner) exercises both source and command precedence. Source settings for additional compiler parameters follow the same rule as those parameters are delivered.
 
