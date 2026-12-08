@@ -20606,7 +20606,7 @@ func prepare_imported_mirrored_targets(nodes:const ExprNodes in N, links:const N
     products:const Products in M, arrays:const ArrayMembers in M, keys:const TypeKeys in M,
     ref var targets:CallTargets in F, report:OperandCheckResult in R, call:UInt64,
     first:UInt64, past:UInt64, arguments:UInt64, used:UInt64, revision:UInt64,
-    fallback:UInt64 in B, failure:InterfaceRow in B) -> UInt8
+    fallback:UInt64 in B, failure:UInt64 in B) -> UInt8
     where {const owner N, const owner L, owner F, const owner I, const owner M, owner R, owner B} {
     val next <- first;
     val count <- 0:UInt64;
@@ -20623,11 +20623,11 @@ func prepare_imported_mirrored_targets(nodes:const ExprNodes in N, links:const N
                     (fallback <- row):void
                 } else { (count <- count + 1:UInt64):void };
                 if (rows[method].failure_identity != no_node()) {
-                    if (failure != (no_node()):InterfaceRow &&
-                        (rows[failure].failure_module != rows[method].failure_module ||
-                         rows[failure].failure_identity != rows[method].failure_identity ||
-                         rows[failure].failure_checked != rows[method].failure_checked)) return unsupported_value_family();
-                    (failure <- method):void
+                    if (failure != no_node() &&
+                        (rows[failure:InterfaceRow].failure_module != rows[method].failure_module ||
+                         rows[failure:InterfaceRow].failure_identity != rows[method].failure_identity ||
+                         rows[failure:InterfaceRow].failure_checked != rows[method].failure_checked)) return unsupported_value_family();
+                    (failure <- row):void
                 }
             };
             (next <- row + 1:UInt64 + rows[method].entry_count):void
@@ -20679,7 +20679,7 @@ func check_imported_value_call(nodes:const ExprNodes in N, names:const NameBindi
     if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, argument)) return invalid_operand_tree();
     ref method = make UInt64 { no_node() };
     ref varying = make bool { false };
-    ref failure = make InterfaceRow { (no_node()):InterfaceRow };
+    ref failure = make UInt64 { no_node() };
     val problem <- select_imported_value(nodes, links, facts, rows, published, products, arrays, keys,
         first, past, argument, used, revision, method, varying);
     if (problem != 0:UInt8) return problem;
@@ -20696,10 +20696,11 @@ func check_imported_value_call(nodes:const ExprNodes in N, names:const NameBindi
         at, method, arguments, used, revision, false, false, false)) return wrong_argument_count();
     val header <- method:InterfaceRow;
     remember_imported_call(links, rows, at, header, false);
-    if (failure != (no_node()):InterfaceRow) {
-        links[at].imported_failure <- rows[failure].failure_identity;
-        links[at].imported_failure_module <- rows[failure].failure_module;
-        (links[at].imported_failure_checked <- rows[failure].failure_checked):void
+    if (failure != no_node()) {
+        val exit <- failure:InterfaceRow;
+        links[at].imported_failure <- rows[exit].failure_identity;
+        links[at].imported_failure_module <- rows[exit].failure_module;
+        (links[at].imported_failure_checked <- rows[exit].failure_checked):void
     };
     links[at].imported_array_read_completion <- rows[header].array_read_completion;
     links[at].imported_numeric_fault <- rows[header].source_numeric_fault;
