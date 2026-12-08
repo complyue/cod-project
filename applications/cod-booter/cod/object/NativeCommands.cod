@@ -68,7 +68,7 @@ export data NativePlan {
     startup_functions:UInt64,
     here_outcomes:bool,
     actor_outcomes:bool,
-    exception_names:UInt64,
+    literal_count:UInt64,
     used:UInt64,
     functions:UInt64,
     function_base:UInt64,

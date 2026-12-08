@@ -22,7 +22,7 @@ using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlan
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish, concrete_type_word };
 using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
 using "./NativeCommands.cod" { generic_array_literal, array_literal_member };
-using "./../semantics/GenericBodyChecking.cod" GenericBodyOperation { ReturnGenericStaticArray, GenericStaticArrayElement };
+using "./../semantics/GenericBodyChecking.cod" GenericBodyOperation { ReturnGenericStaticArray, GenericStaticArrayElement, GenericStaticArrayText };
 using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, syntax_past };
 using "./../semantics/NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../semantics/NameResolution.cod" { static_array_literal_binding, static_text_owner };
@@ -2310,7 +2310,7 @@ func lower_acquisition_failure(code:NativeCommands in C, plan:NativePlan in P, s
     command(code, plan, store_exception_field(), field, root, 16:UInt64, 8:UInt64);
     command(code, plan, native_failure_payload(), root, payload, size - 24:UInt64, 0:UInt64);
     command(code, plan, exception_name(), tag, located, 0:UInt64, 0:UInt64);
-    plan.exception_names <- plan.exception_names + 1:UInt64;
+    plan.literal_count <- plan.literal_count + 1:UInt64;
     source_failure(code, plan, tag, located);
     emit(code, plan, move_exception(), pending_exception_owner(), owner_slot);
     finish_block(code, plan, state, state.exception_target)
@@ -6610,7 +6610,7 @@ func lower_raise_value(nodes:const ExprNodes in N, names:const NameBindings in B
     val name <- ungrouped(nodes, state.syntax_revision, constructor, call.callee);
     command(code, plan, exception_name(), index_out_of_bounds_identity(), source_offset,
         syntax_first(nodes, state.syntax_used, name), syntax_past(nodes, state.syntax_used, name));
-    plan.exception_names <- plan.exception_names + 1:UInt64;
+    plan.literal_count <- plan.literal_count + 1:UInt64;
     if (!uses_selector) {
         raise_compact_bounds(code, plan, state, slot(first), slot(call.arguments), source_offset);
         return
@@ -8097,10 +8097,10 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
             RaiseGenericBounds { val index <-, val count <-, val source_offset <-, val name_row <-, } -> {
                 operand <- lower_generic_word(code, plan, frame, index);
                 target <- lower_generic_word(code, plan, frame, count);
-                plan.exception_names <- plan.exception_names + 1:UInt64;
+                plan.literal_count <- plan.literal_count + 1:UInt64;
                 # Publication resolves the defining row to this unit's literal.
                 command(code, plan, exception_name(), index_out_of_bounds_identity(), source_offset,
-                    name_row, plan.exception_names);
+                    name_row, plan.literal_count);
                 raise_compact_bounds(code, plan, state, operand, target, source_offset)
             };
             RunGenericRange { val index <-, val lower <-, val upper <-, val continuation <- past, val copy_prefix <-, } -> {
@@ -8243,6 +8243,10 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                 for (entry in next .. next + count) {
                     case operations[entry] of {
                         GenericStaticArrayElement { val bits <-, } -> emit(code, plan, array_literal_element(), bits, 0:UInt64);
+                        GenericStaticArrayText { val first <-, val past <-, val spelling_row <-, } -> {
+                            plan.literal_count <- plan.literal_count + 1:UInt64;
+                            command(code, plan, array_literal_text(), spelling_row, first, past, plan.literal_count)
+                        };
                         _ -> { plan.diagnostic <- invalid_native_module(); return }
                     }
                 };
@@ -9910,7 +9914,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             ObjectExceptionRaise { val size <-, val alignment <-, val tag <-, val first <-,
                                    val name_first <-, val name_past <-, } -> {
                 command(code, plan, exception_name(), tag, syntax_first(nodes, state.syntax_used, at), name_first, name_past);
-                plan.exception_names <- plan.exception_names + 1:UInt64;
+                plan.literal_count <- plan.literal_count + 1:UInt64;
                 lower_constructing_throw(nodes, names, links, interfaces, facts, sites, code,
                     plan, state, at, size, alignment, tag, first);
                 return
@@ -12580,7 +12584,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F, const owner S,
         const owner V, const owner E, const owner K, const owner Q, owner G, owner C, owner P} {
     plan.used <- 0:UInt64;
-    plan.exception_names <- 0:UInt64;
+    plan.literal_count <- 0:UInt64;
     plan.initialization_notes <- false;
     plan.initialization_obligations <- false;
     plan.functions <- tree.used;
@@ -12906,7 +12910,7 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
         lexical_ptr_bits <- ordinary.lexical_ptr_bits;
         split_startup <- false; startup_frame_words <- 0:UInt64;
         retains_startup <- false; startup_functions <- 0:UInt64;
-        here_outcomes <- false; actor_outcomes <- false; exception_names <- 0:UInt64; used <- ordinary.used; functions <- 1:UInt64; function_base <- 0:UInt64;
+        here_outcomes <- false; actor_outcomes <- false; literal_count <- 0:UInt64; used <- ordinary.used; functions <- 1:UInt64; function_base <- 0:UInt64;
         labels <- 0:UInt64; slots <- slot(0:UInt64); diagnostic <- 0:UInt8; node <- no_node();
         initialization_notes <- false; initialization_obligations <- false
     };
@@ -12918,7 +12922,7 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
         plan.here_outcomes <- bodies[at].body.has_here;
         plan.labels <- 0:UInt64;
         plan.slots <- slot(0:UInt64);
-        plan.exception_names <- 0:UInt64;
+        plan.literal_count <- 0:UInt64;
         plan.initialization_notes <- false;
         plan.initialization_obligations <- false;
         lower_generic_method(operations, bodies, at, copy_first, code, plan, state);
@@ -12926,7 +12930,7 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
         if (plan.initialization_obligations) { ordinary.diagnostic <- invalid_native_module(); return false };
         if (plan.initialization_notes) { publish_initialization_commands(code, units[at].command_first, plan) };
         units[at].command_past <- plan.used;
-        literals <- literals + plan.exception_names;
+        literals <- literals + plan.literal_count;
         units[at].literal_past <- literals;
         units[at].labels <- plan.labels;
         (units[at].slots <- plan.slots):void

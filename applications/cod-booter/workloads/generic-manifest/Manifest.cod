@@ -12,5 +12,21 @@ export func empty_for_element(example:E) -> const array[E] in static where {E} {
 }
 
 export func adjustments(row:I, shipment:S) -> const array[Int64, I] in static where {I, S} {
-    return [3, -2, 2147483648]
+    return [3, -2:Int64, 2147483648]
+}
+
+export func statuses(row:I, shipment:S) -> const array[String, I] in static where {I, S} {
+    return ["draft", "posted", "draft", "", "post\0ed"]
+}
+
+export func review_flags(row:I) -> const array[bool, I] in static where {I} {
+    return [true, false]
+}
+
+export func compact_measurements(row:I) -> const array[Float32, I] in static where {I} {
+    return [-0.0, 1e-45]
+}
+
+export func precise_measurements(row:I) -> const array[Float64, I] in static where {I} {
+    return [1:UInt32, 16777217.0:Float32, 16777217.0]
 }
