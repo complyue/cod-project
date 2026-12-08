@@ -1063,22 +1063,13 @@ data ModuleProgress {
 }
 array ModuleProgressRows[UInt64]:ModuleProgress;
 
-proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in S,
-                      handle diagnostic:DiagnosticDestination in D, tokens:Tokens in T, nodes:ExprNodes in F,
-                      edges:DependencyEdges in F, decoded:SourceBytes in F,
-                      progress:ModuleProgressRows in F, keys:const SourceBytes in K, key_first:UInt64, key_past:UInt64,
-                      run:DiagnosticRuns in Q)
-    -> CompilerStatus where {const owner S, owner D, owner T, owner F, const owner K, owner Q} {
-    ref result = make FrontendResult {
-        scan <- make ScanResult { used <- 0:UInt64; next <- 0:UInt64; complete <- false; invalid_source <- false; };
-        tree <- make ParseResult {
-            revision <- progress[0:UInt64].revision; next <- 0:UInt64; used <- 0:UInt64; root <- no_node(); diagnostic <- 0:UInt8;
-            supplied_here <- false; case_control <- false;
-            reports <- 0:UInt64; lexical_reports <- 0:UInt64; exhausted <- false;
-        };
-        diagnostic_first <- no_node(); diagnostic_past <- no_node();
-    };
-    val source_ready <- read_module(source, tokens, nodes, result);
+proc complete_visit_read(source:const SourceBytes in S, lines:const SourceLines in S,
+                         handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in F,
+                         result:const FrontendResult in P, source_ready:bool,
+                         edges:DependencyEdges in F, decoded:SourceBytes in F, progress:ModuleProgressRows in F,
+                         keys:const SourceBytes in K, key_first:UInt64, key_past:UInt64,
+                         run:DiagnosticRuns in Q) -> CompilerStatus
+    where {const owner S, owner D, owner F, const owner P, const owner K, owner Q} {
     if (!source_ready) {
         if (result.tree.exhausted && (result.tree.diagnostic == 0:UInt8 || result.tree.diagnostic == node_storage_exhausted())) {
             report_scratch_error(diagnostic, 1:UInt32);
@@ -1113,6 +1104,26 @@ proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in 
     progress[0:UInt64].root <- result.tree.root;
     progress[0:UInt64].dependencies <- count;
     return Complete;
+}
+
+proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in S,
+                      handle diagnostic:DiagnosticDestination in D, tokens:Tokens in T, nodes:ExprNodes in F,
+                      edges:DependencyEdges in F, decoded:SourceBytes in F,
+                      progress:ModuleProgressRows in F, keys:const SourceBytes in K, key_first:UInt64, key_past:UInt64,
+                      run:DiagnosticRuns in Q)
+    -> CompilerStatus where {const owner S, owner D, owner T, owner F, const owner K, owner Q} {
+    ref result = make FrontendResult {
+        scan <- make ScanResult { used <- 0:UInt64; next <- 0:UInt64; complete <- false; invalid_source <- false; };
+        tree <- make ParseResult {
+            revision <- progress[0:UInt64].revision; next <- 0:UInt64; used <- 0:UInt64; root <- no_node(); diagnostic <- 0:UInt8;
+            supplied_here <- false; case_control <- false;
+            reports <- 0:UInt64; lexical_reports <- 0:UInt64; exhausted <- false;
+        };
+        diagnostic_first <- no_node(); diagnostic_past <- no_node();
+    };
+    val source_ready <- read_module(source, tokens, nodes, result);
+    return complete_visit_read(source, lines, diagnostic, nodes, result, source_ready,
+        edges, decoded, progress, keys, key_first, key_past, run)
 }
 
 proc read_opened_frame(handle opened:SourceRevision in S, handle diagnostic:DiagnosticDestination in D,
