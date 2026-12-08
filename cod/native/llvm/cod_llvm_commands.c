@@ -203,59 +203,34 @@ static bool cod_llvm_array_literal(cod_llvm_construction *state, const cod_llvm_
   LLVMBasicBlockRef block = LLVMGetInsertBlock(state->session->builder);
   if (!block || LLVMGetBasicBlockTerminator(block) || literal.a >= unit->slots ||
       count > unit->count - first_element || count > SIZE_MAX / sizeof(LLVMValueRef)) return false;
-  char specialization[sizeof("cod.generic.array") + 6 * 21];
-  char *site_name = NULL;
-  const char *name;
-  if (literal.opcode == COD_LLVM_GENERIC_ARRAY_LITERAL) {
-    if (first_element >= unit->count || count >= unit->count - first_element) return false;
-    const cod_llvm_command member = cod_llvm_word_record(unit->records, first_element++);
-    if (member.opcode != COD_LLVM_ARRAY_LITERAL_MEMBER) return false;
-    const int length = snprintf(specialization, sizeof(specialization),
-        "cod.generic.array.%" PRIu64 ".%" PRIu64 ".%" PRIu64 ".%" PRIu64 ".%" PRIu64 ".%" PRIu64,
-        literal.b, literal.c, member.a, member.b, member.c, member.d);
-    if (length < 0 || (size_t)length >= sizeof(specialization)) return false;
-    name = specialization;
-  } else {
-    site_name = cod_llvm_literal_name(unit, "cod.array.", literal.b, literal.c);
-    name = site_name;
-  }
-  if (!name) return false;
-  LLVMValueRef global = LLVMGetNamedGlobal(state->session->module, name);
-  LLVMValueRef *elements = !global && count ? malloc((size_t)count * sizeof(*elements)) : NULL;
-  if (!global && count && !elements) {
-    free(site_name);
-    return false;
-  }
+  LLVMValueRef *elements = count ? malloc((size_t)count * sizeof(*elements)) : NULL;
+  if (count && !elements) return false;
   LLVMTypeRef element = packed ? LLVMInt8TypeInContext(state->session->context) : state->word;
   for (size_t i = 0; i < count; ++i) {
     const cod_llvm_command item = cod_llvm_word_record(unit->records, first_element + i);
     if (item.opcode == COD_LLVM_ARRAY_LITERAL_ELEMENT && !item.b && !item.c && !item.d &&
         (!packed || item.a <= UINT8_MAX)) {
-      if (elements) elements[i] = LLVMConstInt(element, item.a, false);
+      elements[i] = LLVMConstInt(element, item.a, false);
       continue;
     }
     if (item.opcode == COD_LLVM_ARRAY_LITERAL_TEXT && !packed && !item.a) {
       LLVMValueRef text = cod_llvm_text_literal(state, item.b, item.c, item.d);
       if (text) {
-        if (elements) elements[i] = LLVMConstPtrToInt(text, state->word);
+        elements[i] = LLVMConstPtrToInt(text, state->word);
         continue;
       }
     }
     free(elements);
-    free(site_name);
     return false;
   }
-  if (!global) {
-    LLVMValueRef fields[] = {cod_llvm_word(state, count), cod_llvm_word(state, 16),
-      LLVMConstArray2(element, elements, count)};
-    LLVMValueRef value = LLVMConstStructInContext(state->session->context, fields, 3, false);
-    global = LLVMAddGlobal(state->session->module, LLVMTypeOf(value), name);
-    LLVMSetInitializer(global, value);
-    LLVMSetGlobalConstant(global, true);
-    LLVMSetLinkage(global, LLVMPrivateLinkage);
-  }
+  LLVMValueRef fields[] = {cod_llvm_word(state, count), cod_llvm_word(state, 16),
+    LLVMConstArray2(element, elements, count)};
   free(elements);
-  free(site_name);
+  LLVMValueRef value = LLVMConstStructInContext(state->session->context, fields, 3, false);
+  LLVMValueRef global = LLVMAddGlobal(state->session->module, LLVMTypeOf(value), "cod.array");
+  LLVMSetInitializer(global, value);
+  LLVMSetGlobalConstant(global, true);
+  LLVMSetLinkage(global, LLVMPrivateLinkage);
   cod_llvm_write_word(state, literal.a, LLVMConstPtrToInt(global, state->word));
   return true;
 }
@@ -2714,9 +2689,9 @@ static bool cod_llvm_build_unit(cod_llvm_construction *state) {
     if (command.opcode == COD_LLVM_DBMR_SCHEMA) {
       if (!cod_llvm_dbmr_schema_records(state, unit, i + 1, command)) return false;
       i += (size_t)command.c;
-    } else if (command.opcode == COD_LLVM_ARRAY_LITERAL || command.opcode == COD_LLVM_GENERIC_ARRAY_LITERAL) {
+    } else if (command.opcode == COD_LLVM_ARRAY_LITERAL) {
       if (!cod_llvm_array_literal(state, unit, i + 1, command)) return false;
-      i += (size_t)(command.d / 2) + (command.opcode == COD_LLVM_GENERIC_ARRAY_LITERAL);
+      i += (size_t)(command.d / 2);
     } else if (!cod_llvm_construct_command(state, command)) return false;
   }
   return state->argument_count == 0;

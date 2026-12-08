@@ -165,10 +165,7 @@ export data GenericBodyOperation =
     ReturnGenericExtentBytes { input:UInt64, } |
     ReturnGenericLayout { type:TypeKey, owner_formal:UInt64, alignment:bool, } |
     ReturnGenericArrayLayout { element:TypeKey, owner_formal:UInt64, count:UInt64, source_offset:UInt64, } |
-    ReturnGenericStaticArray {
-        module:UInt64, site:UInt64, count:UInt64, element:UInt8,
-        axis_module:UInt64, axis_identity:UInt64, axis_kind:UInt8,
-    } |
+    ReturnGenericStaticArray { count:UInt64, element:UInt8, } |
     GenericStaticArrayElement { bits:UInt64, } |
     GenericStaticArrayText { first:UInt64, past:UInt64, spelling_row:UInt64, } |
     GenericFormalPlacement { formal:UInt64, role:UInt64, receives_view:bool, checks_fields:bool, layout_owner:bool, };
@@ -3587,50 +3584,61 @@ func read_body_store_input(rows:const ModuleInterfaces in I, type_interfaces:con
     return true
 }
 
-func matches_static_array_assertion(rows:const ModuleInterfaces in I, arguments:const TypeKeys in A,
-    cursor:const BodyCursor in C, binder:UInt64, element:UInt8) -> bool
+func static_array_assertion_kind(rows:const ModuleInterfaces in I, arguments:const TypeKeys in A,
+    cursor:const BodyCursor in C, binder:UInt64, element:UInt8) -> UInt8
     where {const owner I, const owner A, const owner C} {
-    if (binder == no_node()) return true;
+    if (binder == no_node()) return element;
     val ordinal <- type_argument_ordinal(rows, cursor.first, cursor.past, binder);
-    if (ordinal >= cursor.arity) return false;
+    if (ordinal >= cursor.arity) return 0:UInt8;
     const ref target = arguments[cursor.argument_first + ordinal];
-    # A defining site and array member have one immutable payload. This
-    # profile admits assertions whose type is the completed element type.
-    return target.category == ScalarType && target.mode == 0:UInt8 && target.type_kind == element
+    if (target.category != ScalarType || target.mode != 0:UInt8 ||
+        !static_literal_accepts(target.type_kind, element)) return 0:UInt8;
+    return target.type_kind
+}
+
+func widen_static_array_bits(value:UInt64, kind:UInt8, element:UInt8) -> UInt64 {
+    if (kind == element || (element != builtin_f32() && element != builtin_f64())) return value;
+    if (kind == builtin_f32()) return llvm_widen_binary32(value:UInt32);
+    return llvm_exact_integer_float(value, false, if (element == builtin_f32()) { 32:UInt8 } else { 64:UInt8 })
 }
 
 func static_array_scalar_bits(rows:const ModuleInterfaces in I, arguments:const TypeKeys in A,
     cursor:const BodyCursor in C, at:UInt64, element:UInt8, bits:UInt64 in R)
     -> bool where {const owner I, const owner A, const owner C, owner R} {
-    val width <- if (element == builtin_f32()) { 32:UInt8 } else { 64:UInt8 };
+    val kind <- 0:UInt8;
+    val selected <- no_node();
+    val width <- 0:UInt8;
     return case rows[at:InterfaceRow].payload of {
         RecipeStaticArrayInteger { val magnitude <-, val negative <-, val binder <-, val narrow <-, val wide <-, } -> {
-            if (!matches_static_array_assertion(rows, arguments, cursor, binder, element)) return false;
-            if (element == builtin_f32() || element == builtin_f64()) {
+            kind <- static_array_assertion_kind(rows, arguments, cursor, binder, element);
+            if (kind == 0:UInt8) return false;
+            if (kind == builtin_f32() || kind == builtin_f64()) {
                 if (binder != no_node()) {
-                    bits <- if (element == builtin_f32()) { narrow } else { wide };
-                    return bits != no_node()
+                    selected <- if (kind == builtin_f32()) { narrow } else { wide };
+                    if (selected == no_node()) return false;
+                    bits <- widen_static_array_bits(selected, kind, element);
+                    return true
                 };
+                width <- if (kind == builtin_f32()) { 32:UInt8 } else { 64:UInt8 };
                 if (!integer_fits_binary(magnitude, width)) return false;
                 bits <- llvm_exact_integer_float(magnitude, negative, width);
                 return true
             };
-            if (!integer_literal_fits(magnitude, negative, element)) return false;
-            bits <- integer_literal_bits(magnitude, negative, element);
+            if (!integer_literal_fits(magnitude, negative, kind)) return false;
+            bits <- widen_static_array_bits(integer_literal_bits(magnitude, negative, kind), kind, element);
             true
         };
         RecipeStaticArrayDecimal { val narrow <-, val wide <-, val binder <-, } -> {
-            if (!matches_static_array_assertion(rows, arguments, cursor, binder, element)) return false;
-            if (element != builtin_f32() && element != builtin_f64()) return false;
-            bits <- if (element == builtin_f32()) { narrow } else { wide };
-            bits != no_node()
+            kind <- static_array_assertion_kind(rows, arguments, cursor, binder, element);
+            if (kind != builtin_f32() && kind != builtin_f64()) return false;
+            selected <- if (kind == builtin_f32()) { narrow } else { wide };
+            if (selected == no_node()) return false;
+            bits <- widen_static_array_bits(selected, kind, element);
+            true
         };
-        RecipeStaticArrayScalar { val kind <-, val value <- bits, } -> {
-            if (!static_literal_accepts(kind, element)) return false;
-            bits <- if (kind == element || (element != builtin_f32() && element != builtin_f64())) { value } else {
-                if (kind == builtin_f32()) { llvm_widen_binary32(value:UInt32) }
-                else { llvm_exact_integer_float(value, false, width) }
-            };
+        RecipeStaticArrayScalar { val scalar <- kind, val value <- bits, } -> {
+            if (!static_literal_accepts(scalar, element)) return false;
+            bits <- widen_static_array_bits(value, scalar, element);
             true
         };
         _ -> false
@@ -3666,7 +3674,7 @@ func finish_static_array_element(rows:const ModuleInterfaces in I, arguments:con
 
 func finish_static_array_return(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
     type_work:const NameWork in H, members:const ConcreteMembers in M, cursor:BodyCursor in C,
-    result:const BodyValue in R, operations:GenericBodyOperations in P, site:UInt64, count:UInt64, explicit_element:bool) -> bool
+    result:const BodyValue in R, operations:GenericBodyOperations in P, count:UInt64, explicit_element:bool) -> bool
     where {const owner I, const owner J, const owner H, const owner M, owner C, const owner R, owner P} {
     if (result.category != ConcreteArrayType || result.identity >= members.array_count ||
         result.role != static_text_owner() || result.mode != ReferenceFormal || !result.readonly) return false;
@@ -3694,11 +3702,7 @@ func finish_static_array_return(rows:const ModuleInterfaces in I, type_interface
         (count != 0:UInt64 && !positive_integer_fits(count - 1:UInt64, index.backing))) return false;
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size || count >= operations.size - cursor.operations) return false;
-        operations[cursor.operations] <- make ReturnGenericStaticArray {
-            module <- rows[site:InterfaceRow].defining_module; site <- rows[site:InterfaceRow].declaration; count <- count;
-            element <- element; axis_module <- members.arrays[member].index.module;
-            axis_identity <- members.arrays[member].index.identity; axis_kind <- members.arrays[member].index.type_kind
-        };
+        operations[cursor.operations] <- make ReturnGenericStaticArray { count <- count; element <- element };
         (cursor.operations <- cursor.operations + 1:UInt64):void
     };
     for (at in cursor.next .. cursor.next + count) {
@@ -3935,7 +3939,7 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
             };
             RecipeBodyStaticArray { val count <-, val explicit_element <-, } -> {
                 if (!finish_static_array_return(rows, type_interfaces, type_work, members, cursor, result,
-                    operations, row, count, explicit_element)) return false
+                    operations, count, explicit_element)) return false
             };
             RecipeBodyLoanCall { val definition <-, } -> {
                 if (!read_body_operand(rows, products, fields, values, cursor, false, false, destination) ||
