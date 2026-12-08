@@ -1,5 +1,7 @@
 # One scoped audit, written three ways
 
+The maintained edition and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/blob/main/papers/examples/ScopedTileAudit.md). This copy preserves the original references.
+
 This control isolates how one installed method selects its environment. For independent
 policies whose nesting changes the public report, see [Composing retry and publication](ComposedTileReport.md).
 

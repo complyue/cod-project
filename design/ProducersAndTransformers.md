@@ -1,5 +1,7 @@
 # Producers and Transformers for Nondeterministic Comprehensions
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/ProducersAndTransformers.md). This copy preserves the bootstrap references that use this path.
+
 Design revision: 14 · 2026-11-25
 
 ## Design authority

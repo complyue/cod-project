@@ -1,5 +1,7 @@
 # Pure functions, knot-tying and tail calls: deferred research plan
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/ConstFunctionsAndTailCalls.md). This copy preserves the bootstrap references that use this path.
+
 Design revision: 6 · Recorded: 2026-11-24 · Status: deferred pre-research; no implementation scheduled.
 
 ## Design authority

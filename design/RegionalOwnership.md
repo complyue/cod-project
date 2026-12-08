@@ -1,5 +1,7 @@
 # CoD regional ownership: syntax, semantics and use
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/RegionalOwnership.md). This copy preserves the bootstrap references that use this path.
+
 Design revision: 170 · Recorded: 2026-12-08 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority

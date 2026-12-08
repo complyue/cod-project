@@ -1,6 +1,6 @@
 # CoD applications
 
-See the [CoD compiler application roadmap](cod-booter/README.md) and the [steady-snn application notes](steady-snn/docs/README.md) for their respective plans.
+See the [CoD bootstrap roadmap](cod-booter/README.md) and the [steady-snn application notes](steady-snn/docs/README.md) for their respective plans.
 
 ## Deferred application: hlvm-basic
 

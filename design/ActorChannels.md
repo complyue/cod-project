@@ -1,5 +1,7 @@
 # Actors and typed chan: network and cluster research
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/ActorChannels.md). This copy preserves the bootstrap references that use this path.
+
 Design and research revision: 14 · 2026-12-01
 
 ## Design authority

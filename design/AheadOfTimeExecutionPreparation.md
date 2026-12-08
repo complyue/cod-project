@@ -1,5 +1,7 @@
 # Ahead-of-time execution preparation and runtime micro-dispatch
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/AheadOfTimeExecutionPreparation.md). This copy preserves the bootstrap references that use this path.
+
 Design revision: 42 · Recorded: 2026-12-02 America/Los_Angeles · Status: AOT execution-preparation behavior and native-coverage contract; bounded experimental evidence; permanent mechanisms retain their separate review scopes.
 
 The ordinary `cod` driver uses the fast path to compile and run a program. The seed uses that path to build and keep `cod-booter`. The production `cfe` (Compile for Ever) command can spend more compile time improving the machine code and saves the executable for later use. [Compiler modes and release milestones](../applications/cod-booter/docs/CompilerPipeline.md#default-execution-and-optimized-builds)

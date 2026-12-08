@@ -1,5 +1,7 @@
 # Owner-bound actions
 
+The maintained edition and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/blob/main/applications/monad/protocol.md). This copy preserves the original references.
+
 ## The invocation contract
 
 ```text

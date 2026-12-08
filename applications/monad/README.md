@@ -1,5 +1,7 @@
 # Effectful Lambda — The Ultimate Trivially Composable Monad Library
 
+The maintained edition and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/blob/main/applications/monad/README.md). This copy preserves the original references.
+
 Read **`action[-> A] throwing X from F in O`** as “a computation I can run to obtain an A.” A Haskell reader can think of `request :: IO Quote`: holding the request gives the desk a computation, and executing it obtains the quote. In CoD the desk calls `request()`. The receiver lives in O, X bounds its checked failures, and F lists the dynamic bindings needed at invocation. A second call can obtain a different quote under a different tariff. [Reading the action type](protocol.md#reading-an-action-type)
 
 **Trivially composable** describes the work required of a monad author. The freight team writes its domain operations and declares their `throwing` and `from` effects. The audit team does the same for reporting. Those declarations are all either team contributes to composition. The shipping desk can immediately write `request >>= book >>= report`. Both teams use one implementation of `>>=` from a library written independently of them. [Freight declarations](surface/freight.cod) · [Audit declarations](surface/audit.cod) · [Shipment](shipping.cod)

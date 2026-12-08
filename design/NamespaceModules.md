@@ -1,5 +1,7 @@
 # Namespace modules with `__modu__.cod`
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/NamespaceModules.md). This copy preserves the bootstrap references that use this path.
+
 A namespace’s `__modu__.cod` gives callers one place to select the library’s public interface. A small module can keep all its code there. As the implementation grows, the author can move private definitions into source files and nest them by responsibility. The parent can use those definitions directly and choose which operations, if any, to publish. Source layout and public names are separate choices.
 
 ## Design authority

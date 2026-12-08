@@ -1,5 +1,7 @@
 # Building and rendering UTF-8 text
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/StringBuilding.md). This copy preserves the bootstrap references that use this path.
+
 ## Design authority
 
 At revision 10 the [namespace decision](../CHANGELOG.md#h-namespace-private-selection-20261130) moves the bundled text library and its booter consumers together. The source examples below use the post-cutover spelling. The revision 9 formatting, ownership, dispatch and output contracts continue. [Cutover and acceptance](NamespaceModules.md#booter-cutover)

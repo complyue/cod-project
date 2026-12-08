@@ -1,10 +1,12 @@
-# CoD booter: a compiler application written in CoD
+# The CoD-written stage of the CoD bootstrap
 
-Roadmap revision: 72 · Recorded: 2026-12-08 · Phase: initial seed delivery through alternating booter and seed development.
+Roadmap revision: 73 · Recorded: 2026-12-08 · Phase: initial seed delivery through alternating booter and seed development.
 
 **Compiler design target.** On the command line, `cod` (Compile on Demand) compiles the entry for the host and executes it immediately, leaving no user-facing executable. The planned production command `cfe` (Compile for Ever) builds optimized executables for the host or a supported cross target and saves them for later use. The booter provides one practical code-generation mode. Both bootstrap compilers prioritize Go-like compile speed with moderate runtime performance. User-selectable performance options belong to `cfe`. **The seed’s default bootstrap build produces and keeps the `cod-booter` binary.** [Compiler modes and release milestones](docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
 ## Design authority
+
+R73 updates the [repository map](#next-stage-repositories-and-native-runtime) for the published language design, the planned bootstrap layout and the production and developer tools. R72 continues for bootstrap behavior and acceptance. [Repository decision](../../CHANGELOG.md#h-public-repository-split-20261208)
 
 R72 adds the shipment’s borrowed report to the [action milestone](#owner-bound-actions-and-the-production-parser) under [P-882](../../design/DesignAuthorityRegistry.md#p-882). R71 is **continued** for the returned and joined workflows and the stored-rule review that follows executable delivery. [User decision](../../CHANGELOG.md#h-pure-reference-result-20261208)
 
@@ -1201,15 +1203,14 @@ Once the booter runs the returned and joined shipment with the specified owner, 
 
 ## Next-stage repositories and native runtime
 
-The compiler and toolchain repositories are planned in the [e-wrks GitHub organization](https://github.com/e-wrks).
+The [e-wrks GitHub organization](https://github.com/e-wrks) hosts the shared specification. The compiler and developer-tool repositories are planned.
 
-| Planned repository | Responsibility |
+| Repository | Responsibility |
 | --- | --- |
-| `cod-lang` | CoD language design and the authoritative language specification shared by both compilers. |
-| `cod-seed` | The C++ translator for trusted booter source, the CoD-written checking compiler and their C-native components, including the region core and LLVM bindings. The booter stays in this repository after the split. |
-| `cod` | The future production compiler written in CoD. The first release targets fast compile-and-run and introduces the experimental `cfe` optimizing CLI. Version 2.0 formally supports `cfe`. Its [output-directory contract](docs/CompilerPipeline.md#default-execution-and-optimized-builds) governs the generated executable. The compiler also provides full diagnostics, [independent check and emission controls for editors and builds](docs/CompilerPipeline.md#independently-selectable-compiler-operations), and a future CoD REPL. [REPL decision](../../CHANGELOG.md#h-retire-cpp-repl-20261125) |
-| `codup` | Installs matching CoD and LLVM tools, including `clang`, `clang++`, target assembly support and the link tools and target components used by host `cod` and cross-target `cfe`. [Host tools and target sysroots](docs/CompilerPipeline.md#host-tools-and-target-sysroots) |
-| `codmate` | The Language Server Protocol server and IDE plugins, including [reference-site doclet tooltips and navigation](../../design/DomainLanguageDesign.md#definition-doclets). |
+| [cod-lang](https://github.com/e-wrks/cod-lang) | CoD language design and the specification shared by the bootstrap and production compilers. |
+| `cod-seed` | Planned bootstrap repository. The C++ translator in `seed/` builds the CoD-written bootstrap stage in `booter/`. That stage checks its own source and builds the next booter. Shared native components include the region core and LLVM bindings. Publish milestone GitHub Releases from this repository. |
+| `cod` | The planned production repository owns `cod`, `cfe`, the package manager `codp`, and the source formatter `ffe` (Format For Ever). The first release targets fast compile-and-run and introduces the experimental `cfe` optimizing CLI. Version 2.0 formally supports `cfe`. Its [output-directory contract](docs/CompilerPipeline.md#default-execution-and-optimized-builds) governs the generated executable. The compiler also provides full diagnostics, [independent check and emission controls for editors and builds](docs/CompilerPipeline.md#independently-selectable-compiler-operations), and a future CoD REPL. [REPL decision](../../CHANGELOG.md#h-retire-cpp-repl-20261125) |
+| `cod-mate` | The planned developer-tools repository owns the language server, editor integrations, and the `codup` installer. It installs matching CoD and LLVM tools, including `clang`, `clang++`, target assembly support and the link tools and target components used by host `cod` and cross-target `cfe`. [Host tools and target sysroots](docs/CompilerPipeline.md#host-tools-and-target-sysroots) |
 
 The planned `e-wrks/cod-seed` build consumes a pinned external LLVM **and Clang** development SDK. LLVM supplies IR and bitcode support, while `clangBasic` supplies the native target layout. The standalone project can load the matching LLVM and Clang CMake package exports. At revision `0f09243f`, a Linux x86-64 probe built the seed directly against the installed 23.1.3 SDK and ran the original lexer digit predicate through a small C entry. It returned true for byte 55 and false for byte 255. That check used the locally built SDK. A full booter bootstrap from a redistributed SDK remains to be verified. The present repository still configures the seed as an LLVM external project. [Seed layout consumer](https://github.com/complyue/cod-project/blob/0f09243f0202bd89875577ab11732846da07b0fd/cod/lang_llvm.hh#L3617-L3625) · [Current build integration](../../CMakeLists.txt) · [Using LLVM’s CMake exports](https://llvm.org/docs/CMake.html#embedding-llvm-in-your-project)
 
@@ -1221,7 +1222,7 @@ The `e-wrks/cod` toolchain will bundle `uuid.cod` so a program can import a UUID
 
 The first [production project scaffold and lookup](../../design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout) in `e-wrks/cod` use the project directory as the namespace root. Future package management belongs there. The bootstrap consumes [manually staged source roots](../../design/CodProjectStructureAndPkgMgmt.md#directory-layout).
 
-After the split, a change to what a CoD program means belongs in `cod-lang`. Each compiler repository documents how it implements the rule, its current coverage and any known gaps.
+A change to what a CoD program means belongs in [cod-lang](https://github.com/e-wrks/cod-lang). Each compiler repository documents how it implements the rule, its current coverage and any known gaps.
 
 The booter and `e-wrks/cod` use CoD for compiler and library operations that the language can express. Develop reusable CoD implementations of [Reuse managers](../../design/ReuseImplementationPlan.md#extraction-boundary) and [source revisions](docs/ModuleGraph.md#acquiring-an-indexed-source-revision-in-cod) on real booter workloads and carry them into the production toolchain. The bundled `os` module supplies the file or mapping primitives needed by the CoD caller. New shared native primitives are written in C. Package authors may implement the [generated C interface](docs/LLVMInterop.md#native-package-providers-for-nominal-regions) in C or C++. The C++ seed, the booter, the future production compiler and foreign adapters consume the same interface. Specify each operation from the runtime behavior its callers need. Package providers keep C++ classes, templates and exception handling inside their C++ components. This choice covers CoD’s LLVM bindings as well as region support.
 
