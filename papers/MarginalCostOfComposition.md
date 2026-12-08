@@ -3,6 +3,8 @@
 
 # The Marginal Cost of Composition — Independent Extension and Local Reasoning in CoD
 
+The maintained edition and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/blob/main/papers/MarginalCostOfComposition.md). This copy preserves the original references.
+
 *Working paper · companion developer guide: [Facing Complexity with Scoped Effect Composition](../docs/ScopedEffectComposition.md).*
 
 ## Abstract

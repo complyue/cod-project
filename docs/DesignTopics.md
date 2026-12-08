@@ -1,5 +1,7 @@
 # CoD 远期后备讨论主题
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/docs/DesignTopics.md). This copy preserves the bootstrap references that use this path.
+
 这里记录留待具体用例检验的远期设计问题。各项列出已有契约、待决定的行为，以及可以区分候选方案的例子。
 
 ## 讨论依据

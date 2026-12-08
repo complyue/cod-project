@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Publish the language design and four research repositories
+
+<a id="h-public-repository-split-20261208"></a>
+**H-PUBLIC-REPOSITORY-SPLIT-20261208.** The project user selected public derived repositories by default, human decisions in issues and PRs, and a local primary `main` tracking `origin/main` for each. The baseline was extracted from `697bac080f188be84b70c056bdab7f59954ba25f`. The language contracts and glossary are in [cod-lang](https://github.com/e-wrks/cod-lang/pull/2). Papers and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/pull/2), [eps](https://github.com/e-wrks/eps/pull/2), [cod-mem-mgmt](https://github.com/e-wrks/cod-mem-mgmt/pull/2), and [dsds](https://github.com/e-wrks/dsds/pull/2). The planned `cod-seed` has `seed/` and `booter/` stages and will publish milestone releases. The planned `cod-mate` owns `codup`, the language server and editor integrations. The planned `cod` owns `codp`, `cod`, `cfe` and `ffe`. [Tool ownership](https://github.com/e-wrks/cod-lang/issues/3) · [Formatter](https://github.com/e-wrks/cod-lang/pull/5)
+
 ## 2026-12-08 — Select the fixed tariff procedure before startup
 
 <a id="k-booter-tariff-startup-20261208"></a>

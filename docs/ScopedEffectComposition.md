@@ -1,5 +1,7 @@
 # Facing Complexity with Scoped Effect Composition
 
+The maintained edition and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/blob/main/docs/ScopedEffectComposition.md). This copy preserves the original references.
+
 *CoD developer guide · initial draft*
 
 A factory wants to try a candidate detector on the same frame as its production detector. Production keeps control of the equipment. The candidate writes down what it would reject. Start with one part, a simulated camera and two recording outputs. The camera and the two outputs each keep a count. Before reading the wiring, predict how many acquisitions, production commands and shadow entries you expect.

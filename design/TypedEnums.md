@@ -1,5 +1,7 @@
 # Typed enums
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/TypedEnums.md). This copy preserves the bootstrap references that use this path.
+
 Design revision: 10 · 2026-11-30
 
 ## Design authority

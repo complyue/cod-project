@@ -1,5 +1,7 @@
 # Building Reusable Domain Operations in CoD
 
+The maintained edition and companion sources are in [cod-effects](https://github.com/e-wrks/cod-effects/blob/main/docs/BuildingReusableDomainOperations.md). This copy preserves the original references.
+
 *Developer guide · first edition*
 
 A booking application already finds the first affordable seat. Now operations wants an audit of **every** affordable seat, including two seats at the same price. Tomorrow the auditor will read recorded inventory. Keep one definition of “affordable,” give each caller its own terminal, and give the live and recorded sources the same offer-and-reply protocol. This guide walks through those changes and the additional ownership decision when another caller needs the rule after its builder returns.

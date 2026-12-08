@@ -1,5 +1,7 @@
 # Reuse stage 1 native extraction result
 
+The maintained edition and companion sources are in [cod-mem-mgmt](https://github.com/e-wrks/cod-mem-mgmt/blob/main/experiments/reuse/README.md). This copy preserves the original references.
+
 Both linked C builds passed on x86-64 Linux. One 32,768-byte, 128-aligned caller allocation held two TLSF controls with independent pool lists and one three-slot manager. The initial placement also reserved a disjoint extent for replenishment. The experiment registered that extent with A after A exhausted its original pool. [Commissioned stage 1](https://github.com/complyue/cod-project/blob/f78e599fc67a195a4f72f358cb021078530764ed/design/ReuseImplementationPlan.md#1-establish-the-extractable-native-core)
 
 ## Inputs and observations

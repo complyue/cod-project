@@ -1,5 +1,7 @@
 # Event Processing Systems
 
+The maintained edition and companion sources are in [eps](https://github.com/e-wrks/eps/blob/main/design/EventProcessingSystems.md). This copy preserves the original references.
+
 **CoD library research plan · WIP r2**  
 **Planned repository** `e-wrks/eps.cod`
 

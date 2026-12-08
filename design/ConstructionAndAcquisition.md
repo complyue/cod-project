@@ -1,5 +1,7 @@
 # CoD construction, bits ADTs and region acquisition
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/ConstructionAndAcquisition.md). This copy preserves the bootstrap references that use this path.
+
 Design revision: 103 · Recorded: 2026-12-06 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority

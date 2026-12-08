@@ -1,5 +1,7 @@
 # Type-level programming in CoD
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/TypeLevelProgramming.md). This copy preserves the bootstrap references that use this path.
+
 During on-demand compilation, a type-level program can work with types already known in an ordinary module and contribute to the module world being formed. For example, given a container type, a receiving module can use its element type for a field. The service executes the composed program image after compilation. [Service and compilation stages](RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性)
 
 ## Design authority

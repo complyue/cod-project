@@ -1,5 +1,7 @@
 # CoD exception control and regional cleanup
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/ExceptionControl.md). This copy preserves the bootstrap references that use this path.
+
 Design revision: 168 · Recorded: 2026-12-05 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
 
 ## Design authority

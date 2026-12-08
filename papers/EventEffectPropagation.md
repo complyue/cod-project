@@ -4,6 +4,8 @@
 
 # A Vocabulary for Propagating Event Effects — Composing Domain Rules with Open Event Sinks
 
+The maintained edition and companion sources are in [eps](https://github.com/e-wrks/eps/blob/main/papers/EventEffectPropagation.md). This copy preserves the original references.
+
 ## Abstract
 
 How can separately authored event rules compose when a producer cannot know what its consumer will do? We study typed event sinks whose interpretation is installed by the application. Within a synchronous invocation, a lexical operation identity and a dynamic binding determine which handler receives an offer. A queue crossing separates that invocation from delivery. Using paired histories, we derive conditions for an explicit destination and a dynamically selected destination to produce equivalent observations. They must preserve the destination selected at admission and agree on which inputs have arrived before a result becomes final. A reactive network adds a further choice of which values belong to the same logical frame. These conditions locate the boundary between effect typing and the temporal semantics of an event library.

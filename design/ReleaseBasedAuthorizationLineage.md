@@ -2,6 +2,8 @@
 
 ## Design authority
 
+Revision 3 applies the existing baseline and release rules to the [public repositories](../CHANGELOG.md#h-public-repository-split-20261208). Maintain each primary checkout under `/ws/EvtWorks/` on `main` tracking `origin/main`. Derived repositories default to public visibility unless the user specifies otherwise. Link between the derived repositories and name a planned destination as a placeholder until it exists. Record user decisions in issues and PRs. Revision 2 is continued for release authorization and evidence.
+
 Revision 2 records the approved release model for repositories split out of `cod-project`. The first release establishes each repository’s baseline. Later releases trace changes from that baseline through the version plan, human decisions and delivery evidence. The project user approved this scope in the [release decision](../CHANGELOG.md#h-split-repository-release-lineage-20261130). The [registry](DesignAuthorityRegistry.md#d-gov-release) records its relationship to the existing `cod-project` governance and the [repository roles](../applications/cod-booter/README.md#next-stage-repositories-and-native-runtime).
 
 ## Purpose

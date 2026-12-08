@@ -1,5 +1,7 @@
 # Building a Database Service in CoD — From Indexed DBMR Reads to DML Packets
 
+The maintained edition and companion sources are in [dsds](https://github.com/e-wrks/dsds/blob/main/docs/BuildingADatabaseServiceInCoD.md). This copy preserves the original references.
+
 *Design-stage application guide, draft 4.* Build a facsimile fulfillment service that answers “Which sheets make up edition E42?” and accepts “Reserve one complete set for order 100.” The first question needs a shared catalog. The second changes stock and creates an obligation to one customer. The exercise specifies expected observations for a local interpreter and a future Actor service. [Companion working paper](../papers/DSDS.md) · [Design authority and scope](../design/DesignAuthorityRegistry.md#d-dbmr-service-research)
 
 ## 1. Publish the catalog that both readers need

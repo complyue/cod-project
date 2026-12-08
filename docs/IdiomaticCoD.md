@@ -1,5 +1,7 @@
 # Idiomatic CoD
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/docs/IdiomaticCoD.md). This copy preserves the bootstrap references that use this path.
+
 CoD lets an operation state which storage it reads or changes, which owner keeps that storage alive,
 and whether its behavior depends on explicit inputs or installed dynamic context. Idiomatic code
 makes those choices visible at the interface and uses local structure to make their consequences

@@ -1,5 +1,7 @@
 # Fixed-width fractions and representation-independent units
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/FixedWidthFractions.md). This copy preserves the bootstrap references that use this path.
+
 Discussion revision: 9 · Recorded: 2026-11-30 · Status: design draft; implementation deferred.
 
 ## Design authority

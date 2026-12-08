@@ -1,5 +1,7 @@
 # Callable storage and direct lexical access
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/CallableStorageAndHereAccess.md). This copy preserves the bootstrap references that use this path.
+
 Design revision: 20 · 2026-11-28 · Confirmed source contract
 
 ## Design authority

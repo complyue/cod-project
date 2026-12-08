@@ -1,5 +1,7 @@
 # CoD project layout and bootstrap dependency roots
 
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/CodProjectStructureAndPkgMgmt.md). This copy preserves the bootstrap references that use this path.
+
 ## Design authority
 
 At r7 the [command entry clarification](../CHANGELOG.md#h-command-entry-basename-20261130) applies H-499/H-500 to the production example. The r6 source root and build-output rules continue.

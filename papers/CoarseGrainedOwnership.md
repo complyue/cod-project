@@ -4,6 +4,8 @@
 
 # Memory Management at the Right Granularity — Coarse-Grained Ownership Tracking
 
+The maintained edition and companion sources are in [cod-mem-mgmt](https://github.com/e-wrks/cod-mem-mgmt/blob/main/papers/CoarseGrainedOwnership.md). This copy preserves the original references.
+
 ## Abstract
 
 How can a type system permit a computation to use several lifetimes while allowing an entire object graph to be reclaimed at once? CoD ties each regional reference to its actual owner. A callable can borrow from several owners, update an existing target, and specify which owner supports its returned reference. An owner can then retire all its storage at one release point. We examine two consequences that need different evidence. The lifetime rule determines which references remain valid after growth, transfer or replacement. The physical allocation policy determines whether grouping by retirement time leaves usable contiguous space. A worked allocation trace demonstrates a possible gain, and retaining a large region for a small surviving result demonstrates its cost.
