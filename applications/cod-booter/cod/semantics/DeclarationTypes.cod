@@ -750,6 +750,7 @@ export func prepare_type_uses(source:const SourceBytes in S, nodes:const ExprNod
     ref numeral = make TypedIntegerSites { magnitude <- 0:UInt64; annotation <- no_node() };
     val direct <- false;
     val marker <- no_node();
+    val scope <- no_node();
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); };
     ref choice = make CaseSites { subject <- no_node(); items <- no_node(); };
     ref wanted = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64; };
@@ -864,8 +865,11 @@ export func prepare_type_uses(source:const SourceBytes in S, nodes:const ExprNod
             };
         };
         if (direct && work[at].type_selection != ConstantNumericAssertion &&
-            work[at].type_selection != ConstantEnumAssertion)
-            return declared_expression_failure(report, unproved_type_assertion(), marker);
+            work[at].type_selection != ConstantEnumAssertion) {
+            scope <- names[at].scope;
+            if (scope >= used || !names[scope].template_body || names[marker].kind != type_parameter_binding())
+                return declared_expression_failure(report, unproved_type_assertion(), marker)
+        };
         if (object_cases && inspect_case(nodes, revision, used, at, choice) &&
             !check_case_declaration(source, nodes, names, selected, work, spellings, interfaces,
                 interface_count, at, used, revision, choice, true, report)) return false;

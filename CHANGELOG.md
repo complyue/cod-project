@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Interpret the shipment calibration at its selected precision
+
+<a id="k-generic-calibration-types-20261208"></a>
+**K-GENERIC-CALIBRATION-TYPES-20261208.** The checked booter reads numeric assertions to the generic manifest's completed array element type. A written decimal and a written integer both yield 16777216 for `Float32` and 16777217 for `Float64`. Signed zero and the original array identity survive a source-preserving archive alias. The linked signed adjustments exercise dependent assertions at both integer widths. An out-of-range integer assertion, an inexact bare integer and an overflowing decimal assertion preserve the previous object and generated C files. [Linked calibration](applications/cod-booter/workloads/generic-manifest/Report.cod) · [Checked profile](applications/cod-booter/docs/ModuleGraph.md#returning-generic-manifest-arrays)
+
 ## 2026-12-08 — Select the generic manifest by shipment type
 
 <a id="k-typed-manifest-overloads-20261208"></a>

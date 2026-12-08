@@ -1,7 +1,7 @@
 using "std:text-storage" {utf8_size, utf8_byte};
 using "./Manifest.cod" {SheetRow, EditionRow, empty_for_axis, empty_for_element, adjustments, statuses,
-    review_flags, compact_measurements, precise_measurements, shipment_adjustments};
-using "./Archive.cod" {for_shipment, archived_statuses, shipment_schedule};
+    review_flags, compact_measurements, precise_measurements, shipment_adjustments, calibrated_readings};
+using "./Archive.cod" {for_shipment, archived_statuses, shipment_schedule, archived_calibration};
 
 func row_count(rows:const array[E, I] in O) -> UInt64 where {E, I, const owner O} {
     return rows.size
@@ -73,4 +73,22 @@ export func "C" widened_measurement() -> Float64 {
 export func "C" direct_measurement() -> Float64 {
     const ref rows = precise_measurements(0:SheetRow);
     return rows[2:SheetRow]
+}
+
+export func "C" calibration_matches() -> UInt64 {
+    const ref compact = calibrated_readings(0:SheetRow, 0.0:Float32);
+    const ref archived = archived_calibration(1:SheetRow, 0.0:Float32);
+    const ref precise = archived_calibration(0:SheetRow, 0.0:Float64);
+    if (compact is archived && compact is not precise) { return 1:UInt64 };
+    return 0:UInt64
+}
+
+export func "C" compact_calibration(at:UInt32) -> Float32 {
+    const ref readings = archived_calibration(0:SheetRow, 0.0:Float32);
+    return readings[at:SheetRow]
+}
+
+export func "C" precise_calibration(at:UInt32) -> Float64 {
+    const ref readings = calibrated_readings(0:SheetRow, 0.0:Float64);
+    return readings[at:SheetRow]
 }

@@ -3587,12 +3587,30 @@ func read_body_store_input(rows:const ModuleInterfaces in I, type_interfaces:con
     return true
 }
 
-func static_array_scalar_bits(rows:const ModuleInterfaces in I, at:UInt64, element:UInt8, bits:UInt64 in R)
-    -> bool where {const owner I, owner R} {
+func matches_static_array_assertion(rows:const ModuleInterfaces in I, arguments:const TypeKeys in A,
+    cursor:const BodyCursor in C, binder:UInt64, element:UInt8) -> bool
+    where {const owner I, const owner A, const owner C} {
+    if (binder == no_node()) return true;
+    val ordinal <- type_argument_ordinal(rows, cursor.first, cursor.past, binder);
+    if (ordinal >= cursor.arity) return false;
+    const ref target = arguments[cursor.argument_first + ordinal];
+    # A defining site and array member have one immutable payload. This
+    # profile admits assertions whose type is the completed element type.
+    return target.category == ScalarType && target.mode == 0:UInt8 && target.type_kind == element
+}
+
+func static_array_scalar_bits(rows:const ModuleInterfaces in I, arguments:const TypeKeys in A,
+    cursor:const BodyCursor in C, at:UInt64, element:UInt8, bits:UInt64 in R)
+    -> bool where {const owner I, const owner A, const owner C, owner R} {
     val width <- if (element == builtin_f32()) { 32:UInt8 } else { 64:UInt8 };
     return case rows[at:InterfaceRow].payload of {
-        RecipeStaticArrayInteger { val magnitude <-, val negative <-, } -> {
+        RecipeStaticArrayInteger { val magnitude <-, val negative <-, val binder <-, val narrow <-, val wide <-, } -> {
+            if (!matches_static_array_assertion(rows, arguments, cursor, binder, element)) return false;
             if (element == builtin_f32() || element == builtin_f64()) {
+                if (binder != no_node()) {
+                    bits <- if (element == builtin_f32()) { narrow } else { wide };
+                    return bits != no_node()
+                };
                 if (!integer_fits_binary(magnitude, width)) return false;
                 bits <- llvm_exact_integer_float(magnitude, negative, width);
                 return true
@@ -3601,7 +3619,8 @@ func static_array_scalar_bits(rows:const ModuleInterfaces in I, at:UInt64, eleme
             bits <- integer_literal_bits(magnitude, negative, element);
             true
         };
-        RecipeStaticArrayDecimal { val narrow <-, val wide <-, } -> {
+        RecipeStaticArrayDecimal { val narrow <-, val wide <-, val binder <-, } -> {
+            if (!matches_static_array_assertion(rows, arguments, cursor, binder, element)) return false;
             if (element != builtin_f32() && element != builtin_f64()) return false;
             bits <- if (element == builtin_f32()) { narrow } else { wide };
             bits != no_node()
@@ -3618,9 +3637,9 @@ func static_array_scalar_bits(rows:const ModuleInterfaces in I, at:UInt64, eleme
     }
 }
 
-func finish_static_array_element(rows:const ModuleInterfaces in I, cursor:BodyCursor in C,
-    operations:GenericBodyOperations in P, at:UInt64, element:UInt8) -> bool
-    where {const owner I, owner C, owner P} {
+func finish_static_array_element(rows:const ModuleInterfaces in I, arguments:const TypeKeys in A,
+    cursor:BodyCursor in C, operations:GenericBodyOperations in P, at:UInt64, element:UInt8) -> bool
+    where {const owner I, const owner A, owner C, owner P} {
     if (element == builtin_string()) {
         val spelling <- if (rows[at:InterfaceRow].defining_module == cursor.local_module) {
             cursor.type_interfaces_count + at
@@ -3638,7 +3657,7 @@ func finish_static_array_element(rows:const ModuleInterfaces in I, cursor:BodyCu
         }
     };
     ref bits = make UInt64 { 0:UInt64 };
-    if (!static_array_scalar_bits(rows, at, element, bits)) return false;
+    if (!static_array_scalar_bits(rows, arguments, cursor, at, element, bits)) return false;
     if (cursor.emit_operations) {
         (operations[cursor.operations] <- make GenericStaticArrayElement { bits <- bits }):void
     };
@@ -3683,7 +3702,7 @@ func finish_static_array_return(rows:const ModuleInterfaces in I, type_interface
         (cursor.operations <- cursor.operations + 1:UInt64):void
     };
     for (at in cursor.next .. cursor.next + count) {
-        if (!finish_static_array_element(rows, cursor, operations, at, element)) return false;
+        if (!finish_static_array_element(rows, members.arguments, cursor, operations, at, element)) return false;
         if (cursor.emit_operations) { (cursor.operations <- cursor.operations + 1:UInt64):void }
     };
     cursor.next <- cursor.next + count;

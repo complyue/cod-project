@@ -35,6 +35,10 @@ export func compact_measurements(row:I) -> const array[Float32, I] in static whe
     return [-0.0, 1e-45]
 }
 
+export func calibrated_readings(row:I, example:E) -> const array[E, I] in static where {I, E} {
+    return [16777217.0:E, -0.0:E, 16777217:E]
+}
+
 export func precise_measurements(row:I) -> const array[Float64, I] in static where {I} {
     return [1:UInt32, 16777217.0:Float32, 16777217.0]
 }

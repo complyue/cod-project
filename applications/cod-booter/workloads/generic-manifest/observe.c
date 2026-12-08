@@ -27,5 +27,13 @@ int main(void) {
     if (cod_native_widened_measurement_entry(&precise) != COD_NATIVE_OK || precise != 16777216.0) return 1;
     if (cod_native_direct_measurement_entry(&precise) != COD_NATIVE_OK || precise != 16777217.0) return 1;
     puts("Manifest status, flags, and measurements matched");
+
+    if (cod_native_calibration_matches_entry(&result) != COD_NATIVE_OK || result != 1) return 1;
+    if (cod_native_compact_calibration_entry(0, &compact) != COD_NATIVE_OK || compact != 16777216.0f) return 1;
+    if (cod_native_precise_calibration_entry(0, &precise) != COD_NATIVE_OK || precise != 16777217.0) return 1;
+    if (cod_native_compact_calibration_entry(1, &compact) != COD_NATIVE_OK || binary32(compact) != 0x80000000u) return 1;
+    if (cod_native_compact_calibration_entry(2, &compact) != COD_NATIVE_OK || compact != 16777216.0f) return 1;
+    if (cod_native_precise_calibration_entry(2, &precise) != COD_NATIVE_OK || precise != 16777217.0) return 1;
+    puts("Generic calibration preserves the selected precision");
     return 0;
 }
