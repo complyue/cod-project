@@ -5,13 +5,14 @@ using "ASCII" ASCII {
 using "./Lexer.cod" {
     const_word, exception_word, func_word, handle_word, identifier, init_word, in_word, not_word, own_word, owner_word,
     ptr_word, raw_word, ref_word, region_word, reserved_lexical_binder, reserved_module_name, throws_word, val_word, var_word,
-    where_word, within_word, bottom_token,
+    where_word, within_word, bottom_token, action_word, throwing_word,
 };
 using "./ParserInput.cod" {
     ParseResult, append_syntax_node, append_qualified_type, exception_binder_width, parse_symbol,
     expected_name, expected_type, parse_binding_name,
     parse_identifier, parse_named_type, parse_module_name, parse_resource_name, ellipsis_at, punct_at, punct_pair_at,
-    parse_structural_owner_constraint, read_element_modes, closing_token,
+    finish_owner_constraint, read_element_modes, closing_token,
+    parse_action_binding, append_procedure_input, parse_invocation_effect_clauses,
     starts_mirrored_slice_pattern, parse_mirrored_slice_pattern, unsupported_case_pattern,
 };
 using "./ParserStorage.cod" {
@@ -28,7 +29,7 @@ using "./ParserStorage.cod" SignatureSyntax { SignatureHead };
 using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./ParserStorage.cod" ExprPayload {
     CallableHeader, ValueResult, BorrowedResult, PointerResult, FittedResult, ExceptionResult, OwningRegionResult, ThrowsClause, Formal, HereFormal, MirroredSliceFormal,
-    OwnerConstraint, TypeConstraint, ProcedureSymbol, ProcedureTypeInput, ProcedureTypeAnnotation, FunctionValueType,
+    OwnerConstraint, TypeConstraint, ProcedureSymbol, ProcedureTypeAnnotation, FunctionValueType,
     NameReference, AnnotatedBinding, OwnerQualifiedType,
 };
 using "./ParserStorage.cod" FormalMode {
@@ -63,6 +64,18 @@ export func parse_parameter_prefix(source:const SourceBytes in S, tokens:const T
     where {const owner S, const owner T, owner A, owner R, owner P} {
     val at <- result.next;
     if (at >= past) { result.diagnostic <- expected_name(); return false; } else {};
+    if (at + 1:UInt64 < past && action_word(source, tokens[at]) && tokens[at + 1:UInt64].kind == identifier()) {
+        if (!parse_action_binding(source, tokens, nodes, result, past, true, field)) return false;
+        prefix.binding <- result.root;
+        prefix.first <- tokens[at].first;
+        prefix.past <- syntax_past(nodes, result.used, result.root);
+        prefix.mode <- ValueFormal;
+        prefix.binding_const <- false;
+        prefix.field <- field;
+        prefix.raw_target <- false;
+        prefix.variadic_at <- no_node();
+        return true
+    };
     val kind <- ValueFormal;
     val owned_region <- !field && at + 1:UInt64 < past &&
         own_word(source, tokens[at]) && region_word(source, tokens[at + 1:UInt64]);
@@ -524,21 +537,7 @@ func parse_owner_clause(source:const SourceBytes in S, tokens:const Tokens in T,
     val previous <- result.root;
     result.next <- owner_at + 1:UInt64;
     if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return false;
-    val owner_name <- result.root;
-    val first <- tokens[at].first;
-    if (punct_at(source, tokens, result.next, past) == COLON)
-        return parse_structural_owner_constraint(source, tokens, nodes, result, past, previous, first, readonly);
-    ref preceding = make NoLink {};
-    if (previous != no_node()) {
-        preceding = make LinkTo { node <- make NodeId { revision <- result.revision; index <- previous; }; };
-        {};
-    };
-    append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, owner_name), make OwnerConstraint {
-        previous <- preceding;
-        declared_owner <- make NodeId { revision <- result.revision; index <- owner_name; };
-        readonly <- readonly;
-    });
-    return result.diagnostic == 0:UInt8;
+    return finish_owner_constraint(source, tokens, nodes, result, past, previous, tokens[at].first, readonly)
 }
 
 func parse_constraint(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -603,7 +602,12 @@ export func parse_signature_clauses(source:const SourceBytes in S, tokens:const 
     val leading_throws <- result.next < past && throws_word(source, tokens[result.next]);
     if (leading_throws) {
         if (!parse_type_clause(source, tokens, nodes, result, past, throws_clause_node())) return;
+        if (result.next < past && throwing_word(source, tokens[result.next])) {
+            result.diagnostic <- expected_type();
+            return
+        };
     } else {};
+    if (!parse_invocation_effect_clauses(source, tokens, nodes, result, past)) return;
     if (result.next < past && where_word(source, tokens[result.next])) {
         parse_constraints(source, tokens, nodes, result, past, !native);
         if (result.diagnostic != 0:UInt8) return;
@@ -644,21 +648,6 @@ func parse_procedure_type(source:const SourceBytes in S, tokens:const Tokens in 
         readonly <- readonly;
     });
     return result.diagnostic == 0:UInt8;
-}
-
-func append_procedure_input(nodes:ExprNodes in A, result:ParseResult in R, previous:UInt64) -> void
-    where {owner A, owner R} {
-    val annotation <- result.root;
-    ref prior = make NoLink {};
-    if (previous != no_node()) {
-        prior = make LinkTo { node <- make NodeId { revision <- result.revision; index <- previous; }; };
-        {};
-    };
-    append_syntax_node(nodes, result, syntax_first(nodes, result.used, annotation), syntax_past(nodes, result.used, annotation),
-        make ProcedureTypeInput {
-            previous <- prior;
-            annotation <- make NodeId { revision <- result.revision; index <- annotation; };
-        });
 }
 
 func parse_procedure_inputs(source:const SourceBytes in S, tokens:const Tokens in T,

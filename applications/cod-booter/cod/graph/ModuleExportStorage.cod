@@ -642,17 +642,13 @@ export func generic_recipe_arity(interfaces:const ModuleInterfaces in I, publish
     val arity <- 0:UInt64;
     val minimum <- 0:UInt64;
     val terms <- 0:UInt64;
-    val placement_only <- false;
+    val product <- false;
     case interfaces[header:InterfaceRow].payload of {
         GenericProduct { val parameters <-, val required <-, val defaults <-, } -> {
             arity <- parameters;
             minimum <- required;
             terms <- defaults;
-            (placement_only <- parameters == 0:UInt64 && entries != 0:UInt64 &&
-                (case interfaces[(header + 1:UInt64):InterfaceRow].payload of {
-                    RecipeRequiredRoot -> true;
-                    _ -> false
-                })):void
+            (product <- true):void
         };
         GenericArray { val parameters <-, val required <-, val defaults <-, } -> {
             arity <- parameters;
@@ -666,7 +662,8 @@ export func generic_recipe_arity(interfaces:const ModuleInterfaces in I, publish
         };
         _ -> { return no_node() }
     };
-    if ((arity == 0:UInt64 && (!placement_only || terms != 0:UInt64)) ||
+    # A completed product can have only a placement owner in its head.
+    if ((arity == 0:UInt64 && (!product || terms != 0:UInt64)) ||
         arity > entries || minimum > arity || terms > entries - arity) return no_node();
     required <- minimum;
     return arity

@@ -152,6 +152,10 @@ export data ExprPayload =
     | ProcedureTypeInput { previous:NodeLink, annotation:NodeId, }
     | ProcedureTypeAnnotation { type_name:NodeId, mode:FormalMode, readonly:bool, }
     | FunctionValueType { input_types:NodeLink, result_type:NodeId, }
+    | ActionType { input_types:NodeLink, result_type:NodeId, throwing:NodeLink, incoming:NodeLink, receiver_owner:NodeId, }
+    | ActionEffectTerm { previous:NodeLink, term:NodeId, }
+    | InvocationEffects { previous:NodeId, throwing:NodeLink, incoming:NodeLink, }
+    | ActionBinding { binding:NodeId, initializer:NodeId, operator_at:UInt64, }
     | ScopedProcedureDefinition { header:NodeId, body:NodeId, }
     | ProcedureActivation { name:NodeId, }
     | BooleanCasePattern { truth:bool, }
@@ -1542,6 +1546,13 @@ export func inspect_type_annotation(nodes:const ExprNodes in N, revision:UInt64,
             case syntax.payload of {
                 (NameReference) -> { sites.target_type <- at; true };
                 (AppliedType) -> { sites.target_type <- at; true };
+                ActionType { val result_type <-, val receiver_owner <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, result_type) ||
+                        !published_syntax_id(nodes, revision, at, receiver_owner) ||
+                        name_syntax(nodes, at, receiver_owner.index) != (OrdinaryName:NameSyntax)) return false;
+                    sites.target_type <- at;
+                    true
+                };
                 (OwnerQualifiedType { val target <- target, val owner_name <- declared_owner, }) -> {
                     if (!published_syntax_id(nodes, revision, at, target) ||
                         !published_syntax_id(nodes, revision, at, owner_name)) return false;
@@ -1863,6 +1874,7 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
                 (OwnerConstraint { val previous <- previous, val name <- declared_owner, val readonly <- readonly, }) -> {
                     if (!optional_syntax_link(nodes, revision, at, previous, sites.previous) ||
                         !published_syntax_id(nodes, revision, at, name)) return InvalidSignature:SignatureSyntax;
+                    if (type_list_count(nodes, sites.previous) != 0:UInt64) return OtherSignatureSyntax:SignatureSyntax;
                     sites.annotation <- name.index;
                     sites.readonly <- readonly;
                     OwnerSignatureClause:SignatureSyntax
@@ -2242,7 +2254,7 @@ func read_generic_product(nodes:const ExprNodes in N, revision:UInt64, at:UInt64
         ref owner = make StructuralOwnerSites {
             parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
         };
-        if (!inspect_structural_owner(nodes, revision, at, parameters.index, owner)) return false;
+        if (!inspect_product_owner(nodes, revision, at, parameters.index, owner)) return false;
         sites.parameters <- owner.parameters;
         sites.owner_constraint <- parameters.index
     };
@@ -3749,6 +3761,26 @@ export func inspect_structural_owner(nodes:const ExprNodes in N, revision:UInt64
             _ -> false
         };
         _ -> false
+    }
+}
+
+export func inspect_product_owner(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:StructuralOwnerSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            OwnerConstraint { val previous <-, val declared_owner <-, val readonly <-, } -> {
+                if (!optional_syntax_link(nodes, revision, at, previous, sites.parameters) ||
+                    !published_syntax_id(nodes, revision, at, declared_owner)) return false;
+                sites.name <- declared_owner.index;
+                sites.schema <- no_node();
+                sites.readonly <- readonly;
+                true
+            };
+            StructuralOwnerConstraint -> inspect_structural_owner(nodes, revision, used, at, sites);
+            _ -> false
+        };
+        Vacant -> false
     }
 }
 

@@ -12,7 +12,7 @@ using "./ParserInput.cod" {
     parse_identifier, parse_named_type, punct_at, punct_pair_at, reset_parse_result, expected_c_linkage, closing_token,
     recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports, starts_postpon,
     indexed_operator_close, parse_resource_name, parenthesized_action_operator, range_delimiter, ellipsis_at,
-    starts_mirrored_slice_pattern, parse_mirrored_slice_pattern, unsupported_case_pattern,
+    starts_mirrored_slice_pattern, parse_mirrored_slice_pattern, unsupported_case_pattern, parse_action_binding,
 };
 using "./CallableSyntax.cod" {
     ParameterPrefix, parse_parameter_prefix, finish_parameter, parameter_delimiter, parse_mirrored_formal,
@@ -48,7 +48,7 @@ using "./ParserStorage.cod" ExprPayload {
     RaisePending, RaiseValue, RaiseWithCause, RethrowWithCause, CatchBinding, CatchHandler, CatchClause,
     FinallyClause, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses, LocalBinding,
     BareReferenceBinding, ReferenceGroupItem, ReferenceBindingGroup, InitializeReservation, PredicateAssertion,
-    LocalCallableSlot, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
+    LocalCallableSlot, ActionBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction, RegionConstructionBinder, RegionOption,
     NullLiteral, Conditional, ReturningCondition, FieldSelection, IndexSelection, BracketSelection, StaticArrayLiteral,
     CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, DiscardedExpression,
@@ -82,7 +82,7 @@ using "./Lexer.cod" {
     catch_word, finally_word, try_word, const_word, behave_word, perform_word, throw_word, symbol_name, in_word, by_word,
     ptr_word, raw_word, val_word, null_word, return_word, void_word, if_word, returning_word, for_word, continue_word,
     break_word, else_word, true_word, false_word, c_linkage, not_word, case_word, of_word, fallthrough_word, effect_word,
-    quoted_text, multiline_text, punctuation, init_word, assert_word, is_word, default_word, var_word, as_word,
+    quoted_text, multiline_text, punctuation, init_word, assert_word, is_word, default_word, var_word, as_word, action_word,
 };
 using "./ParserStorage.cod" SyntaxRole {
     InitializerRole, BlockItemRole, ExpressionRole, ReferenceGroupEntryRole, ArgumentOperandRole,
@@ -337,13 +337,22 @@ func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
     if (separator < past) {
         val delimiter <- punct_at(source, tokens, separator, past);
         val next_arm <- mode == (DirectCaseArmItem:BlockItemMode) && starts_case_arm(source, tokens, separator, past);
-        val next_return <- mode == (OrdinaryBlockItem:BlockItemMode) &&
-            return_word(source, tokens[separator]) &&
+        val returning <- return_word(source, tokens[separator]);
+        val next_after_binding <- mode == (OrdinaryBlockItem:BlockItemMode) &&
+            (returning || effect_word(source, tokens[separator])) &&
             (case nodes[expression:AstRow] of {
-                Occupied { val syntax <- node, } -> case syntax.payload of { LocalBinding -> true; _ -> false };
+                Occupied { val syntax <- node, } -> case syntax.payload of {
+                    LocalBinding -> returning;
+                    ActionBinding -> true;
+                    _ -> false
+                };
                 _ -> false
             });
-        if (delimiter != SEMICOLON && delimiter != RIGHT_BRACE && !next_arm && !next_return && postpon_close == no_node() &&
+        val next_action <- mode == (OrdinaryBlockItem:BlockItemMode) && action_local_head(source, tokens, separator, past);
+        val next_field <- mode == (ConstructorInitializerItem:BlockItemMode) &&
+            initializer_label(source, tokens, separator, past) != no_node();
+        if (delimiter != SEMICOLON && delimiter != RIGHT_BRACE && !next_arm && !next_after_binding &&
+            !next_action && !next_field && postpon_close == no_node() &&
             !braced_reference_group(nodes, result.revision, result.used, expression) &&
             !(mode == (OrdinaryBlockItem:BlockItemMode) &&
               follows_braced_if(source, tokens, nodes, start, separator, past, expression)) &&
@@ -1269,6 +1278,35 @@ func parse_callable_local(source:const SourceBytes in S, tokens:const Tokens in 
         initializer <- make NodeId { revision <- result.revision; index <- initializer; };
         function_form <- function_mode; fixed <- fixed; operator_at <- tokens[assignment].first;
     });
+}
+
+func action_local_head(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64)
+    -> bool where {const owner S, const owner T} {
+    if (at + 2:UInt64 >= past || !action_word(source, tokens[at]) || tokens[at + 1:UInt64].kind != identifier())
+        return false;
+    val mark <- punct_at(source, tokens, at + 2:UInt64, past);
+    return mark == COLON || mark == EQUAL
+}
+
+func parse_action_local(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
+    result:ParseResult in R, past:UInt64) -> void where {const owner S, const owner T, owner A, owner R} {
+    val first <- tokens[result.next].first;
+    if (!parse_action_binding(source, tokens, nodes, result, past, false, false)) return;
+    val binding <- result.root;
+    val assignment <- result.next;
+    if (punct_at(source, tokens, assignment, past) != EQUAL) {
+        result.diagnostic <- expected_binding_operator();
+        return
+    };
+    result.next <- assignment + 1:UInt64;
+    parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
+    if (result.diagnostic != 0:UInt8) return;
+    val initializer <- result.root;
+    append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, initializer), make ActionBinding {
+        binding <- make NodeId { revision <- result.revision; index <- binding };
+        initializer <- make NodeId { revision <- result.revision; index <- initializer };
+        operator_at <- tokens[assignment].first
+    })
 }
 
 func handle_local_prefix(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64) -> UInt64
@@ -2350,6 +2388,10 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
         return;
     };
     if (make_word(source, tokens[at])) { parse_construction(source, tokens, nodes, result, past); return; } else {};
+    if (action_local_head(source, tokens, at, past)) {
+        parse_action_local(source, tokens, nodes, result, past);
+        return
+    };
     if (callable_local_head(source, tokens, at, past)) { parse_callable_local(source, tokens, nodes, result, past); return; } else {};
     if (at + 1:UInt64 < past && tokens[at + 1:UInt64].kind == identifier() &&
         (func_word(source, tokens[at]) || proc_word(source, tokens[at]))) {

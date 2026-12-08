@@ -16,7 +16,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     ProcedureSymbol, ScopedProcedureDefinition, ProcedureActivation, SymbolicInvocation, ValueSymbol,
     Publication, Call, EmptyCall,
     BareReferenceBinding, ReferenceBindingGroup, InitializeReservation, BoundedErasure, PredicateAssertion, ReferenceIdentity,
-    ReturningCondition, AppliedType,
+    ReturningCondition, AppliedType, ActionType, ActionBinding, InvocationEffects,
 };
 using "./../syntax/ParserStorage.cod" ConstructionSyntax {
     OtherConstruction, InvalidConstruction, ExceptionConstructionSyntax, PositionalConstruction,
@@ -139,6 +139,7 @@ func unsupported_reference_group() -> UInt8 { return 134:UInt8; }
 func unsupported_identity_reference() -> UInt8 { return 135:UInt8; }
 func unsupported_reserved_initializer() -> UInt8 { return 136:UInt8; }
 func unsupported_assertion_message() -> UInt8 { return 137:UInt8; }
+func unsupported_action_signature() -> UInt8 { return 186:UInt8; }
 
 func constructing_throw_profile(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
     at:UInt64) -> UInt8 where {const owner N} {
@@ -373,6 +374,9 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     0:UInt8
                 };
                 (LocalCallableSlot) -> { 41:UInt8 };
+                ActionType -> unsupported_action_signature();
+                ActionBinding -> unsupported_action_signature();
+                InvocationEffects -> unsupported_action_signature();
                 (RaiseWithCause) -> { 42:UInt8 };
                 (NamedThrow) -> { constructing_throw_profile(nodes, revision, used, at) };
                 (RethrowWithCause) -> { 44:UInt8 };

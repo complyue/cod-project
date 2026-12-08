@@ -70,7 +70,7 @@ using "./../syntax/ParserStorage.cod" SignatureSyntax {
     TypeSignatureClause, OwnerSignatureClause, InvalidSignature, OtherSignatureSyntax, PointerResultClause, FittedResultClause, OwningRegionResultClause,
     StructuralOwnerSignatureClause,
 };
-using "./../syntax/ParserStorage.cod" { StructuralOwnerSites, inspect_structural_owner, adapted_owner_view,
+using "./../syntax/ParserStorage.cod" { StructuralOwnerSites, inspect_structural_owner, inspect_product_owner, adapted_owner_view,
     OwnerRootViewSites, inspect_single_owner_root_view };
 using "./../syntax/ParserStorage.cod" BindingSyntax { BareBinding, InvalidBindingSyntax, TypedBinding };
 using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal,
@@ -7199,12 +7199,14 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
     if (product.owner_constraint != no_node()) {
-        if (!inspect_structural_owner(nodes, state.syntax_revision, state.syntax_used, product.owner_constraint, owner_requirement)) {
+        if (!inspect_product_owner(nodes, state.syntax_revision, state.syntax_used, product.owner_constraint, owner_requirement)) {
             reject_name(state, product.owner_constraint, unsupported_structural_owner());
             return
         };
-        resolve_region_schema(source, nodes, bindings, work, state, owner_requirement.schema, true);
-        if (state.diagnostic != 0:UInt8) return
+        if (owner_requirement.schema != no_node()) {
+            resolve_region_schema(source, nodes, bindings, work, state, owner_requirement.schema, true);
+            if (state.diagnostic != 0:UInt8) return
+        }
     };
     if (!bind_generic_parameters(source, nodes, bindings, work, state, form, product.parameters)) return;
     if (product.parent_type != no_node()) {

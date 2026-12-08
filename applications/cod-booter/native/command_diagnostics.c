@@ -369,6 +369,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: the selected case place has no proved lifetime beyond its arm\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 185)
         fputs(": error: case pattern type cannot match the subject type\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 186)
+        fputs(": error: action types and invocation clauses are outside the supported checking profile\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 194)
         fputs(": error: membership test cannot match the operand type\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 195)
