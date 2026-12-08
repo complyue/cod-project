@@ -2037,7 +2037,7 @@ export data SuppliedView =
     CheckedScalarPredicateCall {} |
     CheckedReadonlyCall { aggregate_loan:bool, } |
     CheckedWriterCall {} |
-    CheckedParserWriterCall { inline_input:bool, } |
+    CheckedParserWriterCall {} |
     CheckedWorkspaceWriterCall { allocates:bool, requires_body:bool, } |
     CheckedSumWriterCall {} |
     CheckedArrayCall { allocates:bool, } |

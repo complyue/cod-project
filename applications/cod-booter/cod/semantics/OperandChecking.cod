@@ -6915,7 +6915,7 @@ func lend_imported_fresh_sum(names:const NameBindings in B, facts:OperandFacts i
 
 func scoped_imported_product_actual(names:const NameBindings in B, facts:const OperandFacts in F,
     cases:const ConstructorCaseFacts in C, at:UInt64, value:UInt64, argument:UInt64, writable:bool,
-    case_field_loan:bool, inline_product_loan:bool, inline_output:bool, checked_array_contract:bool,
+    case_field_loan:bool, inline_output:bool, checked_array_contract:bool,
     readonly_product:bool) -> bool where {const owner B, const owner F, const owner C} {
     if (uses_c_record_storage(facts, value)) return false;
     if (names[value].kind == local_binding()) {
@@ -6925,7 +6925,7 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
                 ConstructedProductReference { val owner_site <-, } ->
                     owner_site == facts[value].owner && (checked_array_contract || owner_site == names[at].scope);
                 # The checked fixed field loan already carries its actual owner.
-                StoredProductAlias { val formal <-, } -> formal != no_node() || (inline_product_loan && !writable);
+                StoredProductAlias { val formal <-, } -> formal != no_node() || !writable;
                 RegionalRootBorrow { val projection <-, } -> readonly_product && !writable && projection < declaration &&
                     facts[projection].owner == facts[value].owner && facts[value].reservation == no_node();
                 _ -> false
@@ -7064,11 +7064,6 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
          result_owner == no_node() && scalar_kind(returned_kind));
     val case_field_loan <- readonly_call || (source_only && links[at].imported_callable_kind == CheckedProcedure &&
         (case views[at] of { CheckedArrayCall -> true; _ -> false }));
-    val inline_product_loan <- source_only && (slot_call || (case views[at] of {
-        CheckedParserWriterCall { val inline_input <-, } -> inline_input;
-        CheckedWorkspaceWriterCall -> true;
-        _ -> false
-    }));
     val writes_inline_product <- source_only && (case views[at] of {
         ImportedProductLoanCall -> true;
         ImportedProductWriter -> true;
@@ -7262,7 +7257,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             };
             if (source_only && expected == source_product_loan() && value != argument && names[value].kind != formal_binding() &&
                 !scoped_imported_product_actual(names, facts, cases, at, value, argument,
-                    links[argument].imported_target_readonly == 0:UInt8, case_field_loan, inline_product_loan, inline_output,
+                    links[argument].imported_target_readonly == 0:UInt8, case_field_loan, inline_output,
                     slot_call || (!readonly_product && (links[argument].imported_regional_owner || links[argument].imported_storage_locator)),
                     readonly_product))
                 return unproved_owner();
@@ -8300,7 +8295,7 @@ func checked_workspace_writer_past(contracts:const ModuleInterfaces in I, publis
 }
 
 func checked_parser_writer_past(contracts:const ModuleInterfaces in I, published:UInt64,
-    header:UInt64, aggregate_loan:bool in S) -> UInt64 where {const owner I, owner S} {
+    header:UInt64) -> UInt64 where {const owner I} {
     if (header >= published || published > contracts.size) return no_node();
     val count <- contracts[header:InterfaceRow].entry_count;
     val owners <- contracts[header:InterfaceRow].owner_count;
@@ -8327,6 +8322,7 @@ func checked_parser_writer_past(contracts:const ModuleInterfaces in I, published
     val output_array <- (find_interface(contracts, published, contracts[output:InterfaceRow].type_module, contracts[output:InterfaceRow].type_identity)):UInt64;
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
     if (!read_published_array_index(contracts, published, output_array, index)) return no_node();
+    ref aggregate_loan = make bool { false };
     if (!checked_readonly_query_inputs(contracts, published, first, output, owners - 2:UInt64, aggregate_loan, true))
         return no_node();
     return past
@@ -9686,8 +9682,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return true
     };
     if (source_only && header != (no_node()):InterfaceRow && contracts[header].source_writer == ParserWriter) {
-        ref parser_aggregate_loan = make bool { false };
-        val parser_past <- checked_parser_writer_past(contracts, interface_count, header_index, parser_aggregate_loan);
+        val parser_past <- checked_parser_writer_past(contracts, interface_count, header_index);
         if (obligation || parser_past == no_node() || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
@@ -9698,7 +9693,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         remember_imported_call(links, contracts, at, header, true);
         links[at].imported_array_read_completion <- contracts[header].array_read_completion;
         links[at].imported_numeric_fault <- contracts[header].source_numeric_fault;
-        (supplied[at] <- make CheckedParserWriterCall { inline_input <- parser_aggregate_loan }):void;
+        (supplied[at] <- make CheckedParserWriterCall {}):void;
         return true
     };
     if (array_read && contracts[header].callable_kind == CheckedProcedure) {
