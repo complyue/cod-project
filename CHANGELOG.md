@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Pass the original lexical array back through C
+
+<a id="k-lexical-callback-roundtrip-20261207"></a>
+**K-LEXICAL-CALLBACK-ROUNDTRIP-20261207.** The seed and checked booter preserve a whole scope-owned array when a C operation offers back its readonly view. Both suspended C frames and the outer CoD callback read the original Sample after a real move and source-slot rebind. The linked workload exercises local and imported declarations, refusal, present-empty arrays, and cleanup on outward return. A mismatched subrange or storage kind rejects before callback entry. The shared observer also repeats the regional workload at both widths. The one-frame word report emits matching providers even when declaration checking needs no regional construction metadata. [Callback loans](applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks)
+
 ## 2026-12-07 — Read selected catalog rows from C
 
 <a id="k-c-saved-catalog-rows-20261207"></a>

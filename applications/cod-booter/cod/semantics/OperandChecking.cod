@@ -5486,8 +5486,16 @@ func check_prepared_native_view(nodes:const ExprNodes in N, names:const NameBind
     }
 }
 
-func check_managed_here_receiver(facts:const OperandFacts in F, cases:const ConstructorCaseFacts in C,
-    views:const SuppliedViews in H, receiver:UInt64) -> bool where {const owner F, const owner C, const owner H} {
+export func native_callback_lexical_owner(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    owner_site:UInt64) -> bool where {const owner N, const owner F} {
+    return owner_site < facts.size && !owner_parameter(nodes, owner_site) &&
+        region_holder_access(nodes, owner_site) == NotRegionHolder &&
+        !requires_regional_owner(facts, owner_site)
+}
+
+func check_managed_here_receiver(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    cases:const ConstructorCaseFacts in C, views:const SuppliedViews in H, receiver:UInt64) -> bool
+    where {const owner N, const owner F, const owner C, const owner H} {
     if (receiver >= views.size) return false;
     val argument <- no_node();
     val required <- no_node();
@@ -5502,12 +5510,15 @@ func check_managed_here_receiver(facts:const OperandFacts in F, cases:const Cons
         (facts[argument].array_scalar != scalar_u8() && facts[argument].array_scalar != scalar_u64()))
         return false;
     val owner_site <- facts[argument].owner;
-    return owner_site < cases.size && (required == no_node() || required == owner_site) && (case cases[owner_site] of {
+    if (owner_site >= views.size || (required != no_node() && required != owner_site)) return false;
+    if (owner_site < cases.size && (case cases[owner_site] of {
         RegionLocalAcquisition -> true;
         RegionLocalTransfer -> true;
         RegionParameter -> true;
         _ -> false
-    })
+    })) return true;
+    return native_callback_lexical_owner(nodes, facts, owner_site) &&
+        !(case views[owner_site] of { BoundHandleLoan -> true; _ -> false })
 }
 
 func first_native_role(links:const NameWork in L, views:const SuppliedViews in H,
@@ -6560,7 +6571,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                 call_problem <- check_prepared_native_arguments(nodes, names, links, facts, views, cases, report, at, first,
                     arity, used, revision);
                 if (call_problem != 0:UInt8 || facts[at].kind == never_result()) return call_problem;
-                if (managed_receiver != no_node() && !check_managed_here_receiver(facts, cases, views, managed_receiver))
+                if (managed_receiver != no_node() && !check_managed_here_receiver(nodes, facts, cases, views, managed_receiver))
                     return unproved_owner();
                 return check_prepared_here_call(nodes, links, facts, at, used, revision)
             };
@@ -6582,7 +6593,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                         arity, used, revision);
                     if (call_problem != 0:UInt8 || facts[at].kind == never_result()) return call_problem
                 };
-                if (managed_receiver != no_node() && !check_managed_here_receiver(facts, cases, views, managed_receiver))
+                if (managed_receiver != no_node() && !check_managed_here_receiver(nodes, facts, cases, views, managed_receiver))
                     return unproved_owner();
                 if (formal != no_node()) {
                     return remember_native_result(facts, at, links[at].value_kind,

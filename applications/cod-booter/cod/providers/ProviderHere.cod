@@ -171,7 +171,10 @@ proc emit_here_call(name:const String in N, handle_type:const String in H, feedb
         emit(") return COD_NATIVE_BOUNDARY_ERROR;\n");
         input <- input + 1:UInt64
     };
-    if (managed) { emit("    if (arg0->storage != COD_NATIVE_STORAGE_REGION) return COD_NATIVE_BOUNDARY_ERROR;\n") };
+    if (managed) {
+        emit("    if (arg0->storage != COD_NATIVE_STORAGE_REGION && arg0->storage != COD_NATIVE_STORAGE_LEXICAL)");
+        emit(" return COD_NATIVE_BOUNDARY_ERROR;\n")
+    };
     emit("    ");
     emit_here_name(name, "_state state = {*handle, body, context, COD_NATIVE_HERE_VALUE");
     if (managed) { emit(", arg0") };

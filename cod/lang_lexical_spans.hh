@@ -275,6 +275,12 @@ class LexicalSpanLayout {
           if (!body) continue;
           const auto &target = program.instances.at(body->instance);
           const auto &reception = *program.methods.at(target.method).scope_inputs->here_reception;
+          // The managed native offer returns the sole outbound array. Its
+          // received owner has the same origin as that prepared operand.
+          if (operation.native_call && program.native_operations.at(*operation.native_call).returns_managed_array) {
+            const auto &actual = caller.operations.at(&operation.argument(*expression, 1));
+            entries[{target.method, null_target - 1}].emplace_back(caller.method, *actual.owners.begin());
+          }
           for (size_t i = 0; i < body->owners.size(); ++i)
             entries[{target.method, null_target - 1 - (reception.owner_sources.size() + i)}].emplace_back(
                 caller.method, body->owners[i]);

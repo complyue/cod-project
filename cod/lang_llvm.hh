@@ -2639,7 +2639,6 @@ class LLVMEmission {
       if (native.returns_managed_array) {
         const auto &array = program_->arrays.at(native.arrays()[i].type.identity);
         const auto prefix = array_prefix(inline_layout(array.element));
-        owner = body.CreateLoad(pointer, body.CreateStructGEP(view_layout, native_view, native_array_owner));
         auto *offset = body.CreateLoad(body.getInt64Ty(), body.CreateStructGEP(view_layout, native_view, native_array_offset));
         arguments.push_back(body.CreateInsertValue(empty_scalar(), body.CreateSub(offset, integer(prefix)), 0));
         continue;
@@ -2695,8 +2694,17 @@ class LLVMEmission {
       auto *frame = llvm::StructType::get(context_, {here_, b_.getPtrTy(), outcome_});
       auto *state = slot(frame, "native.here.context");
       b_.CreateStore(callback, b_.CreateStructGEP(frame, state, 0));
-      auto *witness = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(native_handle_pair(), arguments.front(), 1));
-      b_.CreateStore(b_.CreateIntToPtr(witness, b_.getPtrTy()), b_.CreateStructGEP(frame, state, 1));
+      llvm::Value *owner;
+      if (native.returns_managed_array) {
+        const auto &offered = fact.argument(expr, 1);
+        owner = fact.arguments.at(1).native_lexical_view
+            ? owner_identity(*checked_.at(&offered).owners.begin(), offered.at)
+            : b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(native_array_loan_, arguments[1], native_array_owner));
+      } else {
+        auto *witness = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(native_handle_pair(), arguments.front(), 1));
+        owner = b_.CreateIntToPtr(witness, b_.getPtrTy());
+      }
+      b_.CreateStore(owner, b_.CreateStructGEP(frame, state, 1));
       auto *completion = slot(b_.getInt32Ty(), "native.here.completion");
       b_.CreateStore(b_.getInt32(static_cast<unsigned>(NativeHereStep::invalid)), completion);
       const auto &result_type = *native.contract.result.type;
