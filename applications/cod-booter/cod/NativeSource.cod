@@ -12,7 +12,10 @@ export data PathNotReadyException <: Exception { status:UInt64, }
 export data SourceOpenException <: Exception { os_error:UInt64, }
 
 func "C" PathOwner() throws PathStorageException;
+proc "C" HostLaunchCapture() throws PathStorageException;
 func "C" Path() throws PathNotReadyException;
+export func "C" prepare_written_path(handle owner_path:PathOwner in P, spelling:const CString in S)
+    -> bool where {owner P, const owner S};
 func "C" SourceRevision() throws SourceOpenException;
 func "C" SourceFile(handle path:Path in A) throws SourceOpenException
     where {const owner A};

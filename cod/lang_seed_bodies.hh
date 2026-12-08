@@ -515,7 +515,8 @@ class BodyExtraction {
     size_t symbols;
 
     bool const_input_owner(size_t owner) const {
-      return owner == static_literal_owner || (owner < null_target && owner >= null_target - inputs.size() &&
+      return owner == static_literal_owner || owner == host_arguments_owner ||
+          (owner < null_target && owner >= null_target - inputs.size() &&
                                               inputs[null_target - 1 - owner].read_only);
     }
 
@@ -4547,6 +4548,8 @@ class BodyExtraction {
       const auto owner = *loan.owner;
       if (owner == static_literal_owner && !role.read_only)
         fail(at, "the 'static' literal owner requires a readonly owner parameter");
+      if (owner == host_arguments_owner && !role.read_only)
+        fail(at, "host arguments require a readonly owner parameter");
       if ((argument.type.kind == Type::array || argument.type.kind == Type::product) && facts.native_owner(owner)) {
         expect(role.read_only, at, "the native 'handle' owner cannot supply an allocating owner role");
         loans.placements.emplace(input_owner(loan.role), OwnerPlacement::native);
@@ -7384,6 +7387,8 @@ class BodyExtraction {
     }
 
     BoundOperand bind_indexed_read(const Expression &expr, std::vector<OperandRecipe> &recipes, OperandUse use) {
+      if (selects_host_arguments(*expr.children.front()))
+        return &remember(expr, host_argument_item(expr), false, use);
       if (const auto head = static_array_element_head(expr))
         return &remember(expr, static_array(expr, prepare_static_array(expr, head), nullptr), false, use);
       const auto *receiver = prepare_indexed_receiver(expr);
@@ -11269,6 +11274,8 @@ class BodyExtraction {
         return recipes.size() - 1;
       }
       if (expr.kind == Kind::field) {
+        if (expr.text == "size" && selects_host_arguments(*expr.children.front()))
+          return &remember(expr, host_argument_count(expr), false, use);
         if (auto root = instance_root(expr)) return &remember(expr, std::move(*root), false, use);
         const auto base = bind_scalar_value(*expr.children.front(), recipes,
             expr.text == "size" ? OperandUse::array_view : OperandUse::raw_slot);
@@ -12230,6 +12237,52 @@ class BodyExtraction {
       return std::move(state.operation);
     }
 
+    bool selects_host_operation(const std::string &name, HostedSelection kind) const {
+      const auto found = names().host_selections.find(name);
+      return found != names().host_selections.end() && found->second == kind &&
+          !visible_local(name) && !visible_here_formal(name);
+    }
+
+    bool selects_host_arguments(const Expression &expr) const {
+      const auto &written = ungrouped_expression(expr);
+      return written.kind == Kind::name &&
+          selects_host_operation(written.text, HostedSelection::arguments);
+    }
+
+    CheckedOperation host_argument_count(const Expression &expr) {
+      expect(declarations().host_command.has_value(), expr.at, "host arguments require a selected command");
+      CheckedOperation op;
+      op.type = Type::uint64;
+      op.builtin = BuiltinOperation::host_argument_count;
+      return op;
+    }
+
+    CheckedOperation host_argument_item(const Expression &expr) {
+      expect(declarations().host_command.has_value(), expr.at, "host arguments require a selected command");
+      expect(expr.children.size() == 2, expr.at, "host arguments require one index");
+      const auto &index = operand(expr, 1);
+      if (index.type == Type::never) return abrupt_place(CheckedOperation{});
+      expect(index.type == Type::uint64, expr.at, "host argument index must have type UInt64");
+      if (!extraction_.declarations_.source_.modules.at(module_).no_bounds_checks.value_or(!extraction_.bounds_checks_))
+        record_exception_departure(ExceptionCategory::index_out_of_bounds);
+      CheckedOperation op;
+      op.type = Type::c_string;
+      op.builtin = BuiltinOperation::host_argument_item;
+      op.view = op.read_only = true;
+      op.owners.insert(host_arguments_owner);
+      return op;
+    }
+
+    CheckedOperation host_process_exit(const Expression &expr) {
+      expect(expr.children.size() == 1 && !expr.has_here_body(), expr.at, "exit requires one status");
+      const auto &status = operand(expr, 0);
+      expect(status.type == Type::int32 || status.type == Type::never, expr.at, "exit status must have type Int32");
+      CheckedOperation op;
+      op.type = Type::never;
+      op.builtin = BuiltinOperation::host_process_exit;
+      return op;
+    }
+
     CheckedOperation operation(const Expression &expr, bool discard_iteration_result,
                                bool discard_statement_guard, OperandUse use, const Type *result_context) {
       CheckedOperation op;
@@ -12265,6 +12318,8 @@ class BodyExtraction {
         [[fallthrough]];
       case Kind::unary: return eager_operator_site(expr) ? call(expr).value() : eager(expr);
       case Kind::call:
+        if (selects_host_operation(expr.text, HostedSelection::exit))
+          return host_process_exit(expr);
         return call(expr, discard_iteration_result ? CallSite::exception_source : CallSite::value).value();
       case Kind::value_call: {
         const auto &callee = ungrouped_expression(*expr.children.front());
@@ -12304,12 +12359,14 @@ class BodyExtraction {
       case Kind::behave: case Kind::perform: return invoke_handler(expr);
       case Kind::array_literal: return static_array(expr, prepare_static_array(expr, {}), result_context);
       case Kind::index: {
+        if (selects_host_arguments(*expr.children.front())) return host_argument_item(expr);
         if (const auto head = static_array_element_head(expr)) return static_array(expr, prepare_static_array(expr, head), result_context);
         const auto *receiver = prepare_indexed_receiver(expr);
         if (selects_free_indexed_operation(receiver)) return call(expr, CallSite::value, receiver).value();
         return bind_indexed_place(expr, nullptr, receiver).operation;
       }
       case Kind::field:
+        if (expr.text == "size" && selects_host_arguments(*expr.children.front())) return host_argument_count(expr);
         if (auto root = instance_root(expr)) return std::move(*root);
         return field(expr, extract(*expr.children.front(), false, false,
             expr.text == "size" ? OperandUse::array_view : OperandUse::raw_slot));
@@ -15692,21 +15749,23 @@ class BodyExtraction {
 
   CompletedResults extract() {
     const auto &program = declarations_.declarations_;
-    expect(!program.native_entries.empty(), {declarations_.source_.modules.front().path.string()},
-           "seed translation requires a C entry");
+    const auto &entry = declarations_.source_.modules.front();
+    expect(program.host_command || !program.native_entries.empty(), {entry.path.string()},
+           "seed translation requires a command or C entry");
     bool path_default_seen = false;
     for (size_t module = 0; module < declarations_.source_.modules.size(); ++module) {
       for (const auto &form : declarations_.source_.modules[module].forms()) {
         if (form->kind != Form::Kind::expression) continue;
-        // This route exports C entries and has no command startup. Calls
-        // using the symbol supply it through their active entry context.
-        if (!path_default_seen && bundled_path_default(module, *form)) {
+        if (module == 0 && program.host_command) continue;
+        if (!program.host_command && !path_default_seen && bundled_path_default(module, *form)) {
           path_default_seen = true;
           continue;
         }
         fail(form->at, "seed has no executable module initializer");
       }
     }
+    if (program.host_command)
+      select_body(program.host_command->method, program.host_command->source->at);
     for (const auto &entry : program.native_entries) select_body(entry.method, program.methods[entry.method].source->at);
     auto results = ExecutableBinding(*this).run();
     check_inherited_void_procedures();

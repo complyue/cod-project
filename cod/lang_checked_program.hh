@@ -47,6 +47,7 @@ inline bool bits_type(const Type &type) { return scalar_type(type) || (type.kind
 inline bool inline_aggregate_type(const Type &type) { return type.kind == Type::product || type.kind == Type::sum; }
 enum class BuiltinOperation {
   none, unary, binary, identity, null_test, array_length, array_transfer, array_rebind, reference_swap, bits_swap, print,
+  host_argument_count, host_argument_item, host_process_exit,
   builder_append, text_size, text_byte, text_slice, raw_ref_assertion,
   erase_extent, fit_extent, init_fitted_array, init_fitted_scalar, init_fitted_product, select_raw_element,
   layout_bytes, layout_alignment, layout_array_bytes,
@@ -758,6 +759,7 @@ struct CheckedSymbol {
 inline constexpr size_t first_symbol_owner = null_target / 2;
 inline constexpr size_t static_literal_owner = first_symbol_owner - 1;
 inline constexpr size_t exception_construction_owner = static_literal_owner - 1;
+inline constexpr size_t host_arguments_owner = exception_construction_owner - 1;
 inline size_t symbol_owner_key(size_t symbol) { return first_symbol_owner + symbol; }
 inline bool is_symbol_owner(size_t owner, size_t symbols) {
   return owner >= first_symbol_owner && owner - first_symbol_owner < symbols;
@@ -856,6 +858,11 @@ struct CheckedProgram {
   std::vector<CheckedEnum> enums;
   std::vector<CheckedNativeConstructor> native_constructors;
   std::vector<CheckedNativeEntry> native_entries;
+  struct HostCommand {
+    std::unique_ptr<Form> source;
+    size_t method;
+  };
+  std::optional<HostCommand> host_command;
   std::vector<CheckedNativeOperation> native_operations;
   std::vector<CheckedSymbol> symbols;
   std::vector<ScopedHandlerPlan> handler_plans;

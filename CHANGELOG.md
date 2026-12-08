@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Start the booter from its CoD command
+
+<a id="k-cod-booter-command-entry-20261208"></a>
+**K-COD-BOOTER-COMMAND-ENTRY-20261208.** The seed and checked booter emit the host entry for the booter’s CoD command. The host validates the whole UTF-8 argument vector before CoD startup. An invalid argument reports its index and exits with status 70 even when an earlier option or the source path would also fail. The CoD command parses options and dispatches declaration checking, object emission, C provider generation, or hosted execution. The linked self-build checks the compiler on an 8 MiB stack and matches the seed’s provider pair. The command checks preserve valid option diagnostics and prior object output, pass Unicode and empty child arguments with launch metadata, return child exit and signal statuses, and clean up staging files. The seed’s foreign-entry-only route continues to link independently. [CoD entry](applications/cod-booter/cod/__main__.cod) · [Standalone build](applications/cod-booter/docs/ModuleGraph.md#standalone-build-cutover)
+
 ## 2026-12-08 — Interpret each generic shipment calibration at its selected precision
 
 <a id="k-generic-calibration-types-20261208"></a>

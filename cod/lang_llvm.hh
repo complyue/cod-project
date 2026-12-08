@@ -7,6 +7,7 @@
 #include "lang_exceptions.hh"
 #include "lang_lexical_spans.hh"
 #include "lang_llvm_c.h"
+#include "lang_llvm_host_entry_c.h"
 #include "runtime/cod_lang_runtime.h"
 
 #include <clang/Basic/Diagnostic.h>
@@ -2367,7 +2368,16 @@ class LLVMEmission {
     }
     return lexical_allocations_;
   }
+  llvm::GlobalVariable *host_argument_owner() {
+    if (auto *owner = module_.getNamedGlobal("cod.host.arguments")) return owner;
+    auto *owner = new llvm::GlobalVariable(module_, b_.getPtrTy(), false,
+        llvm::GlobalValue::InternalLinkage, null_pointer(), "cod.host.arguments");
+    owner->setThreadLocalMode(llvm::GlobalVariable::GeneralDynamicTLSModel);
+    return owner;
+  }
+
   llvm::Value *owner_identity(size_t owner, const Location &at) {
+    if (owner == host_arguments_owner) return b_.CreateLoad(b_.getPtrTy(), host_argument_owner());
     if (owner == static_literal_owner) {
       if (auto *identity = module_.getNamedGlobal("cod.static.owner")) return identity;
       auto *type = b_.getInt8Ty();
@@ -6543,10 +6553,36 @@ class LLVMEmission {
     }
   }
 
+  llvm::Value *host_argument_count() {
+    auto *owner = b_.CreateLoad(b_.getPtrTy(), host_argument_owner());
+    return b_.CreateCall(runtime("cod_lang_host_arguments_count", b_.getInt64Ty(), {b_.getPtrTy()}), {owner});
+  }
+
+  llvm::Value *emit_host_argument(const Expression &expr, bool discard) {
+    auto *selected = emit_expression(*expr.children.at(1));
+    if (!reachable()) return nullptr;
+    auto *index = unpack(selected, Type::uint64);
+    if (bounds_checks_) check_index_bounds(index, host_argument_count(), false, expr.at);
+    if (discard) return empty_scalar();
+    auto *owner = b_.CreateLoad(b_.getPtrTy(), host_argument_owner());
+    auto getter = runtime("cod_lang_host_arguments_at", b_.getPtrTy(), {b_.getPtrTy(), b_.getInt64Ty()});
+    return b_.CreateCall(getter, {owner, index});
+  }
+
   llvm::Value *emit_checked_expression(const Expression &expr, Projection projection, bool discard) {
     const bool read = carries_value(projection);
     using K = Expression::Kind;
     const auto &fact = checked_.at(&expr);
+    if (fact.builtin == BuiltinOperation::host_argument_count)
+      return discard ? empty_scalar() : pack(host_argument_count(), Type::uint64);
+    if (fact.builtin == BuiltinOperation::host_argument_item) return emit_host_argument(expr, discard);
+    if (fact.builtin == BuiltinOperation::host_process_exit) {
+      auto *status = emit_expression(*expr.children.front());
+      if (!reachable()) return nullptr;
+      b_.CreateCall(runtime("exit", b_.getVoidTy(), {b_.getInt32Ty()}), {unpack(status, Type::int32)});
+      b_.CreateUnreachable();
+      return nullptr;
+    }
     if (fact.exception_read) return read_exception(expr, *fact.exception_read, discard);
     if (fact.builtin == BuiltinOperation::array_rebind) {
       llvm::Value *target = nullptr;
@@ -8218,6 +8254,39 @@ class LLVMEmission {
     emit_uncaught_failure();
     return normal;
   }
+  void emit_host_command(const CheckedProgram::HostCommand &command, llvm::GlobalVariable *active) {
+    auto *main = llvm::Function::Create(llvm::FunctionType::get(b_.getInt32Ty(), {b_.getInt32Ty(), b_.getPtrTy()}, false),
+        llvm::GlobalValue::ExternalLinkage, "main", module_);
+    begin(main, {}, {}, {});
+    auto *prepared = b_.CreateAlloca(b_.getPtrTy(), nullptr, "host.arguments");
+    auto *ready = block("command"), *failed = block("failed");
+    cod_llvm_prepare_host_arguments(&resources_.handles, llvm::wrap(main), llvm::wrap(prepared),
+        llvm::wrap(ready), llvm::wrap(failed));
+    b_.SetInsertPoint(failed);
+    b_.CreateRet(b_.getInt32(70));
+
+    b_.SetInsertPoint(ready);
+    auto *arguments = b_.CreateLoad(b_.getPtrTy(), prepared);
+    b_.CreateStore(arguments, host_argument_owner());
+    b_.CreateStore(b_.getTrue(), active);
+    auto *outcome = b_.CreateCall(methods_.at(command.method));
+    b_.CreateStore(null_pointer(), host_argument_owner());
+    cod_llvm_release_host_owner(&resources_.handles, llvm::wrap(arguments));
+    auto *completed = block("command.completed");
+    b_.CreateCondBr(abrupt_outcome(outcome), finish_, completed);
+    b_.SetInsertPoint(finish_);
+    save_abrupt(outcome);
+    if (protected_outcomes_) discard_transfer(load(completion_.transfer), null_pointer());
+    b_.SetInsertPoint(emit_exit_diagnostics("command.escaped.transfer"));
+    b_.CreateCall(runtime("cod_lang_fail", b_.getVoidTy(), {b_.getPtrTy()}),
+        {b_.CreateGlobalString("protected completion escaped its supplying call")});
+    b_.CreateUnreachable();
+    b_.SetInsertPoint(completed);
+    b_.CreateStore(b_.getFalse(), active);
+    b_.CreateCall(runtime("cod_lang_exception_finish", b_.getVoidTy(), {}));
+    b_.CreateRet(b_.getInt32(0));
+  }
+
   llvm::Type *c_scalar_type(const Type &type) {
     return type == Type::boolean ? b_.getInt8Ty() : native_type(type);
   }
@@ -8526,6 +8595,7 @@ public:
         b_.getFalse(), "cod.native.entry.active");
     active->setThreadLocalMode(llvm::GlobalVariable::GeneralDynamicTLSModel);
     for (const auto &entry : program.native_entries) emit_native_entry(entry, active);
+    if (program.host_command) emit_host_command(*program.host_command, active);
     emit_sites();
     emit_bits_transfers();
     std::string errors;

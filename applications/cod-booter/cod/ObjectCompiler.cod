@@ -80,9 +80,9 @@ proc verify_active() -> UInt8 {
 proc write_object(commands:const NativeCommands in G, units:const NativeUnitRows in G,
                   literals:const NativeLiteralRanges in G, spellings:const SourceBytes in G,
                   names:const SourceBytes in G, command_count:UInt64, unit_count:UInt64, literal_count:UInt64,
-                  spelling_size:UInt64, name_size:UInt64, functions:UInt64, output:const String in A,
+                  spelling_size:UInt64, name_size:UInt64, functions:UInt64, handle output:Path in Z,
                   handle diagnostic:DiagnosticDestination in D) -> CompilerStatus
-    where {const owner G, const owner A, owner D} {
+    where {const owner G, const owner Z, owner D} {
     proc report_failure(code:UInt8, status:CompilerStatus) -> CompilerStatus {
         report_backend_error(diagnostic, code);
         return status;
@@ -95,7 +95,7 @@ proc write_object(commands:const NativeCommands in G, units:const NativeUnitRows
         if (constructed != 0:UInt8) return report_failure(constructed, LoweringFailed);
         val verified <- verify_active();
         if (verified != 0:UInt8) return report_failure(verified, FinishFailed);
-        val emitted <- llvm_emit_object(@llvmSession, output:CString);
+        val emitted <- llvm_emit_object(@llvmSession, output);
         if (emitted != 0:UInt8) return report_failure(emitted, FinishFailed);
         return Complete;
     } catch (error:const LLVMOpenException) {
@@ -362,11 +362,11 @@ export proc check_declarations(handle input:Path in A, handle diagnostic:Diagnos
     }
 }
 
-export proc compile_object(handle input:Path in A, output:const String in A,
+export proc compile_object(handle input:Path in A, handle output:Path in Z,
                            handle diagnostic:DiagnosticDestination in D,
                            graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
-    where {const owner A, const owner B, owner D} {
+    where {const owner A, const owner Z, const owner B, owner D} {
     try {
         own handle opened:SourceRevision <- make own handle SourceRevision();
         prepare_source_revision(opened, input);
@@ -495,11 +495,11 @@ proc write_hosted(commands:const NativeCommands in G, units:const NativeUnitRows
                   literals:const NativeLiteralRanges in G, spellings:const SourceBytes in G,
                   names:const SourceBytes in G, visits:const vector[VisitSlot, VisitId] in G, interfaces:const ModuleInterfaces in G,
                   command_count:UInt64, unit_count:UInt64, literal_count:UInt64, spelling_size:UInt64, name_size:UInt64,
-                  functions:UInt64, visit_count:UInt64, interface_count:UInt64, output:const String in A,
+                  functions:UInt64, visit_count:UInt64, interface_count:UInt64, handle output:Path in Z,
                   handle directory:Path in P, handle capture:HostLaunchCapture in L,
                   handle diagnostic:DiagnosticDestination in D, paths:UInt64,
                   project_first:UInt64, project_past:UInt64) -> CompilerStatus
-    where {const owner G, const owner A, const owner P, owner L, owner D} {
+    where {const owner G, const owner Z, const owner P, owner L, owner D} {
     val status <- write_object(commands, units, literals, spellings, names, command_count,
         unit_count, literal_count, spelling_size, name_size, functions, output, diagnostic);
     if (status != Complete) return status;
@@ -516,12 +516,12 @@ proc write_hosted(commands:const NativeCommands in G, units:const NativeUnitRows
     return Complete
 }
 
-export proc compile_hosted(handle input:Path in A, output:const String in A,
+export proc compile_hosted(handle input:Path in A, handle output:Path in Z,
                            handle directory:Path in P, handle capture:HostLaunchCapture in L,
                            handle diagnostic:DiagnosticDestination in D,
                            graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                            builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
-    where {const owner A, const owner P, const owner B, owner L, owner D} {
+    where {const owner A, const owner Z, const owner P, const owner B, owner L, owner D} {
     try {
         own handle opened:SourceRevision <- make own handle SourceRevision();
         prepare_source_revision(opened, input);

@@ -10,13 +10,13 @@
 #include <string.h>
 #include <sys/stat.h>
 
-static cod_booter_path_owner *path_owner(cod_native_PathOwner_borrow loan) {
+cod_booter_path_owner *cod_booter_path_destination(cod_native_PathOwner_borrow loan) {
     if (!loan.payload || loan.payload != loan.owner || (uint64_t)(uintptr_t)loan.owner != loan.owner) return NULL;
     return (cod_booter_path_owner *)(uintptr_t)loan.owner;
 }
 
 static const cod_booter_path_owner *canonical_path(cod_native_PathOwner_borrow loan) {
-    const cod_booter_path_owner *owner = path_owner(loan);
+    const cod_booter_path_owner *owner = cod_booter_path_destination(loan);
     return owner && owner->state == COD_BOOTER_PATH_CANONICAL ? owner : NULL;
 }
 
@@ -32,19 +32,33 @@ cod_native_status cod_native_PathOwner_construct_impl(uint64_t *resource, cod_na
 
 void cod_native_PathOwner_destroy_impl(uint64_t resource) {
     cod_booter_path_owner *owner = (cod_booter_path_owner *)(uintptr_t)resource;
-    if (!owner || owner->state == COD_BOOTER_PATH_LAUNCHER) return;
+    if (!owner) return;
     free((void *)owner->bytes);
     free(owner);
 }
 
 cod_native_status cod_native_Path_construct_impl(cod_native_PathOwner_borrow loan, uint64_t *resource,
                                                 cod_native_Path_failure *error) {
-    const cod_booter_path_owner *owner = canonical_path(loan);
-    if (!owner) {
+    const cod_booter_path_owner *owner = cod_booter_path_destination(loan);
+    if (!owner || owner->state == COD_BOOTER_PATH_EMPTY) {
         error->status = 1;
         return COD_NATIVE_FAILURE;
     }
     *resource = (uint64_t)(uintptr_t)owner->bytes;
+    return COD_NATIVE_OK;
+}
+
+bool cod_booter_copy_written_path(cod_booter_path_owner *destination, const char *path) {
+    if (!destination || destination->state != COD_BOOTER_PATH_EMPTY || !path) return false;
+    char *copy = strdup(path);
+    if (!copy) return false;
+    *destination = (cod_booter_path_owner){copy, strlen(copy), COD_BOOTER_PATH_WRITTEN};
+    return true;
+}
+
+cod_native_status cod_native_prepare_written_path_impl(cod_native_PathOwner_borrow loan,
+    const char *path, COD_BOOL *result) {
+    *result = cod_booter_copy_written_path(cod_booter_path_destination(loan), path);
     return COD_NATIVE_OK;
 }
 
@@ -60,7 +74,7 @@ static int prepare_canonical(cod_booter_path_owner *destination, const char *pat
 
 cod_native_status cod_native_prepare_root_impl(cod_native_PathOwner_borrow loan, cod_native_Path_borrow input,
                                                uint64_t *result) {
-    cod_booter_path_owner *destination = path_owner(loan);
+    cod_booter_path_owner *destination = cod_booter_path_destination(loan);
     const cod_booter_path_owner *root = cod_booter_path_selected(input);
     if (!destination || !root) return COD_NATIVE_BOUNDARY_ERROR;
     *result = (uint64_t)prepare_canonical(destination, root->bytes, root->length);
@@ -90,7 +104,7 @@ cod_native_status cod_native_probe_candidate_path_impl(
 cod_native_status cod_native_prepare_candidate_path_impl(
     cod_native_PathOwner_borrow loan, cod_native_prepare_candidate_path_view1 candidate,
     uint64_t used, uint64_t *result) {
-    cod_booter_path_owner *destination = path_owner(loan);
+    cod_booter_path_owner *destination = cod_booter_path_destination(loan);
     if (!destination) return COD_NATIVE_BOUNDARY_ERROR;
     const char *path = candidate_path(cod_native_prepare_candidate_path_view1_data(candidate), candidate.count, used);
     *result = (uint64_t)(path ? prepare_canonical(destination, path, used) : EINVAL);
@@ -136,7 +150,7 @@ cod_native_status cod_native_use_bundled_directory_impl(
 }
 
 cod_native_status cod_native_path_ready_impl(cod_native_PathOwner_borrow loan, COD_BOOL *result) {
-    if (!path_owner(loan)) return COD_NATIVE_BOUNDARY_ERROR;
+    if (!cod_booter_path_destination(loan)) return COD_NATIVE_BOUNDARY_ERROR;
     *result = canonical_path(loan) != NULL;
     return COD_NATIVE_OK;
 }
