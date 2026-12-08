@@ -15,7 +15,7 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable, shallow_spare_call };
 using "./OperandChecking.cod" { OperandFacts, CallOwners, scopes_may_share_owner };
 using "./NativeDeclarations.cod" {
-    SuppliedViews, SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation, ImportedOrdinaryValueCall, BoundGenericCall, ManagedClaimFamilies, PreparedFixedConstruction, PreparedArrayConstruction }, prepared_native_scalars_only,
+    SuppliedViews, SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation, ImportedOrdinaryValueCall, NamedProcedureActivation, NamedProcedureCall, BoundGenericCall, ManagedClaimFamilies, PreparedFixedConstruction, PreparedArrayConstruction }, prepared_native_scalars_only,
 };
 using "./CompletionChecking.cod" {
     CompletionSites, can_continue, checked_route, CheckedRoute { OpenCheckedRoute },
@@ -263,6 +263,10 @@ func imported_scalar_requirement_header(work:const NameWork in W, views:const Su
         case views[at] of {
             ImportedOrdinaryValueCall { val family <-, } -> { return family };
             BoundGenericCall { val header <-, } -> { return header };
+            NamedProcedureActivation { val family <-, } -> { return family };
+            NamedProcedureCall { val family <-, val replay <-, } -> {
+                return if (replay) { no_node() } else { family }
+            };
             _ -> {}
         }
     };

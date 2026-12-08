@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Replay the bindings captured by a selected tariff
+
+<a id="k-booter-tariff-replay-20261208"></a>
+**K-BOOTER-TARIFF-REPLAY-20261208.** The checked booter runs the written tariff with `effect proc`, `perform`, and `behave`. The command captures rate 10, changes the current rate to 20, and observes both values. Nested installation captures 20 and restores the outer selection on normal exit. When the handler throws during replay, its caller sees the current rate 31 in the catch before unwinding to the outer quote. The seed and checked booter agree on the renamed re-export. Missing captured scalars, including those required only by an unselected overload, fail at installation and preserve the existing object and both provider files. The checked compiler builds itself on an 8 MiB stack with byte-identical seed and booter C providers. The linked successor repeats the replay, the fixed startup tariff and the 127-edge import result. Depth rejection and missing capture preserve previous artifacts. [Linked replay](applications/cod-booter/workloads/startup-tariff/replay/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#entry-module-postpon-blocks)
+
 ## 2026-12-08 — Publish the language design and four research repositories
 
 <a id="h-public-repository-split-20261208"></a>

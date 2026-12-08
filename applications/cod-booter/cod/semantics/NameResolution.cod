@@ -29,7 +29,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     LocalBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction,
     BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses,
-    CallableDefinition, ScopedProcedureDefinition,
+    CallableDefinition, ScopedProcedureDefinition, ProcedureActivation,
 };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./../syntax/ParserStorage.cod" {
@@ -4486,6 +4486,16 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         return
                     };
                     resolve_nested_callable(source, nodes, bindings, work, state, at, true);
+                    return
+                };
+                (ProcedureActivation { val name <-, }) -> {
+                    if (state.repeated || state.delayed != no_node() || state.here_group ||
+                        !published_syntax_id(nodes, state.syntax_revision, at, name)) {
+                        reject_name(state, at, unsupported_scoped_procedure());
+                        return
+                    };
+                    resolve_value(source, nodes, bindings, work, state, name.index, true, false);
+                    if (state.diagnostic == 0:UInt8) { (state.effect_prefix <- at):void };
                     return
                 };
                 (ProtectedBlock) -> { resolve_try(source, nodes, bindings, work, state, at); return; };

@@ -198,7 +198,7 @@ export data ExprPayload =
     | ArgumentItem { previous:NodeLink, operand:NodeId, checked_ref:bool, selection_at:UInt64, }
     | NamedArgument { operand:NodeLink, label:NodeId, arrow:UInt64, }
     | SymbolReference {}
-    | SymbolicInvocation { callee:NodeId, arguments:NodeLink, }
+    | SymbolicInvocation { callee:NodeId, arguments:NodeLink, replay:bool, }
     | HereInvocation { call:NodeId, supplied:NodeId, }
     | HereSupply { receivers:NodeLink, body:NodeId, }
     | HereReceiver { previous:NodeLink, binding:NodeId, explicit_ref:bool, }
@@ -3066,6 +3066,29 @@ export func inspect_reservation_initializer(nodes:const ExprNodes in N, revision
             _ -> false
         };
         _ -> false
+    }
+}
+
+export func procedure_activation_name(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64)
+    -> UInt64 where {const owner N} {
+    if (at >= used) return no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ProcedureActivation { val name <-, } |
+                published_syntax_id(nodes, revision, at, name) -> name.index;
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    }
+}
+
+export func invocation_replays_capture(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            SymbolicInvocation { val replay <-, } -> replay;
+            _ -> false
+        };
+        Vacant -> false
     }
 }
 

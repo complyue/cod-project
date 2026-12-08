@@ -2078,6 +2078,8 @@ export data SuppliedView =
     ImportedArrayLengthCall { first:UInt64, past:UInt64, argument:UInt64, input:UInt64, } |
     ImportedOrdinaryValueCall { family:UInt64, first:UInt64, past:UInt64, arguments:UInt64, } |
     StartupProcedureCall { module:UInt64, identity:UInt64, shape:UInt8, name:UInt64, arguments:UInt64, } |
+    NamedProcedureActivation { module:UInt64, identity:UInt64, family:UInt64, method:UInt64, shape:UInt8, } |
+    NamedProcedureCall { activation:UInt64, family:UInt64, shape:UInt8, arguments:UInt64, replay:bool, } |
     ImportedSourceTextCall { family:UInt64, first:UInt64, past:UInt64, } |
     ImportedTextWriterCall { family:UInt64, past:UInt64, } |
     PreparedTextInstallation { operation:UInt64, name:UInt64, input:UInt64, previous:UInt64, } |

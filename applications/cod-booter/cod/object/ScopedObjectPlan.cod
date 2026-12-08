@@ -20,7 +20,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CompletionChecking.cod" { CompletionSites, skipped_operand };
 using "./NativeCommands.cod" slot;
-using "./../semantics/NativeDeclarations.cod" { SuppliedViews, SuppliedView { StartupProcedureCall } };
+using "./../semantics/NativeDeclarations.cod" { SuppliedViews, SuppliedView { StartupProcedureCall, NamedProcedureActivation, NamedProcedureCall } };
 
 export data ScopedObjectOperation
     = NoScopedOperation {}
@@ -31,6 +31,8 @@ export data ScopedObjectOperation
       }
     | ScopedBehave { handler:UInt64, first_argument:UInt64, }
     | StartupProcedureInvocation { module:UInt64, identity:UInt64, }
+    | NamedProcedureCapture { family:UInt64, method:UInt64, }
+    | NamedProcedureInvocation { activation:UInt64, replay:bool, }
     | LexicalProcedure { parent:UInt64, arity:UInt64, };
 
 export data ScopedObjectSite {
@@ -190,6 +192,12 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
                 StartupProcedureCall { val module <-, val identity <-, } -> {
                     if (sites[site].registration != no_node()) return site;
                     (rows[site].operation <- make StartupProcedureInvocation { module <- module; identity <- identity }):void
+                };
+                NamedProcedureActivation { val family <-, val method <-, } -> {
+                    (rows[site].operation <- make NamedProcedureCapture { family <- family; method <- method }):void
+                };
+                NamedProcedureCall { val activation <-, val replay <-, } -> {
+                    (rows[site].operation <- make NamedProcedureInvocation { activation <- activation; replay <- replay }):void
                 };
                 _ -> {}
             }

@@ -335,7 +335,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 ProcedureSymbol -> 0:UInt8;
                 ValueSymbol -> { result.has_scalar_symbols <- true; (result.requires_operand_checks <- true):void; 0:UInt8 };
                 ScopedProcedureDefinition -> 0:UInt8;
-                (ProcedureActivation) -> { unsupported_scoped_procedure() };
+                ProcedureActivation -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 RegionDefinition -> 0:UInt8;
                 RegionConstruction -> 0:UInt8;
                 OwningRegionBinding -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
@@ -626,6 +626,8 @@ func scoped_use_site(nodes:const ExprNodes in N, bindings:const NameBindings in 
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             ScopedProcedureDefinition -> at;
+            ProcedureActivation { val name <-, } |
+                published_syntax_id(nodes, revision, at, name) -> name.index;
             SymbolicInvocation { val callee <-, } -> {
                 if (published_syntax_id(nodes, revision, at, callee) &&
                     (bindings[callee.index].kind == procedure_symbol_binding() ||
