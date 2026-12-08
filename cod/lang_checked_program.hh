@@ -600,6 +600,8 @@ struct CheckedInstance {
   std::map<const Expression *, CheckedOperation> operations;
   std::set<size_t> exception_comparison_contexts;
   bool complete = false;
+  bool bounds_checks = true;
+  uint8_t lexical_ptr_bits = 32;
   bool has_deferred_actions = false;
   bool registers_supplier_defer = false;
   bool receives_group_defers = false;

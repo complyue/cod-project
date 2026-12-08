@@ -27,6 +27,7 @@ enum class LanguageAction { parse, check_declarations, translate };
 struct LanguageEmission {
   std::optional<fs::path> ir, bitcode, providers;
   bool bounds_checks = true;
+  std::optional<uint8_t> lexical_ptr_bits;
 };
 
 // Resolves and uses the toolchain bundled with the running CoD executable.
@@ -82,6 +83,7 @@ static void printUsage(const char *prog_name) {
             << "  --emit-llvm FILE    Save directly emitted textual LLVM IR\n"
             << "  --emit-bc FILE      Save directly emitted LLVM bitcode\n"
             << "  --emit-c-provider DIR  Generate the checked C boundary header and stubs\n"
+            << "  --ptr-bits 32|64   Default graph pointer width for lexical owners\n"
             << "  --no-bounds-checks Assume source builtin indices are in range\n"
             << "  --max-diagnostics N  Limit the combined source errors and warnings\n"
             << "  --warnings-as-errors  Treat all CoD language warnings as errors\n"
@@ -94,7 +96,7 @@ int CodTool::compileLanguage(const fs::path &entry, const fs::path &project, Lan
                             const LanguageEmission &emission, const cod::language::WarningOptions &warnings,
                             std::optional<size_t> diagnostic_limit) const {
   try {
-    cod::language::Compiler compiler{warnings, emission.bounds_checks};
+    cod::language::Compiler compiler{warnings, emission.bounds_checks, emission.lexical_ptr_bits.value_or(32)};
     auto parsed = compiler.parse(fs::absolute(entry), {getLanguageLibrary(), project}, diagnostic_limit);
     auto compilation = [&] {
       if (action == LanguageAction::parse) return compiler.report_parse(std::move(parsed));
@@ -174,6 +176,23 @@ int main(int argc, const char **argv) {
       if (arg == "--parse") action = LanguageAction::parse;
       else if (arg == "--check-declarations") action = LanguageAction::check_declarations;
       else action = LanguageAction::translate;
+    } else if (arg.starts_with("--ptr-bits=")) {
+      std::cerr << "Error: write --ptr-bits followed by 32 or 64 as a separate argument\n";
+      return 1;
+    } else if (arg == "--ptr-bits") {
+      if (i + 1 >= argc || emission.lexical_ptr_bits) {
+        std::cerr << "Error: provide one width for --ptr-bits\n";
+        return 1;
+      }
+      const std::string_view value = argv[++i];
+      unsigned width = 0;
+      const auto end = value.data() + value.size();
+      const auto parsed = std::from_chars(value.data(), end, width);
+      if (parsed.ec != std::errc{} || parsed.ptr != end || (width != 32 && width != 64)) {
+        std::cerr << "Error: --ptr-bits requires 32 or 64\n";
+        return 1;
+      }
+      emission.lexical_ptr_bits = static_cast<uint8_t>(width);
     } else if (arg == "--no-bounds-checks") {
       emission.bounds_checks = false;
     } else if (arg == "--max-diagnostics") {

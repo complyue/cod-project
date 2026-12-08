@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -21,6 +22,8 @@ struct SourceModule {
   std::set<const Form *> failed_edges;
   ReadState read_state = ReadState::unavailable;
   size_t findings_first = 0, findings_past = 0;
+  std::optional<bool> no_bounds_checks;
+  std::optional<uint8_t> lexical_ptr_bits;
 
   const auto &forms() const { return syntax.forms(); }
 };
@@ -169,6 +172,44 @@ class ModuleLoader {
     fail(form.at, "module '" + form.path + "' is absent from the project packages and active bundled library");
   }
 
+  void resolve_compiler_defaults(SourceModule &module, bool command_entry,
+                                 std::vector<SyntaxDiagnostic> &reports) {
+    std::set<std::string_view> seen;
+    for (const auto &form : module.forms()) {
+      if (form->kind != Form::Kind::compiler_default) continue;
+      const auto &option = *form->body;
+      const auto &key = option.text;
+      try {
+        if (!seen.insert(key).second) fail(option.at, "duplicate compiler option '" + key + "'");
+        if (key == "ptr_bits") {
+          module.lexical_ptr_bits = compiler_ptr_bits(option);
+        } else if (key == "no_bounds_checks") {
+          const auto &value = compiler_option_operand(option);
+          if (value.kind != Expression::Kind::boolean)
+            fail(option.at, "no_bounds_checks requires a completed Boolean constant");
+          module.no_bounds_checks = value.text == "true";
+        } else if (key == "max_diagnostics" || key == "graph_capacity" || key == "string_table_cap") {
+          auto cli = key;
+          std::ranges::replace(cli, '_', '-');
+          if (!command_entry)
+            fail(option.at, "set " + key + " in the command's __main__.cod or use --" + cli);
+          const auto value = compiler_unsigned_option(option);
+          if (value == 0 ||
+              (key == "max_diagnostics" && value > std::numeric_limits<size_t>::max()) ||
+              (key == "graph_capacity" && value > PTRDIFF_MAX))
+            fail(option.at, "invalid value for compiler option '" + key + "'");
+          // The seed has no CoD graph backing or StringTable budget.
+          // It still checks the source options used by the bootstrapped command.
+          if (key == "max_diagnostics") diagnostics_.limit_ = static_cast<size_t>(value);
+        } else {
+          fail(option.at, "unknown compiler option '" + key + "'");
+        }
+      } catch (const LocatedFailure &failure) {
+        reports.push_back(failure.diagnostic);
+      }
+    }
+  }
+
   size_t discover(const std::filesystem::path &path, const Location &at, bool dependency) {
     std::error_code error;
     const auto resolved = std::filesystem::weakly_canonical(path, error);
@@ -206,6 +247,7 @@ class ModuleLoader {
     auto parsed = Parser(source).parse();
     module.source = std::move(source);
     module.syntax = std::move(parsed.forms);
+    resolve_compiler_defaults(module, !dependency && resolved.filename() == "__main__.cod", parsed.reports);
     module.read_state = parsed.reports.empty() ? SourceModule::ReadState::parsed : SourceModule::ReadState::recovered;
     std::stable_sort(parsed.reports.begin(), parsed.reports.end(), [](const auto &lhs, const auto &rhs) {
       return lhs.at.span.first < rhs.at.span.first;

@@ -1923,6 +1923,7 @@ class ModuleBinder {
     std::vector<std::pair<size_t, const Token *>> region_references;
     for (const auto &form : forms) {
       if (source.dependencies.contains(form.get())) continue;
+      if (form->kind == Form::Kind::compiler_default) continue;
       if (form->kind == Form::Kind::numeric_defaults) {
         auto &policy = module_names().numeric_defaults.emplace_back(form->span.past, std::vector<Type>{});
         for (const auto &name : form->numeric_default_names) {

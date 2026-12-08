@@ -128,6 +128,7 @@ class LLVMEmission {
   };
   std::vector<CallLayout> call_layouts_;
   bool bounds_checks_ = true;
+  uint8_t lexical_ptr_bits_ = 32;
   std::vector<Type> callable_types_;
   std::map<size_t, llvm::StructType *> product_layouts_;
   std::map<std::pair<size_t, bool>, llvm::StructType *> regional_product_layouts_;
@@ -2361,6 +2362,12 @@ class LLVMEmission {
       lexical_allocations_ = slot(layout, "owner.allocations");
       llvm::IRBuilder<> entry(lexical_allocations_->getParent(), std::next(lexical_allocations_->getIterator()));
       entry.CreateStore(llvm::Constant::getNullValue(layout), lexical_allocations_);
+      if (movable && lexical_ptr_bits_ != 32) {
+        auto *span = entry.CreateStructGEP(lexical_owner_layout_, lexical_allocations_, 1);
+        auto *field = entry.CreateConstGEP1_64(entry.getInt8Ty(), span,
+            offsetof(cod_lang_lexical_span, storage) + offsetof(cod_region_storage, graph_ptr_bits));
+        entry.CreateStore(entry.getInt8(lexical_ptr_bits_), field);
+      }
     }
     return lexical_allocations_;
   }
@@ -7507,8 +7514,9 @@ class LLVMEmission {
     else if (lexical) {
       if (fact.callee) implementation_gap(expr.at, "a lexical graph record constructed by an initializer call");
       const auto &data = module_.getDataLayout();
-      auto *bytes = integer(data.getTypeAllocSize(graph.narrow).getFixedValue());
-      auto *offset = reserve_span(lexical, bytes, data.getABITypeAlign(graph.narrow).value(), expr.at);
+      auto *shape = lexical_ptr_bits_ == 32 ? graph.narrow : graph.wide;
+      auto *bytes = integer(data.getTypeAllocSize(shape).getFixedValue());
+      auto *offset = reserve_span(lexical, bytes, data.getABITypeAlign(shape).value(), expr.at);
       address = region_address(lexical, offset, bytes);
     } else address = owner ? reserve_graph_row(owner, graph, expr.at) : allocate_aggregate(expr, layout);
     // A field initializer can grow the backing before the product is published.
@@ -7978,6 +7986,8 @@ class LLVMEmission {
     const size_t delayed_inputs = !delayed ? 0 : delayed->binding == "fallback" ? 4 : 1;
     if (function->arg_size() != call.parameter_count() + delayed_inputs)
       throw std::logic_error("native body disagrees with its parameter roles");
+    bounds_checks_ = layout.bounds_checks;
+    lexical_ptr_bits_ = layout.lexical_ptr_bits;
     begin(function, layout.storage, layout.bindings, layout.frame, lexical_span_layouts_.frame(layout.method));
     frame_ = &layout.frame;
     current_group_entry_ = call.here_group ? &here_entries_.at(*method.instance) : nullptr;
@@ -8233,8 +8243,8 @@ class LLVMEmission {
     b_.CreateRetVoid();
   }
 public:
-  std::pair<std::string, std::string> emit(const CheckedProgram &program, bool emit_text, bool emit_bitcode, bool bounds_checks = true) {
-    program_ = &program; bounds_checks_ = bounds_checks;
+  std::pair<std::string, std::string> emit(const CheckedProgram &program, bool emit_text, bool emit_bitcode) {
+    program_ = &program;
     const auto allocates_lexically = [](const auto &operations) {
       return std::ranges::any_of(operations, [](const auto &operation) {
         const auto &fact = operation.second;

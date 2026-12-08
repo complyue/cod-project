@@ -912,6 +912,7 @@ class BodyExtraction {
 
   const Declarations &declarations_;
   const bool bounds_checks_;
+  const uint8_t lexical_ptr_bits_;
   bool range_failures_ = false;
   std::optional<SymbolBindings> retained_replay_symbols_;
   CallCompletions completion_guards_;
@@ -944,8 +945,8 @@ class BodyExtraction {
   std::vector<AmbientCall> ambient_calls_;
   size_t generated_methods_ = 0;
 
-  explicit BodyExtraction(Declarations &declarations, bool bounds_checks)
-      : declarations_(declarations), bounds_checks_(bounds_checks),
+  explicit BodyExtraction(Declarations &declarations, bool bounds_checks, uint8_t lexical_ptr_bits)
+      : declarations_(declarations), bounds_checks_(bounds_checks), lexical_ptr_bits_(lexical_ptr_bits),
         nominal_layouts_(declarations.declarations_, declarations.members_),
         reference_targets_(singleton_reference_targets(declarations.declarations_)) {}
 
@@ -7210,7 +7211,8 @@ class BodyExtraction {
 
     IndexedPlace prepare_index(const Expression &expr, CheckedOperation place, const CheckedOperation &value) {
       place = finish_index_operand(declarations(), expr, std::move(place), value);
-      if (place.type != Type::never && extraction_.bounds_checks_)
+      if (place.type != Type::never &&
+          !extraction_.declarations_.source_.modules.at(module_).no_bounds_checks.value_or(!extraction_.bounds_checks_))
         record_exception_departure(ExceptionCategory::index_out_of_bounds);
       return {std::move(place), {}};
     }
@@ -15974,6 +15976,12 @@ class BodyExtraction {
         input.adaptive_array_owner.reset();
         input.lexical_array_view = false;
       }
+      const auto &method = program.methods.at(body.instance.method);
+      const auto &module = declarations_.source_.modules.at(method.module);
+      const auto module_width = module.lexical_ptr_bits.value_or(lexical_ptr_bits_);
+      body.instance.lexical_ptr_bits = method.source->body
+          ? method.source->body->lexical_ptr_bits.value_or(module_width) : module_width;
+      body.instance.bounds_checks = !module.no_bounds_checks.value_or(!bounds_checks_);
       body.instance.complete = true;
       program.methods[body.instance.method].instance = i;
       program.instances.push_back(std::move(body.instance));
@@ -15981,8 +15989,8 @@ class BodyExtraction {
   }
 
 public:
-  static ExecutableProgram bind(Declarations declarations, bool bounds_checks) {
-    BodyExtraction extraction(declarations, bounds_checks);
+  static ExecutableProgram bind(Declarations declarations, bool bounds_checks, uint8_t lexical_ptr_bits = 32) {
+    BodyExtraction extraction(declarations, bounds_checks, lexical_ptr_bits);
     auto early_results = extraction.extract();
     const auto executable = extraction.bodies_.size();
     const auto emitted_plans = extraction.handlers_.size();
