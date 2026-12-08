@@ -5666,6 +5666,60 @@ class LLVMEmission {
     return !read ? address : discard ? empty_scalar() : load_place(checked_address(address, expr, expr.at), expr);
   }
 
+  void test_mirrored_argument(const MirroredSliceConstraint &constraint, llvm::Value *value,
+                              llvm::BasicBlock *matched, llvm::BasicBlock *absent) {
+    auto *descriptor = view_address(value);
+    auto *dispatch = b_.CreateSwitch(b_.CreateExtractValue(value, 1), absent);
+    for (const auto schema : program_->slice_schemas) {
+      const auto &fields = program_->schemas.at(schema).fields;
+      bool compatible = true;
+      for (size_t i = 0; i < constraint.fields.size(); ++i) {
+        const bool supplied = fields[i].type != Type::boolean;
+        if (supplied != bool(constraint.supplied & (1u << i)) ||
+            (constraint.fields[i] && *constraint.fields[i] != fields[i].type)) {
+          compatible = false;
+          break;
+        }
+      }
+      if (!compatible) continue;
+      const Type member{Type::product, {}, schema};
+      auto *policy = block("method.slice.policy");
+      dispatch->addCase(b_.getInt32(tag(member)), policy);
+      b_.SetInsertPoint(policy);
+      auto *payload = b_.CreateStructGEP(selector_snapshot_layout(member), descriptor, 1);
+      auto *inclusive = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(product_layout(schema), payload, 3));
+      b_.CreateCondBr(b_.CreateICmpEQ(inclusive, b_.getInt1(constraint.stop_inclusive)), matched, absent);
+    }
+  }
+
+  llvm::Value *emit_mirrored_call(const Expression &expr, const CheckedOperation &call,
+                                 std::vector<llvm::Value *> arguments, std::span<llvm::Value *const> owners) {
+    const auto &fallback = program_->instances.at(*call.callee);
+    prepare_native_inputs(expr, call, fallback, arguments, owners);
+    auto *join = block("method.slice.call");
+    std::vector<std::pair<llvm::Function *, llvm::BasicBlock *>> entries;
+    for (const auto id : call.mirrored_selector_entries) {
+      const auto &candidate = program_->instances.at(id);
+      const auto &method = program_->methods.at(candidate.method);
+      auto *next = block("method.slice.next");
+      for (const auto &[slot, constraint] : method.slice_parameters) {
+        auto *matched = block("method.slice.match");
+        test_mirrored_argument(constraint, arguments.at(slot), matched, next);
+        b_.SetInsertPoint(matched);
+      }
+      entries.emplace_back(methods_.at(candidate.method), b_.GetInsertBlock());
+      b_.CreateBr(join);
+      b_.SetInsertPoint(next);
+    }
+    auto *default_entry = methods_.at(fallback.method);
+    entries.emplace_back(default_entry, b_.GetInsertBlock());
+    b_.CreateBr(join);
+    b_.SetInsertPoint(join);
+    auto *target = b_.CreatePHI(b_.getPtrTy(), entries.size());
+    for (const auto &[entry, block] : entries) target->addIncoming(entry, block);
+    return propagate(b_.CreateCall(default_entry->getFunctionType(), target, arguments));
+  }
+
   llvm::Value *emit_ordinary_call(const Expression &expr, std::vector<llvm::Value *> &owners) {
     const auto &call = checked_.at(&expr);
     if (call.function_value_operand) {
@@ -5677,6 +5731,7 @@ class LLVMEmission {
     }
     const auto arguments = prepare_arguments(expr, nullptr, &owners);
     if (!reachable()) return nullptr;
+    if (!call.mirrored_selector_entries.empty()) return emit_mirrored_call(expr, call, arguments, owners);
     if (const auto &arms = call.selector_field_methods) {
       const auto emit_arm = [&](const CheckedOperation::SelectorFieldMethod &arm) {
         auto *entry = methods_.at(program_->instances.at(arm.callee).method);

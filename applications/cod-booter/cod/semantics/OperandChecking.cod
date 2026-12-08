@@ -7253,6 +7253,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
     # This bundled function receives one readonly text and can allocate only
     # in the caller's lexical destination or in its own lexical scopes.
     val stable_text_loan <- result_owner == caller_scope_result_owner() && returned_kind == source_sum_target();
+    val selected_value_family <- case views[at] of { ImportedOrdinaryValueCall -> true; _ -> false };
     val result_header <- links[at].imported_interface;
     val parameter <- result_header:UInt64 + 1:UInt64;
     val readonly_call <- source_only && (case views[at] of { CheckedReadonlyCall -> true; _ -> false });
@@ -7363,7 +7364,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             return 0:UInt8
         };
         expected <- links[argument].imported_kind;
-        if (selector_abstraction(expected)) {
+        if (selector_abstraction(expected) && !selected_value_family) {
             diagnostic <- check_imported_selector(nodes, facts, value, interfaces, parameter:InterfaceRow, used, revision);
             if (diagnostic != 0:UInt8) return diagnostic
         };

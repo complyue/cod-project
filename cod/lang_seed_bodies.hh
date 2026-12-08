@@ -4172,17 +4172,16 @@ class BodyExtraction {
       return extraction_.specialize_arguments(candidates[selected], std::move(arguments), expr.at);
     }
 
-    bool matches_mirrored_inputs(const Expression &expr, const CheckedOperation &binding,
-                                const CheckedMethod &method, std::span<const Type> types,
-                                std::span<const CheckedOperation *const> operands) const {
+    bool matches_mirrored_inputs(const CheckedMethod &method, std::span<const Type> types,
+                                std::span<const CheckedOperation *const> operands, bool &runtime) const {
       const auto &program = declarations();
       for (const auto &[slot, constraint] : method.slice_parameters) {
         const auto &type = types[slot];
-        const auto &actual = ungrouped_expression(binding.argument(expr, slot));
         if (!program.slice_value(type)) {
-          if (program.selector_abstraction(type) && type.identity != program.selector_abstractions.range)
-            implementation_gap(actual.at, "the incoming selector domain of a mirrored method call");
-          return false;
+          if (!program.selector_abstraction(type) || type.identity == program.selector_abstractions.range)
+            return false;
+          runtime = true;
+          continue;
         }
         const auto &fields = program.schemas.at(type.identity).fields;
         for (size_t i = 0; i < constraint.fields.size(); ++i) {
@@ -4190,17 +4189,63 @@ class BodyExtraction {
           if (supplied != bool(constraint.supplied & (1u << i)) ||
               (constraint.fields[i] && *constraint.fields[i] != fields[i].type)) return false;
         }
-        if (!operands[slot] || !operands[slot]->selector_inclusive)
-          implementation_gap(actual.at, "the endpoint policy at a mirrored method call");
-        if (*operands[slot]->selector_inclusive != constraint.stop_inclusive) return false;
+        if (!operands[slot] || !operands[slot]->selector_inclusive) runtime = true;
+        else if (*operands[slot]->selector_inclusive != constraint.stop_inclusive) return false;
       }
       return true;
+    }
+
+    size_t prepare_mirrored_dispatch(const Expression &expr, std::span<const size_t> candidates,
+                                     std::span<const Type> types, std::vector<size_t> &dispatch) {
+      const auto &program = declarations();
+      const auto method_at = [&](size_t id) -> const CheckedMethod & { return extraction_.method(id); };
+      const auto fallback = std::ranges::find_if(candidates, [&](size_t id) {
+        return method_at(id).slice_parameters.empty();
+      });
+      if (fallback == candidates.end())
+        implementation_gap(expr.at, "a forwarded selector calling a family without a covering slot");
+      const auto &common = method_at(*fallback);
+      for (const auto candidate : candidates) {
+        const auto &method = method_at(candidate);
+        if (!fixed_overload_inputs(program, method, common) || method.parameters != common.parameters ||
+            method.source->c_linkage || method.source->kind != Form::Kind::function ||
+            !method.result.type || method.result.mode != ResultMode::value ||
+            method.result != common.result || (!scalar_type(*method.result.type) && *method.result.type != Type::void_type) ||
+            std::ranges::any_of(method.input_owners(), [](const auto &owner) { return !owner.read_only; }) ||
+            !matches_fixed_inputs(program, method, types, true))
+          implementation_gap(expr.at, "forwarded mirrored methods with differing call preparation or results");
+        if (candidate != *fallback) dispatch.push_back(candidate);
+      }
+      const auto overlaps = [](const CheckedMethod &left, const CheckedMethod &right) {
+        for (const auto &[slot, constraint] : left.slice_parameters) {
+          const auto other = right.slice_parameters.find(slot);
+          if (other != right.slice_parameters.end() && !constraint.overlaps(other->second)) return false;
+        }
+        return true;
+      };
+      for (size_t i = 0; i < dispatch.size(); ++i) {
+        const auto &left = method_at(dispatch[i]);
+        for (const auto other : std::span(dispatch).subspan(i + 1)) {
+          const auto &right = method_at(other);
+          if (overlaps(left, right) && !left.refines_slice_constraints(right) && !right.refines_slice_constraints(left))
+            implementation_gap(expr.at, "coverage of overlapping mirrored methods for a forwarded selector");
+        }
+      }
+      const auto specificity = [&](size_t id) {
+        size_t weight = 0;
+        for (const auto &[slot, constraint] : method_at(id).slice_parameters)
+          weight += 1 + std::ranges::count_if(constraint.fields, [](const auto &field) { return field.has_value(); });
+        return weight;
+      };
+      std::ranges::stable_sort(dispatch, std::greater{}, specificity);
+      return *fallback;
     }
 
     size_t select_overload(const Expression &expr, const CheckedFamily &family,
                            std::vector<const CheckedOperation *> &operands,
                            const CheckedOperation *prepared_first, const CheckedOperation &binding,
-                           std::optional<SelectorOverload> &dispatch, bool &selected_nominal_receiver) {
+                           std::optional<SelectorOverload> &dispatch, bool &selected_nominal_receiver,
+                           std::vector<size_t> &mirrored) {
       auto candidates = overload_candidates(extraction_.declarations_, expr, family, true);
       if (uses_mode_receiver_matching(extraction_.declarations_, candidates)) {
         selected_nominal_receiver = true;
@@ -4243,11 +4288,20 @@ class BodyExtraction {
         operands[i] = &arg;
         types[i] = arg.type;
       }
+      bool runtime_mirrored = false;
       std::erase_if(candidates, [&](size_t id) {
-        return !matches_mirrored_inputs(expr, binding, extraction_.method(id), types, operands);
+        bool runtime = false;
+        if (!matches_mirrored_inputs(extraction_.method(id), types, operands, runtime)) return true;
+        runtime_mirrored |= runtime;
+        return false;
       });
       if (candidates.empty())
         fail(expr.at, "no applicable method for " + overload_name(expr, extraction_.method(family.methods.front())));
+      if (runtime_mirrored) {
+        if (!numerals.empty() || !literal_arrays.empty())
+          implementation_gap(expr.at, "unresolved operands alongside a forwarded mirrored selector");
+        return prepare_mirrored_dispatch(expr, candidates, types, mirrored);
+      }
       const auto &selectors = declarations().selector_abstractions;
       std::optional<size_t> axis;
       for (size_t i = 0; i < types.size(); ++i) {
@@ -5148,6 +5202,7 @@ class BodyExtraction {
         }
       }
       std::optional<SelectorOverload> selector_overload;
+      std::vector<size_t> mirrored_entries;
       bool selected_nominal_receiver = false;
       const bool has_mirrored_inputs = std::ranges::any_of(selected->methods, [&](size_t id) {
         return !extraction_.method(id).slice_parameters.empty();
@@ -5157,7 +5212,7 @@ class BodyExtraction {
       auto method_id = operator_method ? *operator_method :
           selected->methods.size() == 1 && !has_mirrored_inputs ? selected->methods.front() :
           expr.has_here_body() ? select_supplied_overload(expr, *selected, operands) :
-          select_overload(expr, *selected, operands, prepared_first, op, selector_overload, selected_nominal_receiver);
+          select_overload(expr, *selected, operands, prepared_first, op, selector_overload, selected_nominal_receiver, mirrored_entries);
       if (selector_overload && (deferred || region_receiver || expr.has_here_body()))
         implementation_gap(expr.at, "a non-immediate selector dispatch");
       const auto &definition = extraction_.method(method_id);
@@ -5258,6 +5313,14 @@ class BodyExtraction {
           std::ranges::any_of(edge.replay, [](const ReplayInput &input) { return input.drain.has_value(); }));
       body_.calls.push_back(std::move(edge));
       op.callee = callee;
+      for (const auto method : mirrored_entries) {
+        extraction_.require_callable_body(method, expr.at, false);
+        const auto alternative = extraction_.demand_direct_body(method, expr.at, {});
+        BoundCall alternative_edge{&expr, alternative, {}};
+        alternative_edge.replay = replay_inputs(expr.at);
+        body_.calls.push_back(std::move(alternative_edge));
+        op.mirrored_selector_entries.push_back(alternative);
+      }
       if (selector_overload) {
         const auto method = selector_overload->slice_method;
         extraction_.require_callable_body(method, expr.at, false);
@@ -12846,6 +12909,21 @@ class BodyExtraction {
       const CallCompletions::Subject target{*op.callee};
       record_call_failures(target);
       record_fatal_call_exit(target);
+      if (!op.mirrored_selector_entries.empty()) {
+        const auto initial = replay_paths_;
+        require_exit(replay_paths_, {target, {{CallExit::normal}}});
+        auto joined = std::move(replay_paths_);
+        for (const auto entry : op.mirrored_selector_entries) {
+          replay_paths_ = initial;
+          const CallCompletions::Subject selected{entry};
+          record_call_failures(selected);
+          record_fatal_call_exit(selected);
+          require_exit(replay_paths_, {selected, {{CallExit::normal}}});
+          joined = join_replay_paths(std::move(joined), std::move(replay_paths_));
+        }
+        replay_paths_ = std::move(joined);
+        return true;
+      }
       if (const auto &dispatch = op.selector_dispatch) {
         const CallCompletions::Subject slice{dispatch->slice_callee};
         record_call_failures(slice);
@@ -14492,6 +14570,7 @@ class BodyExtraction {
         if (operation.callee) depend(id, body_target(*operation.callee));
         if (operation.managed_claim) depend(id, body_target(*operation.managed_claim));
         if (operation.selector_dispatch) depend(id, body_target(operation.selector_dispatch->slice_callee));
+        for (const auto entry : operation.mirrored_selector_entries) depend(id, body_target(entry));
         if (operation.selector_field_methods)
           for (const auto &arm : *operation.selector_field_methods) depend(id, body_target(arm.callee));
         if (operation.managed_claim_dispatch)

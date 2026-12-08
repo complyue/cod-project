@@ -171,6 +171,7 @@ struct CheckedOperation {
     size_t slice_callee;
   };
   std::shared_ptr<const SelectorDispatch> selector_dispatch;
+  std::vector<size_t> mirrored_selector_entries;
   struct SelectorFieldMethod {
     Type selector;
     Type argument;
@@ -674,6 +675,13 @@ struct MirroredSliceConstraint {
     if (supplied != other.supplied || stop_inclusive != other.stop_inclusive) return false;
     for (size_t i = 0; i < fields.size(); ++i)
       if (other.fields[i] && fields[i] != other.fields[i]) return false;
+    return true;
+  }
+
+  bool overlaps(const MirroredSliceConstraint &other) const {
+    if (supplied != other.supplied || stop_inclusive != other.stop_inclusive) return false;
+    for (size_t i = 0; i < fields.size(); ++i)
+      if (fields[i] && other.fields[i] && fields[i] != other.fields[i]) return false;
     return true;
   }
 };
