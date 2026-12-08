@@ -5510,13 +5510,15 @@ func check_managed_here_receiver(nodes:const ExprNodes in N, facts:const Operand
         (facts[argument].array_scalar != scalar_u8() && facts[argument].array_scalar != scalar_u64()))
         return false;
     val owner_site <- facts[argument].owner;
-    return owner_site < cases.size && (required == no_node() || required == owner_site) && (case cases[owner_site] of {
+    if (owner_site >= views.size || (required != no_node() && required != owner_site)) return false;
+    if (owner_site < cases.size && (case cases[owner_site] of {
         RegionLocalAcquisition -> true;
         RegionLocalTransfer -> true;
         RegionParameter -> true;
-        _ -> native_callback_lexical_owner(nodes, facts, owner_site) &&
-            !(case views[owner_site] of { BoundHandleLoan -> true; _ -> false })
-    })
+        _ -> false
+    })) return true;
+    return native_callback_lexical_owner(nodes, facts, owner_site) &&
+        !(case views[owner_site] of { BoundHandleLoan -> true; _ -> false })
 }
 
 func first_native_role(links:const NameWork in L, views:const SuppliedViews in H,

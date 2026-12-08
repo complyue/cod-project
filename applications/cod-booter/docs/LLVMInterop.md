@@ -222,6 +222,13 @@ lexical executable with the argument `lexical`. Both runs check relocation,
 refusal, distinct offers, present-empty views and cleanup during an outward
 return.
 
+The [one-frame word report](../workloads/native-lexical-word-roundtrip.cod)
+uses the same callback contract for `UInt64` elements. Declaration checking
+recognizes the lexical owner even when it needs no regional construction
+metadata. The [observer](../workloads/native-lexical-word-roundtrip-observer.c)
+links with the runtime and `--wrap=mremap`, and reads the original values
+4294967313 and 4294967327 after CoD grows the same span.
+
 The instrumented one-callback comparator supplied the owner and locator in its test provider. C resolved original offset 24 and read 17 and 31 after a callback moved the backing and rebound the source slot. After a handled growth refusal it read the same bytes at the old base.
 
 For production acceptance, run the two suspended C frames in the table above. Check each original subrange after actual movement and after a handled refusal, equal offsets in different owners, and the cleanups reached on abrupt exit. A crossing that cannot express the loan must be diagnosed before unsafe code executes. Pinning that suppresses legal growth, a fabricated failure or a hidden snapshot would change the program’s behavior.
