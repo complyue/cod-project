@@ -4545,18 +4545,20 @@ export proc prepare_command_read(handle input:Path in A, handle opened:SourceRev
     }
 }
 
+func classify_command_entry(key:const SourceBytes in K) -> CompilerStatus where {const owner K} {
+    return if (entry_target(key, 0:UInt64, key.size)) { Complete } else { Rejected }
+}
+
 export proc read_command(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
     handle diagnostic:DiagnosticDestination in D, nodes:ExprNodes in F, result:FrontendResult in F,
     token_count:UInt64, settings:CompilerSettings in F)
     -> CompilerStatus where {const owner S, const owner A, owner D, owner F} {
     try {
-        val command_entry <- false;
         val classified <- path_key(canonical) (key) => {
-            command_entry <- entry_target(key, 0:UInt64, key.size);
-            continue Complete
+            continue classify_command_entry(key)
         };
-        if (classified != Complete) return classified;
-        val read <- read_opened_syntax(opened, diagnostic, token_count, nodes, result, command_entry, settings);
+        if (classified != Complete && classified != Rejected) return classified;
+        val read <- read_opened_syntax(opened, diagnostic, token_count, nodes, result, classified == Complete, settings);
         if (read == ScratchFailed) return read;
         settings.max_diagnostics <- set_diagnostic_limit(diagnostic, settings.max_diagnostics);
         return read
@@ -4574,29 +4576,40 @@ export proc compile_graph(handle opened:SourceRevision in S, handle canonical:Pa
     index:ModuleIndex in G, packages:PackageInputs in G, published:ModulePublications in G, objects:ObjectPublications in G,
     run:DiagnosticRuns in G)
     -> CompilerStatus where {const owner S, const owner A, owner D, const owner B, owner F, const owner P, const owner V, const owner W, owner G} {
-    ref key = make KeyLookup {
-        id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64;
-        miss_hash <- 0:UInt64; miss_bucket <- 0:UInt64
-    };
-    if (prepare_bundled_module_paths(packages) != Complete) {
+    try {
+        ref key = make KeyLookup {
+            id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64;
+            miss_hash <- 0:UInt64; miss_bucket <- 0:UInt64
+        };
+        if (prepare_bundled_module_paths(packages) != Complete) {
+            report_scratch_error(diagnostic, 3:UInt32);
+            return ScratchFailed
+        };
+        lookup_path(canonical, strings, index, key);
+        if (result.tree.revision != index.next_revision || key.id != no_visit() || insert_visit(canonical, true, strings, index, key) != Complete)
+            return ScratchFailed;
+        ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
+        ref target = make ABITypeLayouts(if (builds_object(purpose)) { host_layout_entries() } else { 0:UInt64 },
+            make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
+        val checked <- visit_read_revision(opened, canonical, diagnostic, purpose, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins,
+            strings, index, packages, published, objects, nodes, result, ready, settings, workspaces,
+            key.id, key.first, key.past, 0:UInt64, failure, target, run);
+        if (checked != Complete) return checked;
+        val coverage <- complete_managed_coverage(diagnostic, objects.method_fields, objects.method_fields_used,
+            published, strings, index, run);
+        if (coverage != Complete || purpose != (HostedRun:GraphPurpose) ||
+            objects.host_launch_paths / 32:UInt64 % 2:UInt64 == 0:UInt64) return coverage;
+        return complete_hosted_project(opened, canonical, diagnostic, key, strings, packages, objects, run)
+    } catch (error:const SourceOpenException) {
+        report_source_open_error(diagnostic, error.os_error);
+        return SourceOpenFailed
+    } catch (error:const PathStorageException) {
         report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed
-    };
-    lookup_path(canonical, strings, index, key);
-    if (result.tree.revision != index.next_revision || key.id != no_visit() || insert_visit(canonical, true, strings, index, key) != Complete)
-        return ScratchFailed;
-    ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
-    ref target = make ABITypeLayouts(if (builds_object(purpose)) { host_layout_entries() } else { 0:UInt64 },
-        make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
-    val checked <- visit_read_revision(opened, canonical, diagnostic, purpose, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins,
-        strings, index, packages, published, objects, nodes, result, ready, settings, workspaces,
-        key.id, key.first, key.past, 0:UInt64, failure, target, run);
-    if (checked != Complete) return checked;
-    val coverage <- complete_managed_coverage(diagnostic, objects.method_fields, objects.method_fields_used,
-        published, strings, index, run);
-    if (coverage != Complete || purpose != (HostedRun:GraphPurpose) ||
-        objects.host_launch_paths / 32:UInt64 % 2:UInt64 == 0:UInt64) return coverage;
-    return complete_hosted_project(opened, canonical, diagnostic, key, strings, packages, objects, run)
+    } catch (error:const PathNotReadyException) {
+        report_scratch_error(diagnostic, 1:UInt32);
+        return ScratchFailed
+    }
 }
 
 proc visit_child(handle entry:PathOwner in A,
