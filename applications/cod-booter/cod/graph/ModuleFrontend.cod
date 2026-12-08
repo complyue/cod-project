@@ -85,6 +85,7 @@ using "./ModuleExportStorage.cod" {
 };
 using "./../semantics/ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { NoCaughtField } };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
+using "./../semantics/OperandChecking.cod" complete_operand_owner_views;
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, CallOwners, OperandCheckResult, ReturnRecovery, OmittedVoidNeeds,
     unsupported_case_subject, unsupported_case_pattern, unsupported_product_layout, unsupported_text_operation,
@@ -863,7 +864,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
         return false;
     } else {};
     ref operands = make OperandCheckResult {
-        actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
+        actor_use <- false; managed_scopes <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
         first_slice_field_call <- no_node()
     };
     ref recovery = make ReturnRecovery {
@@ -880,7 +881,8 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, local, local_count, owners, fields, views,
         members, cases, executable,
-        entries, method_count, published_arguments, published_fields, bodies, operations, staged_arguments, counts, method_base, omitted_void, operands, recovery)) {
+        entries, method_count, published_arguments, published_fields, bodies, operations, staged_arguments, counts, method_base, omitted_void, operands, recovery) ||
+        !complete_operand_owner_views(nodes, result.frontend.tree, bindings, work, views, cases, facts, owners, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
         return false;
     } else {};

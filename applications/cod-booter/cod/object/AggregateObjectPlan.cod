@@ -51,8 +51,8 @@ using "./../semantics/CaseSchemas.cod" {
         DirectRegionAcquisition, PublishedRegionAcquisition, RegionPublication, RegionPublicationCallee, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, ConstructionRegionOwner, RegionRootField, RegionalRootBorrow,
         RegionFactory, RegionFactoryCallee, RegionReturn, ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionLocalInitializer, RegionalArrayInitializer,
-        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
-        StoredArrayField, StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField,
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, TextFieldInitializer,
+        StoredArrayField, StoredProductReference, StoredTextField, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField,
         PlacedProductMember, LexicalProductRoot, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField,
         ProductMemberInlineField, ProductMemberFormal, ProductMemberLocal,
         ProductRootInput, ProductRootReceiver
@@ -114,7 +114,9 @@ export data ObjectAggregateOperation =
         offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64,
     } |
     ProjectStoredAbstract { receiver:UInt64, offset32:UInt64, offset64:UInt64, } |
+    ProjectTextField { receiver:UInt64, offset32:UInt64, offset64:UInt64, } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, offset32:UInt64, offset64:UInt64, } |
+    InitializeTextPlace { assignment:UInt64, operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, } |
     InitializeRegionRoot {
         operand:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, next:UInt64,
         concrete_module:UInt64, concrete_type:UInt64,
@@ -791,6 +793,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     val erased_edge <- false;
     val raw_edge <- false;
     val nested <- no_node();
+    val text_assignment <- no_node();
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord {
@@ -805,12 +808,13 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
         nested <- no_node();
         erased_edge <- false;
         raw_edge <- false;
+        text_assignment <- no_node();
         case cases[item] of {
             ReferenceFieldInitializer { val parent <- construction, val target <-, val input <- operand, val member <- field,
                 val nullable <-, val raw_target <-, } -> {
                 raw_edge <- raw_target && nullable;
                 erased_edge <- target.kind == builtin_void() && raw_edge;
-                if (parent != at || (!raw_edge && target.kind != array_type() && target.kind != record_type() &&
+                if (parent != at || (!raw_edge && target.kind != array_type() && target.kind != record_type() && target.kind != builtin_string() &&
                     target.kind != closed_product_binding()) ||
                     (target.kind == record_type() &&
                         declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity))) return item;
@@ -828,6 +832,13 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                     nested <- copy_layout(type, interfaces, local_types, prefixes, plans);
                     if (nested == no_node()) return item
                 }
+            };
+            TextFieldInitializer { val parent <- construction, val assignment <-, val input <- operand, val member <- field, } -> {
+                if (parent != at || assignment >= at) return item;
+                text_assignment <- assignment;
+                operand <- input;
+                field <- member;
+                (edge <- false):void
             };
             _ -> { return item }
         };
@@ -848,6 +859,11 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                 operand <- operand; offset <- offset; next <- next;
                 offset32 <- member_bytes.offset32; offset64 <- member_bytes.offset64; erased <- erased_edge
             }):void
+        } else { if (text_assignment != no_node()) {
+            (plans[item] <- make InitializeTextPlace {
+                assignment <- text_assignment; operand <- operand; offset <- offset; next <- next;
+                offset32 <- member_bytes.offset32; offset64 <- member_bytes.offset64
+            }):void
         } else { if (edge) {
             (plans[item] <- make InitializeStoredReference {
                 operand <- operand; offset <- offset; next <- next; nullable <- nullable_edge;
@@ -858,7 +874,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                 operand <- operand; offset <- offset; layout <- nested; next <- next;
                 offset32 <- member_bytes.offset32; offset64 <- member_bytes.offset64; scalar_bytes <- member_bytes.size32
             }):void
-        } };
+        } } };
         (item <- next):void
     };
     return at
@@ -1833,6 +1849,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             ReferenceFieldInitializer -> {};
             ValueFieldInitializer -> {};
+            TextFieldInitializer -> {};
             ProductMemberFormal { val size32 <-, val size64 <-, } -> {
                 if (size32 == 0:UInt64 || size64 == 0:UInt64) return at;
                 (plans[at] <- make ReceiveBackedProduct { size32 <- size32; size64 <- size64 }):void
@@ -1930,6 +1947,13 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 (plans[at] <- make ProjectStoredExtent {
                     receiver <- receiver; owner_site <- owner_site; offset <- offset;
                     offset32 <- graph_field.offset32; offset64 <- graph_field.offset64; erased <- target.kind == builtin_void()
+                }):void
+            };
+            StoredTextField { val receiver <-, val record <-, val field <-, } -> {
+                if (!read_backed_field(record.defining_module, field, layouts, interfaces, published, graph_field) ||
+                    graph_field.size32 != 4:UInt64 || graph_field.size64 != 8:UInt64) return at;
+                (plans[at] <- make ProjectTextField {
+                    receiver <- receiver; offset32 <- graph_field.offset32; offset64 <- graph_field.offset64
                 }):void
             };
             StoredProductReference { val receiver <-, val record <-, val field <-, val target <-, val nullable <-, } -> {

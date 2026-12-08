@@ -2669,7 +2669,7 @@ class BodyExtraction {
           !parameter.owner.empty() && !parameter.selects_caller_place() && transports_ordinary_loan(declarations(), *method_);
       const bool managed_native_offer = body_.native_here_body() && type.kind == Type::array &&
           body_.instance.frame.inputs.size() <= body_.outline->here->reception.selected.size();
-      if ((initializer_record || nullable_record_loan ||
+      if ((text_place || initializer_record || nullable_record_loan ||
            ((ordinary_loan_transport || fitted_result_transport) && type.kind == Type::product) ||
            managed_native_offer ||
            (ordinary_borrow && !slot && type.kind == Type::array && ordinary_loan_callable(*method_))) &&
@@ -15968,7 +15968,7 @@ class BodyExtraction {
       body.instance.allocator_roles = completed[i].allocations;
       for (auto &input : body.instance.frame.inputs) {
         const auto &binding = body.instance.bindings.at(body.instance.storage.at(input.place).binding);
-        if (!binding.native_reference_slot || binding.array_selection_slot) continue;
+        if (!binding.native_reference_slot || binding.array_selection_slot || binding.direct_text_place) continue;
         input.regional_loan_owner.reset();
         input.adaptive_address_owner.reset();
         input.adaptive_array_owner.reset();

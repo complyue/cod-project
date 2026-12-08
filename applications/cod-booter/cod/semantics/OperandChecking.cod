@@ -244,8 +244,8 @@ using "./CaseSchemas.cod" {
         DirectRegionAcquisition, PublishedRegionAcquisition, RegionPublication, RegionPublicationCallee, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, ConstructionRegionOwner, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
         ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionLocalInitializer, RegionalArrayInitializer,
-        ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
-        StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, ProductMemberFormal, ProductRootInput,
+        ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, TextFieldInitializer,
+        StoredProductReference, StoredTextField, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, ProductMemberFormal, ProductRootInput,
         PlacedProductMember, ProductMemberLocal, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField,
         ProductMemberInlineField, ProductRootReceiver }
 }
@@ -919,6 +919,7 @@ export array CallOwners[UInt64]:OwnerEvidence;
 
 export data OperandCheckResult {
     actor_use:bool,
+    managed_scopes:bool,
     regional_roles:bool,
     array_placement:bool,
     diagnostic:UInt8,
@@ -3279,7 +3280,9 @@ func check_text_construction(nodes:const ExprNodes in N, names:const NameBinding
     if (regional || placed) {
         if (!immutable_text_kind(facts[source].kind)) return string_operand_required();
         val diagnostic <- readable_text_piece(facts, source);
-        if (diagnostic != 0:UInt8) return diagnostic
+        if (diagnostic != 0:UInt8) return diagnostic;
+        val source_owner <- facts[source].owner;
+        if (owner_parameter(nodes, source_owner)) { require_owner(facts, source_owner, OwnerPlacement:OwnerRequirement) }
     } else {
         if (!immutable_text_kind(facts[source].kind) && facts[source].kind != source_builder_loan())
             return string_operand_required()
@@ -3629,9 +3632,9 @@ func check_transfer_call(nodes:const ExprNodes in N, names:const NameBindings in
 # The fresh exception storage belongs to the throw site, not to an enclosing
 # lexical owner. The late initializer check supplies this view explicitly.
 export func check_exception_text_initializer(nodes:const ExprNodes in N, names:const NameBindings in B,
-    links:const NameWork in L, facts:OperandFacts in F, construction:UInt64, at:UInt64,
+    links:const NameWork in L, facts:OperandFacts in F, owners:CallOwners in O, construction:UInt64, at:UInt64,
     destination:UInt64, input:UInt64, used:UInt64, revision:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner L, owner F} {
+    where {const owner N, const owner B, const owner L, owner F, owner O} {
     val readable <- readable_text_piece(facts, input);
     if (readable != 0:UInt8) return readable;
     set_fact(facts, destination, string_kind(), borrowed_ref(), construction, 0:UInt64, 0:UInt8);
@@ -3645,11 +3648,9 @@ export func check_exception_text_initializer(nodes:const ExprNodes in N, names:c
     val placement <- facts[place].owner;
     val source_owner <- facts[text].owner;
     if (facts[place].passes_owner == 0:UInt8 || source_owner == placement ||
-        facts[placement].owner_requirement == (LexicalAllocator:OwnerRequirement) ||
-        facts[source_owner].owner_requirement != (NoOwnerRequirement:OwnerRequirement))
+        facts[placement].owner_requirement == (LexicalAllocator:OwnerRequirement))
         return unproved_transfer_owner();
-    diagnostic <- check_owner_access(nodes, facts[input].owner,
-        owner_constraint_syntax(nodes, source_owner) != ReadonlyOwnerConstraint);
+    diagnostic <- record_owner_argument(nodes, facts, owners, text, facts[input].owner, input, at);
     if (diagnostic != 0:UInt8) return diagnostic;
     set_fact(facts, at, void_result(), 0:UInt8, construction, 0:UInt64, 0:UInt8);
     facts[at].call_definition <- definition;
@@ -15259,10 +15260,11 @@ func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts 
     return invalid_operand_tree()
 }
 
-func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F, links:const NameWork in L,
+func check_reference_record(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F, links:const NameWork in L,
+    owners:CallOwners in O,
     cases:const ConstructorCaseFacts in C, at:UInt64, record:const DeclaredType in T, owner_site:UInt64,
-    count:UInt64, begin:UInt64, last:UInt64, used:UInt64) -> UInt8
-    where {const owner N, owner F, const owner L, const owner C, const owner T} {
+    count:UInt64, begin:UInt64, last:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, owner F, const owner L, owner O, const owner C, const owner T} {
     val imported <- record.defining_module != 0:UInt64;
     if ((!imported && record.identity >= used) || owner_site >= used) return invalid_operand_tree();
     val item <- begin;
@@ -15308,10 +15310,15 @@ func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F,
                         if (facts[operand].target_presence != present_target()) return unproved_nonnull_borrow();
                         if (facts[operand].owner != owner_site) return owner_conflict(nodes, owner_site, facts[operand].owner);
                         if (!readonly && facts[operand].target_readonly != 0:UInt8) return expected_writable_place()
+                    } else { if (target.kind == builtin_string()) {
+                        diagnostic <- readable_text_piece(facts, operand);
+                        if (diagnostic != 0:UInt8) return diagnostic;
+                        if (facts[operand].owner != owner_site)
+                            return owner_conflict(nodes, owner_site, facts[operand].owner)
                     } else {
                         diagnostic <- check_required_record_target(nodes, facts, operand, owner_site, target, readonly);
                         if (diagnostic != 0:UInt8) return diagnostic
-                    }
+                    } }
                 }
             };
             ValueFieldInitializer {
@@ -15326,6 +15333,23 @@ func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F,
                     return 0:UInt8
                 };
                 diagnostic <- check_bits_field_value(facts, operand, field_type, binds_local_storage(nodes, operand));
+                if (diagnostic != 0:UInt8) return diagnostic
+            };
+            TextFieldInitializer {
+                val parent <- construction, val member <- field, val assignment <-, val destination <-, val operand <-, val readonly <-,
+            } -> {
+                if (parent != at || assignment >= at || destination >= assignment || operand >= assignment ||
+                    (!imported && member >= used)) return invalid_operand_tree();
+                field <- member;
+                if (!imported && readonly && facts[field].last_initializer == at) return repeated_readonly_initializer();
+                if (facts[operand].kind == never_result()) {
+                    set_result(facts, at, never_result());
+                    return 0:UInt8
+                };
+                set_fact(facts, destination, string_kind(), borrowed_ref(), owner_site, 0:UInt64, 0:UInt8);
+                set_writable_text_place(facts, destination, true);
+                diagnostic <- check_transfer_call(nodes, names, links, facts, owners, assignment,
+                    destination, operand, imported || facts[field].last_initializer != at, used, revision);
                 if (diagnostic != 0:UInt8) return diagnostic
             };
             _ -> { return invalid_operand_tree() }
@@ -19744,7 +19768,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (array_problem != 0:UInt8 || (record_reuser != no_node() && facts[record_reuser].kind == never_result()))
                         return array_problem
                 };
-                return check_reference_record(nodes, facts, links, cases, at, record, owner_site, count, begin, last, used)
+                return check_reference_record(nodes, names, facts, links, owners, cases, at, record, owner_site, count, begin, last, used, revision)
             };
             LexicalSumRebind { val destination <-, val construction <-, val owner_site <-, } -> {
                 return check_lexical_sum_rebind(facts, at, destination, construction, owner_site)
@@ -19949,6 +19973,15 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
                     require_regional_owner(facts, owner_site)
                 };
+                return 0:UInt8
+            };
+            StoredTextField { val receiver <-, val owner_site <-, val record <-, val readonly <-, } -> {
+                if (receiver >= at) return unsupported_product_layout();
+                if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
+                if (!checked_stored_reference(facts, receiver, owner_site, record)) return unproved_owner();
+                set_fact(facts, at, string_kind(), borrowed_ref(), owner_site, 0:UInt64, 0:UInt8);
+                set_writable_text_place(facts, at, !readonly && facts[receiver].target_readonly == 0:UInt8);
+                facts[at].target_readonly <- 1:UInt8;
                 return 0:UInt8
             };
             StoredProductReference { val receiver <-, val owner_site <-, val record <-, val target <-, val formal_owner <-, val nullable <-, val readonly <-, } -> {
@@ -22285,7 +22318,6 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     val inherited_capacity <- 0:UInt64;
     val inherited_family <- no_node();
     val inherited_count <- 0:UInt64;
-    val managed_scopes <- false;
     for (at in 0:UInt64 .. tree.used) {
         if (links[at].imported_passes_owner >= 128:UInt8) { (imported_field_requirements <- true):void };
         if (at < views.size && (case views[at] of {
@@ -22325,7 +22357,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
             _ -> false
         })) {
             report.regional_roles <- true;
-            (managed_scopes <- true):void
+            (report.managed_scopes <- true):void
         };
         if (inspect_declaration(nodes, tree.revision, tree.used, at, declaration) == NominalRecord) {
             prepare_product_layout(nodes, names, links, facts, at, tree.revision, tree.used, declaration.entries,
@@ -22481,11 +22513,22 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     if (omitted_results != 0:UInt64 &&
         !complete_omitted_results(nodes, names, links, facts, views, tree, omitted_results, omitted_void, report)) return false;
     if (generic.lexical_fields && !close_lexical_field_requirements(facts, owners, tree.used, report)) return false;
+    report.regional_roles <- report.regional_roles || generic.regional_roles;
+    return true
+}
+
+# Exception initializers contribute ordinary source arguments to the same
+# substitutions before the visit closes owner requirements.
+export func complete_operand_owner_views(nodes:const ExprNodes in N, tree:const ParseResult in T,
+    names:const NameBindings in B, links:const NameWork in L, views:const SuppliedViews in H,
+    cases:const ConstructorCaseFacts in C, facts:OperandFacts in F, owners:CallOwners in O,
+    report:OperandCheckResult in R) -> bool
+    where {const owner N, const owner T, const owner B, const owner L, const owner H, const owner C,
+        owner F, owner O, owner R} {
     close_owner_requirement(facts, owners, tree.used, (LexicalAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (ManagedAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (OwnerPlacement:OwnerRequirement));
-    if (managed_scopes && !check_scoped_manager_claims(nodes, links, facts, views, cases, owners, tree.used, report)) return false;
-    report.regional_roles <- report.regional_roles || generic.regional_roles;
+    if (report.managed_scopes && !check_scoped_manager_claims(nodes, links, facts, views, cases, owners, tree.used, report)) return false;
     if (report.regional_roles &&
         !close_regional_owner_requirements(nodes, names, links, facts, owners, tree.used, tree.revision, report)) return false;
     # Number reserved owner words after the syntax-indexed words.
