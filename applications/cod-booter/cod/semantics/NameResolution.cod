@@ -229,6 +229,14 @@ export data DefaultArgumentBinding =
     DefaultCallNames { callee:UInt64, input:UInt64, } |
     DefaultCallTarget { callee:UInt64, input:UInt64, };
 
+export func prepared_parameter_default(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return case work[at].default_argument of {
+        DefaultLiteral -> true;
+        DefaultCallTarget -> true;
+        _ -> false
+    }
+}
+
 export enum IntegerContext:UInt8 {
     NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, Int32FormalContext, AnnotatedIntegerContext,
     NumericChoiceContext,
@@ -4366,6 +4374,13 @@ func bind_caller_default(source:const SourceBytes in S, nodes:const ExprNodes in
     ref recipe = make UnrepresentedDefault {};
     collect_default_recipe(nodes, state.syntax_revision, state.syntax_used,
         first_parameter_default(nodes, state.syntax_revision, state.syntax_used, group), recipe);
+    bind_local_default_recipe(source, nodes, bindings, work, state, at, recipe)
+}
+
+func bind_local_default_recipe(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:const NameBindings in B, work:NameWork in W, state:NameState in R, at:UInt64,
+    recipe:const ParameterDefaultRecipe in D) -> void
+    where {const owner S, const owner N, const owner B, owner W, owner R, const owner D} {
     case recipe of {
         CallerSliceLiteral { val magnitude <-, val type_first <-, val type_past <-, } |
             source_spelling_is(source, type_first, type_past, "UInt64") -> {
@@ -5465,7 +5480,7 @@ func selected_sum_argument_header(source:const SourceBytes in S, nodes:const Exp
     if (!generic && interfaces[head:InterfaceRow].interface_kind == ordinary_value_family_interface()) {
         if (interfaces[head:InterfaceRow].entry_count != 0:UInt64 && head + 1:UInt64 < published &&
             interfaces[(head + 1:UInt64):InterfaceRow].entry_count == 1:UInt64) {
-            collect_imported_default(source, nodes, spellings, interfaces[head:InterfaceRow], binding, used)
+            collect_imported_default(source, nodes, spellings, interfaces[head:InterfaceRow], binding.default_argument, used)
         };
         (binding.selected_value_pack <- interfaces[head:InterfaceRow].membership == (VariadicMethod:FamilyMembership)):void;
         return no_node()
@@ -5534,16 +5549,16 @@ func selected_sum_argument_header(source:const SourceBytes in S, nodes:const Exp
 }
 
 func collect_imported_default(source:const SourceBytes in S, nodes:const ExprNodes in N, spellings:const SourceBytes in I,
-    family:const ModuleInterfaceRow in I, binding:NameWorkSlot in W, used:UInt64) -> void
+    family:const ModuleInterfaceRow in I, binding:DefaultArgumentBinding in W, used:UInt64) -> void
     where {const owner S, const owner N, const owner I, owner W} {
     case family.payload of {
         OrdinaryValueFamily { val recipe <- default_recipe, } -> case recipe of {
             CallerSliceLiteral { val magnitude <-, val type_first <-, val type_past <-, } |
                 source_spelling_is(spellings, type_first, type_past, "UInt64") -> {
-                    (binding.default_argument <- make DefaultLiteral { magnitude <- magnitude }):void
+                    (binding <- make DefaultLiteral { magnitude <- magnitude }):void
                 };
             CallerSliceInvocation { val callee_first <-, val callee_past <-, val input_first <-, val input_past <-, } -> {
-                (binding.default_argument <- make DefaultCallNames {
+                (binding <- make DefaultCallNames {
                     callee <- default_name_spelling(source, nodes, spellings, callee_first, callee_past, used);
                     input <- default_name_spelling(source, nodes, spellings, input_first, input_past, used)
                 }):void

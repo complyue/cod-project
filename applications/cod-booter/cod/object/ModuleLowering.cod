@@ -1,5 +1,8 @@
 using "./../semantics/OperandChecking.cod" { CallTarget, CallTargets };
 using "./../semantics/NameResolution.cod" fresh_policy_binding;
+using "./../semantics/NameResolution.cod" {
+    prepared_parameter_default, DefaultArgumentBinding { DefaultLiteral, DefaultCallTarget }
+};
 using "./../semantics/GenericBodyChecking.cod" GenericCallArgument;
 using "./../semantics/OperandChecking.cod" placed_word_loan;
 using "./NativeCommands.cod" { checked_i64_add, checked_i64_subtract, checked_i64_multiply,
@@ -2569,6 +2572,42 @@ func lower_value_pack_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (next != no_node()) { position(code, plan, state, next) }
 }
 
+func lower_default_call(links:const NameWork in L, facts:const OperandFacts in F,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, source_at:UInt64) -> void
+    where {const owner L, const owner F, owner C, owner P, owner R} {
+    val step <- new_slot(plan);
+    case links[at].default_argument of {
+        DefaultLiteral { val magnitude <-, } -> emit(code, plan, word_constant(), step, magnitude);
+        DefaultCallTarget { val callee <-, val input <-, } -> {
+            emit(code, plan, source_site(), call_site(), source_at);
+            emit(code, plan, pass_argument(), slot(input), 0:UInt64);
+            command(code, plan, invoke_function(), plan.function_base + callee, step, call_category(), call_site());
+            propagate_invocation_failure(code, plan, state, step, no_node())
+        };
+        _ -> { (plan.diagnostic <- invalid_native_module()):void }
+    };
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    guard_word(code, plan, state, step, true, invalid_slice_step_identity(), source_at);
+    val descriptor <- new_slot(plan);
+    val word <- new_slot(plan);
+    emit(code, plan, allocate_words(), descriptor, 7:UInt64);
+    emit(code, plan, word_constant(), word, 0:UInt64);
+    for (index in 0:UInt64 .. 3:UInt64) {
+        emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, index), word)
+    };
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 3:UInt64), step);
+    emit(code, plan, word_constant(), word, selector_shape_bits(slice_value(), 0:UInt8, scalar_u64(), 0:UInt8, 0:UInt64));
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 4:UInt64), word);
+    emit(code, plan, word_constant(), word, state.module);
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 5:UInt64), word);
+    emit(code, plan, word_constant(), word, 0:UInt64);
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 6:UInt64), word);
+    emit(code, plan, source_site(), call_site(), source_at);
+    emit(code, plan, pass_argument(), descriptor, 0:UInt64);
+    command(code, plan, invoke_function(), ordinary_call_entry(links, facts, at, plan.function_base), slot(at), call_category(), call_site());
+    propagate_invocation_failure(code, plan, state, slot(at), no_node())
+}
+
 func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                 facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                 plan:NativePlan in P, state:LoweringState in R, at:UInt64, arguments:UInt64, first:UInt64, symbolic:bool) -> void
@@ -2576,6 +2615,10 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
     if (facts[at].raises_lookup_failure) {
         source_failure(code, plan, facts[at].identity, first);
         finish_block(code, plan, state, state.exception_target);
+        return
+    };
+    if (!symbolic && prepared_parameter_default(links, at)) {
+        lower_default_call(links, facts, code, plan, state, at, first);
         return
     };
     val descriptor <- no_node();
@@ -6741,9 +6784,11 @@ func copy_selector_words(code:NativeCommands in C, plan:NativePlan in P,
 func selector_shape_word(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
     val coordinate <- facts[at].range_coordinate;
     val backing <- if (brand_type(coordinate)) { (facts[at].scalar_backing:UInt64) } else { 0:UInt64 };
-    return (facts[at].kind:UInt64) +
-        (facts[at].selector_endpoints:UInt64) * 256:UInt64 +
-        (facts[at].selector_advance:UInt64) * 65536:UInt64 +
+    return selector_shape_bits(facts[at].kind, facts[at].selector_endpoints, facts[at].selector_advance, coordinate, backing)
+}
+
+func selector_shape_bits(kind:UInt8, endpoints:UInt8, advance:UInt8, coordinate:UInt8, backing:UInt64) -> UInt64 {
+    return (kind:UInt64) + (endpoints:UInt64) * 256:UInt64 + (advance:UInt64) * 65536:UInt64 +
         (coordinate:UInt64) * 16777216:UInt64 + backing * 4294967296:UInt64
 }
 

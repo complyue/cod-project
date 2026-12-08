@@ -3,6 +3,7 @@ using "./NameResolution.cod" { owned_region_binding, region_identity, callable_b
 using "./OperandChecking.cod" { region_consumption_link, region_publication_retry };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic, authored_bounds_call, slice_value };
 using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
+using "./NameResolution.cod" prepared_parameter_default;
 using "./OperandChecking.cod" {
     case_item_status, case_match_kind, case_body_use, case_end_reachability, arithmetic_call_kind,
     arithmetic_left_owner, arithmetic_right_owner,
@@ -2424,6 +2425,15 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_checked_invocation(nodes, links, revision, used, at, call);
+    if (invocation == OrdinaryInvocation && prepared_parameter_default(links, at)) {
+        if (delayed || sites[at].supplied_body != no_node()) return unproved_deferred_error();
+        for (choice in facts[at].first_call_target .. facts[at].past_call_target) {
+            if (requires_byte_completion(views, demand, call_targets[choice].method)) return unproved_byte_completion()
+        };
+        val preparation <- route_failure(nodes, names, links, facts, sites, at, used, revision,
+            invalid_slice_step_identity(), 0:UInt8, possible_failure());
+        if (preparation != 0:UInt8) return preparation
+    };
     if (operands_complete && invocation == OrdinaryInvocation && facts[at].generic_array_read == ArrayReadMayFailBounds)
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
             index_out_of_bounds_identity(), 0:UInt8, possible_failure());
@@ -3507,7 +3517,7 @@ func link_sparse_failure_uses(facts:const OperandFacts in F, call_targets:const 
     val method <- no_node();
     for (choice in facts[site].first_call_target .. facts[site].past_call_target) {
         method <- call_targets[choice].method;
-        if (recovery_body_available(recovery, method)) {
+        if (method < used && recovery_body_available(recovery, method)) {
             link_sparse_failure_use(edges, base, choice, method, call_targets[choice].site, caller, used, delayed)
         }
     }
@@ -3536,7 +3546,7 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
     for (at in 0:UInt64 .. used) {
         if (recovery_body_available(recovery, at) && (!array_summary || in_slot_summary(demand, sites, at, used))) {
             definition <- facts[at].call_definition;
-            if (definition != no_node() &&
+            if ((definition < used || facts[at].first_call_target < facts[at].past_call_target) &&
                 (if (array_summary || category == unhandled_defer_identity()) {
                     invocation_reached(nodes, sites, at, used, revision)
                 }
@@ -3547,7 +3557,9 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
                 alternate <- facts[at].selector_slice_callee;
                 if (sites[at].registration != no_node() || sites[at].delayed_action != no_node()) {
                     if (sites[at].event != enters_collecting_deferred_call()) {
-                        if (recovery_body_available(recovery, definition)) { link_delayed_use(edges, base, definition, at) };
+                        if (definition < used && recovery_body_available(recovery, definition)) {
+                            link_delayed_use(edges, base, definition, at)
+                        };
                         if (alternate < used && recovery_body_available(recovery, alternate)) {
                             link_selector_failure_use(edges, base, alternate, at, no_node(), used, true)
                         };
@@ -3556,7 +3568,7 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
                 } else {
                     caller <- enclosing_callable(nodes, names, names[at].scope);
                     if (completion_body(nodes, caller, revision, used) != no_node()) {
-                        if (recovery_body_available(recovery, definition)) {
+                        if (definition < used && recovery_body_available(recovery, definition)) {
                             edges[base + at].caller <- caller;
                             edges[base + at].next_use <- edges[base + definition].first_use;
                             (edges[base + definition].first_use <- at):void
@@ -3696,9 +3708,10 @@ func recovery_deferred_inputs(nodes:const ExprNodes in N, facts:const OperandFac
     for (at in 0:UInt64 .. used) {
         if (recovery_body_available(recovery, at)) {
             callee <- facts[at].call_definition;
-            if (callee < used && invocation_reached(nodes, sites, at, used, revision)) {
+            if ((callee < used || facts[at].first_call_target < facts[at].past_call_target) &&
+                invocation_reached(nodes, sites, at, used, revision)) {
                 alternate <- facts[at].selector_slice_callee;
-                if (!recovery_body_available(recovery, callee)) {
+                if (callee < used && !recovery_body_available(recovery, callee)) {
                     (roots <- enqueue_failure(reached, callee, roots)):void
                 };
                 if (alternate < used && !recovery_body_available(recovery, alternate)) {
@@ -3706,22 +3719,26 @@ func recovery_deferred_inputs(nodes:const ExprNodes in N, facts:const OperandFac
                 };
                 delayed <- sites[at].registration != no_node() || sites[at].delayed_action != no_node();
                 if (delayed) {
-                    link_delayed_use(edges, 0:UInt64, callee, at);
+                    if (callee < used) { link_delayed_use(edges, 0:UInt64, callee, at) };
                     if (alternate < used) { link_selector_failure_use(edges, 0:UInt64, alternate, at, no_node(), used, true) }
                 } else {
                     body <- demand[at].scope;
                     if (body >= used) { (body <- recovery[at].body):void };
-                    edges[at].caller <- body;
-                    edges[at].next_use <- edges[callee].first_use;
-                    edges[callee].first_use <- at;
+                    if (callee < used) {
+                        edges[at].caller <- body;
+                        edges[at].next_use <- edges[callee].first_use;
+                        (edges[callee].first_use <- at):void
+                    };
                     if (alternate < used) { link_selector_failure_use(edges, 0:UInt64, alternate, at, body, used, false) }
                 };
                 for (choice in facts[at].first_call_target .. facts[at].past_call_target) {
                     alternate <- call_targets[choice].method;
-                    if (!recovery_body_available(recovery, alternate)) {
-                        (roots <- enqueue_failure(reached, alternate, roots)):void
+                    if (alternate < used) {
+                        if (!recovery_body_available(recovery, alternate)) {
+                            (roots <- enqueue_failure(reached, alternate, roots)):void
+                        };
+                        link_sparse_failure_use(edges, 0:UInt64, choice, alternate, call_targets[choice].site, body, used, delayed)
                     };
-                    link_sparse_failure_use(edges, 0:UInt64, choice, alternate, call_targets[choice].site, body, used, delayed)
                 }
             }
         }
