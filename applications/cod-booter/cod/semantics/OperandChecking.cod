@@ -9300,6 +9300,9 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (!bind_imported_call(nodes, links, contracts, interface_count, products, arrays, type_keys,
             at, header_index, call.arguments, used, revision, true, true))
             return operand_problem(report, at, wrong_argument_count());
+        if (!prepare_imported_aggregate_loans(nodes, names, selected, links, contracts, interface_count,
+            aggregate, cases, call.arguments, header_index + 1:UInt64, slot_past, used, revision, false))
+            return operand_problem(report, at, invalid_operand_tree());
         remember_imported_call(links, contracts, at, header, true);
         links[at].imported_numeric_fault <- contracts[header].source_numeric_fault;
         if (contracts[header].result_kind == enum_type()) {
