@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-07 — Select lexical graph width and override compiler options in source
+
+<a id="h-compiler-option-defaults-20261207"></a>
+**H-COMPILER-OPTION-DEFAULTS-20261207.** The project user accepted `owner here(64 -> ptr_bits)`, a whole-module default and a compilation default for lexical owners. Intrinsic RAM and DBMR construction keep the 32-bit default and their existing explicit width. The user added “`default (...)` 还可以用来覆盖所有命令行上的参数” and delegated the valued-option spelling to design. For one shared graph budget the user selected “Use the entry module’s value”. The seed and booter take valued long options as separate arguments. Design retained that convention for `--ptr-bits 64`. [Design discussion and decisions](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) · [Seed driver](https://github.com/complyue/cod-project/blob/c488a6ddff6dcb865234cf1a16206a05742094f4/cod/main.cc#L159-L205) · [Booter launcher](https://github.com/complyue/cod-project/blob/c488a6ddff6dcb865234cf1a16206a05742094f4/applications/cod-booter/native/launcher.c#L1216-L1235)
+
+[P-884](design/DesignAuthorityRegistry.md#p-884) completes the lexical selection left open by [P-853](#h-backed-graph-ptr-bits-20261203). D-28r64 covers the mixed-width catalog and its imported reader. Pipeline r23 distinguishes defining-module options from entry-owned compilation settings. The published [32-bit lexical catalog](https://github.com/complyue/cod-project/blob/c488a6ddff6dcb865234cf1a16206a05742094f4/applications/cod-booter/docs/CompilerPipeline.md#self-linked-records-in-a-lexical-span) supplies the baseline for implementation. Registry r1534→1535.
+
 ## 2026-12-07 — Keep borrowed sheet rows through lexical cleanup
 
 <a id="k-lexical-borrowed-array-results-20261207"></a>

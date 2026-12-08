@@ -1,8 +1,10 @@
 # Compiler modes, selectable stages and persistent stage reuse
 
-Revision 22 · 2026-12-03 · Compiler modes and stage controls confirmed. Persistent artifact design remains a planning draft.
+Revision 23 · 2026-12-07 · Compiler modes, option precedence and stage controls confirmed. Persistent artifact design remains a planning draft.
 
 ## Design authority
+
+R23 records [command-line and module defaults](#command-line-and-module-defaults) under [P-884](../../../design/DesignAuthorityRegistry.md#p-884). The selected entry sets shared compilation parameters, and each defining module sets its own local parameters. R22 is **continued** for compiler modes, artifacts and target ownership. The first layout consumer is the mixed-width lexical catalog. [User decision](../../../CHANGELOG.md#h-compiler-option-defaults-20261207)
 
 R22 distinguishes measured storage encodings from the [P-853](../../../design/DesignAuthorityRegistry.md#p-853) rollout. R21 is **continued** for compiler modes, packaging and hosted execution. [Decision](../../../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
@@ -60,6 +62,21 @@ The ordinary edit–run cycle gives priority to the time from invoking the compi
 Programs built with `cfe` preserve the observable semantics and applicable runtime checks of ordinary `cod` execution. For acceptance, use an entry that prints a recognizable value. An ordinary `cod` invocation prints it once and leaves no new or replaced user executable. Verify the seed default separately by invoking the resulting `cod-booter` in a subsequent process. Run `cfe` with the output directory unset and verify the executable appears in `~/.local/bin/`. Set the output directory to another location in `~/.cod/config.yaml` and build again. Verify the new executable appears in the configured directory. In both cases the build leaves the entry unexecuted. Launching either executable then prints the same value. A compilation failure prevents launch. Go-like compilation speed and moderate runtime performance are qualitative design targets. Backend settings and numeric targets remain open.
 
 For the runtime-visible arguments, running image, launcher, and source locations in each mode, see [source runs and deployed commands](../../../design/ModuleWorlds.md#source-runs-and-deployed-commands).
+
+### Command-line and module defaults
+
+A valued long compiler option uses two arguments, `--name value`. For example, write `--ptr-bits 64`, `--max-diagnostics 20` or `--graph-capacity 512M`. A joined spelling such as `--ptr-bits=64` is a command-line error. Boolean switches keep their bare long spelling, such as `--no-bounds-checks`. An established short form such as the seed’s `-Werror=multi-alias-extension` retains its own grammar. Validate command arguments even when a source default later overrides their values. [Seed driver](https://github.com/complyue/cod-project/blob/c488a6ddff6dcb865234cf1a16206a05742094f4/cod/main.cc#L159-L205) · [Booter launcher](https://github.com/complyue/cod-project/blob/c488a6ddff6dcb865234cf1a16206a05742094f4/applications/cod-booter/native/launcher.c#L1211-L1249)
+
+Every command-line compilation parameter has a corresponding module setting. Write `default (value -> option_name)` at module level. Long names use hyphens on the command line and underscores in CoD. The value is known at compile time and follows the option’s type, units and allowed values. For example, `default (false -> no_bounds_checks)` enables the ordinary builtin checks in that module even when the invocation supplies `--no-bounds-checks`. A module directive covers the whole module regardless of source order. A duplicate setting for the same key or an unknown key receives a source diagnostic. Existing [source-ordered numeric defaults](../../../design/NumericLiterals.md#numeric-defaults-in-source-order) retain their syntax and meaning.
+
+| Scope of the parameter | Effective value |
+| --- | --- |
+| Compilation of an individual module, such as lexical `ptr_bits` | The defining module’s setting, then the command-line value, then the compiler default. An import or re-export preserves the defining site. An explicit per-owner width takes priority for that owner. |
+| One resource or decision for the whole compilation, such as `graph_capacity` | The selected entry module’s setting, then the command-line value, then the compiler default. A dependency’s setting applies when it is selected as the entry of its own build. |
+
+For example, invoke the booter with `--graph-capacity 512M`. If the entry declares `default (67108864 -> graph_capacity)`, the common module graph gets a 64 MiB limit, including work done for imported libraries. A library that declares `default (8388608 -> graph_capacity)` can use its 8 MiB limit when built as the entry. Import order has no effect. Establish the entry setting before the shared resource consumes its limit. Reused compilation results must remain valid for the effective options that affected them. [Graph budget](ModuleGraph.md#graph-and-stringtable-capacity-options)
+
+Command selection, the operands identifying the entry or requested artifacts, and the application arguments after `--` retain their driver meanings. The [lexical width workload](../../../design/RegionalAndLexicalStorageRefactor.md#selecting-the-width-of-a-lexical-owner) exercises both source and command precedence. Source settings for additional compiler parameters follow the same rule as those parameters are delivered.
 
 ### Production cross-builds and target runtimes
 
