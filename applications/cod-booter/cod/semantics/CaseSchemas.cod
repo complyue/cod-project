@@ -93,7 +93,8 @@ export data ConstructorCaseFact =
         definition:UInt64, owner_site:UInt64, value_type:DeclaredType,
         readonly:bool, demand_on_use:bool, c_storage:bool,
     } |
-    ArrayFieldRecordFormal { definition:UInt64, owner_site:UInt64, value_type:DeclaredType, readonly:bool, stores_extent:bool, } |
+    ArrayFieldRecordFormal { definition:UInt64, owner_site:UInt64, value_type:DeclaredType,
+        readonly:bool, stores_extent:bool, lexical_self:bool, } |
     StoredArrayField {
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType, array_module:UInt64, array_identity:UInt64,
         element:DeclaredType, index:ArrayIndexDomain, c_record:bool,
@@ -898,17 +899,15 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
     ref field_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     ref readonly = make bool { false };
     val shape <- UnrepresentedReferenceRecord:ReferenceRecordSchema;
-    val all_self <- fixed_fields;
+    val all_self <- true;
     val needs_span <- false;
     val field <- first;
     for (step in 0:UInt64 .. used) {
         if (read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,
             field, regional, array, used, revision)) {
-            if (fixed_fields) {
-                if (array.target_kind != record_type() || array.target_module != 0:UInt64 ||
-                    array.target_identity != declaration) { (all_self <- false):void };
-                if (!array.fixed) { (needs_span <- true):void }
-            };
+            if (array.target_kind != record_type() || array.target_module != 0:UInt64 ||
+                array.target_identity != declaration || array.raw_target) { (all_self <- false):void };
+            if (fixed_fields && !array.fixed) { (needs_span <- true):void };
             if (array.raw_target && array.nullable) {
                 (shape <- RegionalOfferRecord:ReferenceRecordSchema):void
             } else {
@@ -921,7 +920,7 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
                 return UnrepresentedReferenceRecord:ReferenceRecordSchema
         };
         if (field == record.entries) {
-            if (all_self && shape == (OrdinaryReferenceRecord:ReferenceRecordSchema))
+            if (!regional && all_self && shape == (OrdinaryReferenceRecord:ReferenceRecordSchema))
                 return LexicalSelfReferenceRecord:ReferenceRecordSchema;
             return if (needs_span) { UnrepresentedReferenceRecord:ReferenceRecordSchema } else { shape }
         };
@@ -929,6 +928,33 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
         (field <- work[field].next):void
     };
     return UnrepresentedReferenceRecord:ReferenceRecordSchema
+}
+
+export func published_lexical_self_record(interfaces:const ModuleInterfaces in I, published:UInt64,
+    module:UInt64, declaration:UInt64) -> bool where {const owner I} {
+    val record <- find_interface(interfaces, published, module, declaration):UInt64;
+    if (record == no_node() || interfaces[record:InterfaceRow].interface_kind != record_type() ||
+        interfaces[record:InterfaceRow].declared_c ||
+        interfaces[record:InterfaceRow].aggregate_storage != NonBitsAggregate ||
+        interfaces[record:InterfaceRow].entry_count >= published - record) return false;
+    val self_edge <- false;
+    val mode <- ValueFormal;
+    val kind <- 0:UInt8;
+    for (field in record + 1:UInt64 .. record + 1:UInt64 + interfaces[record:InterfaceRow].entry_count) {
+        mode <- interfaces[field:InterfaceRow].field_mode;
+        kind <- interfaces[field:InterfaceRow].value_kind;
+        if (interfaces[field:InterfaceRow].target_readonly > 1:UInt8) return false;
+        if (mode == PointerFormal || mode == ReferenceFormal) {
+            if (kind != record_type() || interfaces[field:InterfaceRow].type_module != module ||
+                interfaces[field:InterfaceRow].type_identity != declaration ||
+                !(case interfaces[field:InterfaceRow].payload of { RecordReferenceField -> true; _ -> false })) return false;
+            (self_edge <- true):void
+        } else {
+            if ((mode != ValueFormal && mode != ExplicitValueFormal) ||
+                (graph_scalar_size(kind) == 0:UInt64 && !brand_type(kind))) return false
+        }
+    };
+    return self_edge
 }
 
 func remember_array_field_record_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -945,12 +971,17 @@ func remember_array_field_record_formal(nodes:const ExprNodes in N, names:const 
             RegionalOfferRecord:ReferenceRecordSchema
         } else { if (published_reference_field_record(interfaces, published, type.defining_module, type.identity)) {
             OrdinaryReferenceRecord:ReferenceRecordSchema
-        } else { UnrepresentedReferenceRecord:ReferenceRecordSchema } }
+        } else {
+            if (published_lexical_self_record(interfaces, published, type.defining_module, type.identity)) {
+                LexicalSelfReferenceRecord:ReferenceRecordSchema
+            } else { UnrepresentedReferenceRecord:ReferenceRecordSchema }
+        } }
     };
     if (shape == UnrepresentedReferenceRecord:ReferenceRecordSchema) return false;
     facts[formal] <- make ArrayFieldRecordFormal {
         definition <- definition; owner_site <- owner_site; value_type <- type; readonly <- readonly;
-        stores_extent <- shape == (RegionalOfferRecord:ReferenceRecordSchema)
+        stores_extent <- shape == (RegionalOfferRecord:ReferenceRecordSchema);
+        lexical_self <- shape == (LexicalSelfReferenceRecord:ReferenceRecordSchema)
     };
     return true
 }
@@ -4757,7 +4788,8 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         val storage <- checked_aggregate_storage(interfaces, published, type.defining_module, type.identity, record_type());
         if (storage == NonBitsAggregate) {
             val native_graph <- native_graph_record(nodes, names, selected, syntax.requested, used, revision);
-            lexical_graph <- !regional && local.declaration_const && native_graph;
+            lexical_graph <- !regional && local.declaration_const &&
+                (native_graph || published_lexical_self_record(interfaces, published, type.defining_module, type.identity));
             reference_record <- lexical_graph ||
                 published_reference_field_record(interfaces, published, type.defining_module, type.identity) ||
                 (regional && (published_regional_offer_record(interfaces, published, type.defining_module, type.identity) ||

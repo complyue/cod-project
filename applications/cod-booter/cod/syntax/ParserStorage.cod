@@ -765,7 +765,18 @@ export func block_tail(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
 
 export func scope_pointer_width(nodes:const ExprNodes in N, scope:UInt64) -> UInt64 where {const owner N} {
     if (scope >= nodes.size) return 0:UInt64;
-    return case nodes[scope:AstRow] of {
+    # A callable owns its body. A nested full block is its own owner.
+    val body <- case nodes[scope:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            CallableDefinition { val body <-, } -> body.index;
+            CEntryDefinition { val body <-, } -> body.index;
+            ScopedProcedureDefinition { val body <-, } -> body.index;
+            _ -> scope
+        };
+        Vacant -> scope
+    };
+    if (body > scope) return 0:UInt64;
+    return case nodes[body:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             BlockSyntax { val ptr_bits <-, } -> ptr_bits;
             ScopeSyntax { val ptr_bits <-, } -> ptr_bits;

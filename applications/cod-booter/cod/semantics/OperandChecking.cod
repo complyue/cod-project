@@ -9,6 +9,7 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promise_call, match_promise_term,
     PromiseCheck { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner, PromiseWrongHere } };
 using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
+using "./CaseSchemas.cod" published_lexical_self_record;
 using "./CaseSchemas.cod" { bundled_reuse_type, ConstructorCaseFact { LexicalProductRoot, FreshRegionalRoot } };
 using "reuse/vector" { vector };
 using "./NameResolution.cod" { layout_nbytes_spelling, layout_alignment_spelling, shallow_spare_selector };
@@ -329,6 +330,9 @@ export data OperandFact {
     generic_array_read:ArrayReadCompletion,
     owner_requirement:OwnerRequirement,
     passes_owner:UInt8,
+    # A readonly self-linked record can use the span in its actual owner view.
+    lexical_record_view:bool,
+    lexical_record_argument:bool,
     arithmetic_left_kind:UInt8,
     arithmetic_right_kind:UInt8,
     arithmetic_argument_kind:UInt8,
@@ -1186,6 +1190,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
               owner_site:UInt64, identity:UInt64, checked_exception:UInt8) -> void where {owner F} {
     facts[at].kind <- kind;
     facts[at].reception <- reception;
+    facts[at].lexical_record_argument <- false;
     facts[at].owner <- owner_site;
     facts[at].identity <- identity;
     facts[at].reservation <- no_node();
@@ -1589,7 +1594,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 (facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 }):void;
                 return 0:UInt8
             };
-            ArrayFieldRecordFormal { val bound <- definition, val owner_site <-, val type <- value_type, val readonly <-, } -> {
+            ArrayFieldRecordFormal { val bound <- definition, val owner_site <-, val type <- value_type, val readonly <-, val lexical_self <-, } -> {
                 if (bound != definition || form != ReferenceFormal || binding.readonly != readonly ||
                     binding.owner_name >= used || names[binding.owner_name].declaration != owner_site ||
                     !owner_parameter(nodes, owner_site)) return unproved_owner();
@@ -1597,6 +1602,10 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 facts[formal].identity_module <- type.defining_module;
                 facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
                 if (!source_only) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
+                if (lexical_self && readonly && owner_constraint_syntax(nodes, owner_site) == ReadonlyOwnerConstraint) {
+                    facts[owner_site].lexical_record_view <- true;
+                    (facts[formal].lexical_record_view <- true):void
+                };
                 mark_storage_locator_operand(facts, formal);
                 return 0:UInt8
             };
@@ -5052,7 +5061,8 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             return unsupported_product_layout()
     };
     if (formal < cases.size && (case cases[formal] of {
-        ArrayFieldRecordFormal { val stores_extent <-, } -> stores_extent || !source_only || slot_call || mixed_aggregate_loan;
+        ArrayFieldRecordFormal { val stores_extent <-, val lexical_self <-, } ->
+            stores_extent || lexical_self || !source_only || slot_call || mixed_aggregate_loan;
         _ -> false
     })) {
         if (operand >= used || checked_ref_argument(nodes, argument) ||
@@ -5065,6 +5075,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             !regional_offer_argument(nodes, names, facts, cases, operand, used, revision)) return unproved_owner();
         copy_fact(facts, argument, operand);
         facts[argument].target_readonly <- facts[formal].target_readonly;
+        facts[argument].lexical_record_argument <- facts[formal].lexical_record_view;
         mark_storage_locator_operand(facts, argument);
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
@@ -6940,6 +6951,9 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
                     owner_site == facts[value].owner && (checked_array_contract || owner_site == names[at].scope);
                 # The checked fixed field loan already carries its actual owner.
                 StoredProductAlias { val formal <-, } -> formal != no_node() || !writable;
+                StoredRecordCaseReceiver { val owner_site <-, } ->
+                    !writable && owner_site == facts[value].owner &&
+                    facts[value].target_presence == present_target() && facts[value].reservation == no_node();
                 RegionalRootBorrow { val projection <-, } -> readonly_product && !writable && projection < declaration &&
                     facts[projection].owner == facts[value].owner && facts[value].reservation == no_node();
                 _ -> false
@@ -7276,7 +7290,15 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                     readonly_product))
                 return unproved_owner();
             if (value != argument) { copy_fact(facts, argument, value) };
-            if (links[argument].imported_storage_locator) { mark_storage_locator_operand(facts, argument) };
+            if (links[argument].imported_storage_locator) {
+                mark_storage_locator_operand(facts, argument);
+                if (!source_only && expected == source_product_loan() &&
+                    links[argument].imported_target_readonly != 0:UInt8 && links[argument].imported_owner_readonly != 0:UInt8 &&
+                    published_lexical_self_record(interfaces, published,
+                        links[argument].imported_type_module, links[argument].imported_type_identity)) {
+                    (facts[argument].lexical_record_argument <- true):void
+                }
+            };
             if (links[argument].imported_ref_slot) {
                 slot <- bound_array_slot(nodes, names, links, facts, value, at, used, revision);
                 if (slot == no_node() ||
@@ -12012,12 +12034,14 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     set_fact(facts, pattern, if (abstract) { source_product_loan() } else { kind },
         borrowed_ref(), owner_site, identity, 0:UInt8);
     facts[pattern].identity_module <- module;
-    if (abstract || local_regional_record_pointer(names, facts, subject)) {
+    val lexical_record <- kind == source_product_loan() && owner_site < facts.size &&
+        facts[owner_site].lexical_record_view;
+    if (abstract || lexical_record || local_regional_record_pointer(names, facts, subject)) {
         facts[pattern].selection <- pattern;
         mark_storage_locator_operand(facts, pattern);
         if (owner_parameter(nodes, owner_site)) {
             require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
-            require_regional_owner(facts, owner_site)
+            if (!lexical_record) { require_regional_owner(facts, owner_site) }
         }
     };
     set_byte_place(facts, pattern, has_byte_place(facts, subject));

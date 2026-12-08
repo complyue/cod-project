@@ -14,6 +14,13 @@ struct LexicalSpanFrame {
   std::map<const Expression *, size_t> allocations;
   std::set<size_t> record_types;
   std::set<size_t> record_bindings;
+  std::map<size_t, std::set<size_t>> incoming_records;
+
+  bool backs_record(size_t owner, size_t type) const {
+    if (owner == 0) return owns_span && record_types.contains(type);
+    const auto loan = incoming_records.find(owner);
+    return loan != incoming_records.end() && loan->second.contains(type);
+  }
   std::set<size_t> callback_owners;
   std::map<size_t, size_t> callback_bindings;
   const Expression *unrepresented_record_use = nullptr;
@@ -332,23 +339,84 @@ class LexicalSpanLayout {
     }
   }
 
+  void prepare_record_call_frames(const CheckedProgram &program, const std::set<size_t> &other_entries) {
+    IncomingOwners entries;
+    std::map<OwnerSite, std::set<size_t>> loans;
+    for (const auto &caller : program.instances) {
+      for (const auto &[expression, operation] : caller.operations) {
+        if (!operation.callee || other_entries.contains(*operation.callee)) continue;
+        const auto &target = program.instances.at(*operation.callee);
+        for (const auto &input : target.frame.inputs) {
+          if (!input.lexical_record_owner) continue;
+          const auto owner = *input.lexical_record_owner;
+          const OwnerSite site{target.method, owner};
+          entries[site].emplace_back(caller.method, written_owner(caller, *expression, operation,
+              null_target - 1 - owner, target.frame.owners.at(owner)));
+          loans[site].insert(target.storage.at(input.place).type.identity);
+        }
+      }
+    }
+    // This convention shares the completed backing decision. A record that
+    // stays in direct storage keeps the ordinary direct-argument convention.
+    for (const auto &[site, types] : loans) {
+      std::set<OwnerSite> active, roots;
+      if (!find_span_roots(entries, site, active, roots)) continue;
+      for (const auto type : types)
+        if (std::ranges::all_of(roots, [&](auto root) {
+          const auto frame = frames_.find(root.first);
+          return frame != frames_.end() && frame->second.backs_record(root.second, type);
+        }))
+          frames_[site.first].incoming_records[site.second].insert(type);
+    }
+    for (const auto &body : program.instances) {
+      const auto frame = frames_.find(body.method);
+      if (frame == frames_.end() || frame->second.incoming_records.empty()) continue;
+      for (const auto &[expression, operation] : body.operations) {
+        if (operation.type.kind != Type::product || !operation.binding || operation.owners.size() != 1) continue;
+        const auto owner = *operation.owners.begin();
+        if (owner != 0 && frame->second.backs_record(owner, operation.type.identity))
+          frame->second.record_bindings.insert(*operation.binding);
+      }
+      for (const auto &input : body.frame.inputs) {
+        if (!input.lexical_record_owner) continue;
+        const auto &place = body.storage.at(input.place);
+        const auto owner = *input.lexical_record_owner;
+        if (frame->second.backs_record(owner, place.type.identity))
+          frame->second.callback_bindings.emplace(place.binding, owner);
+      }
+    }
+  }
+
 public:
   void prepare(const CheckedProgram &program) {
     std::map<size_t, size_t> callers;
     std::set<size_t> other_entries;
+    std::set<size_t> local_span_entries;
+    for (const auto &entry : program.native_entries)
+      local_span_entries.insert(*program.methods.at(entry.method).instance);
     for (const auto &instance : program.instances) {
       for (const auto &[expression, operation] : instance.operations) {
-        if (operation.callee) ++callers[*operation.callee];
+        if (operation.callee) {
+          const auto callee = *operation.callee;
+          ++callers[callee];
+          const auto &method = program.methods.at(program.instances.at(callee).method);
+          if (expression->kind == Kind::value_call && method.source->implicit_scope &&
+              !method.source->case_scan_scope && method.scope_inputs && method.scope_inputs->named &&
+              !method.here_inputs() && !method.delayed_defer)
+            local_span_entries.insert(callee);
+        }
         if (operation.function_value_entry) other_entries.insert(*operation.function_value_entry);
         if (operation.invokes_handler)
           for (const auto &arm : operation.invokes_handler->arms) other_entries.insert(arm.callee);
       }
     }
     prepare_callback_frames(program, other_entries);
-    for (const auto &entry : program.native_entries) {
-      const auto caller = *program.methods.at(entry.method).instance;
+    for (const auto caller : local_span_entries) {
       const auto &body = program.instances.at(caller);
-      if (!ordinary_scalar_procedure(program, body) || frames_.contains(entry.method)) continue;
+      const auto &entry = program.methods.at(body.method);
+      const bool scalar_scope = entry.source->implicit_scope && body.result.mode == ResultMode::value &&
+          body.result.type && scalar_type(*body.result.type);
+      if ((!scalar_scope && !ordinary_scalar_procedure(program, body)) || frames_.contains(body.method)) continue;
       for (const auto &[expression, operation] : body.operations) {
         if (!operation.callee || expression->kind != Kind::call || expression->has_here_body()) continue;
         const auto callee = *operation.callee;
@@ -391,11 +459,12 @@ public:
             !outer.array_bindings.contains(*body.operations.at(actual).binding) ||
             !complete_frame(program, nested, inner, nullptr))
           continue;
-        frames_.emplace(entry.method, std::move(outer));
+        frames_.emplace(body.method, std::move(outer));
         frames_.emplace(nested.method, std::move(inner));
         break;
       }
     }
+    prepare_record_call_frames(program, other_entries);
   }
 
   const LexicalSpanFrame *frame(size_t method) const {

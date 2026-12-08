@@ -370,13 +370,13 @@ class LLVMEmission {
     return lexical_span(owner_identity(*owners.begin(), operand.at));
   }
   bool lexical_graph_record(const CheckedOperation &fact) const {
-    return lexical_span_frame_ && lexical_span_frame_->owns_span && fact.type.kind == Type::product &&
-        fact.view && fact.owners.size() == 1 && *fact.owners.begin() == 0 &&
-        lexical_span_frame_->record_types.contains(fact.type.identity);
+    return lexical_span_frame_ && fact.type.kind == Type::product && fact.view && fact.owners.size() == 1 &&
+        lexical_span_frame_->backs_record(*fact.owners.begin(), fact.type.identity);
   }
   llvm::Value *lexical_graph_owner(const Expression &expr) {
-    if (!lexical_graph_record(checked_.at(&expr))) return nullptr;
-    return lexical_span(lexical_allocation_owner());
+    const auto &fact = checked_.at(&expr);
+    if (!lexical_graph_record(fact)) return nullptr;
+    return lexical_span(owner_identity(*fact.owners.begin(), expr.at));
   }
   llvm::Value *convert_value(llvm::Value *value, const Type &from, const Type &to) {
     return to.kind == Type::procedure ? value : pack(convert(value, from, to), to);
@@ -2785,11 +2785,14 @@ class LLVMEmission {
       const auto &inputs = instance.frame.inputs;
       const auto regional = std::ranges::find(inputs, std::optional{owner}, &CheckedInput::regional_loan_owner);
       const auto array = std::ranges::find(inputs, std::optional{owner}, &CheckedInput::adaptive_array_owner);
+      const auto record = std::ranges::find(inputs, std::optional{owner}, &CheckedInput::lexical_record_owner);
       if (regional != inputs.end()) {
         const auto operand = static_cast<size_t>(regional - inputs.begin());
         if (current_owners.empty() || !current_owners[operand])
           throw std::logic_error("regional loan input lacks its prepared controller");
         prepared.push_back(current_owners[operand]);
+      } else if (record != inputs.end() && !current_owners.empty() && current_owners[record - inputs.begin()]) {
+        prepared.push_back(current_owners[record - inputs.begin()]);
       } else if (array != inputs.end() && !current_owners.empty() && current_owners[array - inputs.begin()]) {
         prepared.push_back(current_owners[array - inputs.begin()]);
       } else if (constructor_region && definition.product_initializer && role == 0) {
@@ -5392,15 +5395,31 @@ class LLVMEmission {
       auto *extent = emit_erased_place(child, operand.type, child.at);
       return reachable() ? pack_view(extent, argument.type) : nullptr;
     }
-    if ((call.callee || call.native_call) && lexical_graph_record(operand))
-      implementation_gap(child.at, "passing a lexical graph record to a callable");
+    const auto *formal = call.callee ? &program_->instances.at(*call.callee).frame.inputs.at(index) : nullptr;
     if (span_header(child)) return b_.CreateInsertValue(empty_scalar(), load(span_header(child)), 0);
     using Preparation = CheckedArgument::ReferencePreparation;
     const auto check_selected_target = [&](llvm::Value *target) {
       return argument.reference == Preparation::checked
           ? checked_address(target, true, child.checked_ref_argument.value()) : target;
     };
-    const auto *formal = call.callee ? &program_->instances.at(*call.callee).frame.inputs.at(index) : nullptr;
+    if (formal && formal->lexical_record_owner) {
+      const auto &target = program_->instances.at(*call.callee);
+      const auto *span = lexical_span_layouts_.frame(target.method);
+      const bool relative = span && span->backs_record(*formal->lexical_record_owner, argument.type.identity);
+      if (relative != lexical_graph_record(operand))
+        implementation_gap(child.at, "ordinary record loan without a proved lexical backing");
+      if (relative) {
+        if (!current_owners) throw std::logic_error("lexical record loan lacks owner preparation");
+        const auto selected = prepare_reference(child);
+        if (!reachable()) return nullptr;
+        if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
+        (*current_owners)[index] = owner_identity(*operand.owners.begin(), child.at);
+        auto *address = check_selected_target(selected.address);
+        return b_.CreateInsertValue(empty_scalar(), regional_locator(selected.owner, address), 0);
+      }
+    }
+    if ((call.callee || call.native_call) && lexical_graph_record(operand))
+      implementation_gap(child.at, "passing a lexical graph record to a callable");
     if (formal && !formal->lexical_array_view && argument.type.kind == Type::array && operand.owners.size() == 1 &&
         callback_span_owner(*operand.owners.begin())) {
       const auto &target = program_->instances.at(*call.callee);

@@ -8,7 +8,7 @@ using "./../semantics/OperandChecking.cod" {
     OwnerRequirement { ManagedAllocator, LexicalAllocator }, native_callback_lexical_owner,
 };
 using "./../syntax/ParserStorage.cod" {
-    ExprNodes, AstRow, no_node, name_syntax, NameSyntax { OrdinaryName },
+    ExprNodes, AstRow, no_node, name_syntax, is_scope_block, NameSyntax { OrdinaryName },
     AstSlot { Occupied },
     ExprPayload { ModuleItem, Publication, DefaultPublicSet },
     inspect_callable, CallableSites, CallableSyntax { CEntry, ModuleCallable },
@@ -203,8 +203,9 @@ export func prepare_lexical_span(nodes:const ExprNodes in N, tree:const ParseRes
             (facts[owner].owner_requirement == (ManagedAllocator:OwnerRequirement) ||
              facts[owner].owner_requirement == (LexicalAllocator:OwnerRequirement)) &&
             fixed_span_call(nodes, tree, links, facts, at, candidate, false) &&
-            inspect_callable(nodes, tree.revision, tree.used, owner, caller) == (CEntry:CallableSyntax) &&
-            !caller.function_form && facts[candidate.actual].owner == owner &&
+            (is_scope_block(nodes, owner) ||
+             (inspect_callable(nodes, tree.revision, tree.used, owner, caller) == (CEntry:CallableSyntax) &&
+              !caller.function_form)) && facts[candidate.actual].owner == owner &&
             represented_span_uses(nodes, tree, names, links, facts, places, candidate, owner, extra)) {
             spans[owner].local <- true;
             spans[candidate.role].forwarded <- true;

@@ -1249,8 +1249,16 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (facts[argument].reception != independent_value() &&
         (lexical_record_place(state, actual) || lexical_record_projection(facts, state, actual))) {
-        plan.node <- actual;
-        plan.diagnostic <- native_unsupported();
+        if (!facts[argument].lexical_record_argument || facts[argument].owner_chain == no_node()) {
+            plan.node <- actual;
+            plan.diagnostic <- native_unsupported();
+            return
+        };
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        val loan_backing <- lexical_record_controller(facts, code, plan, state, actual);
+        command(code, plan, region_locator(), slot(argument), loan_backing, slot(actual), 0:UInt64);
+        prepare_call_owner(nodes, facts, code, plan, state, argument);
         return
     };
     val slice_argument <- facts[argument].kind == prepared_slice_product_argument();
@@ -1346,6 +1354,21 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
 }
 
+func borrowed_backing_from_view(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, owner_site:UInt64, view:UInt64) -> UInt64
+    where {const owner F, owner C, owner P, owner R} {
+    val controller <- descriptor_load(code, plan, view, 0:UInt64);
+    if (!facts[owner_site].lexical_record_view) return controller;
+    val lexical <- new_block(plan);
+    val ready <- new_block(plan);
+    command(code, plan, branch_equal(), controller, 0:UInt64, lexical, ready);
+    position(code, plan, state, lexical);
+    emit(code, plan, copy_word(), controller, descriptor_load(code, plan, view, 2:UInt64));
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, ready);
+    return controller
+}
+
 func retain_storage_address_from(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, owner_site:UInt64, controller:UInt64, address:UInt64) -> void
     where {const owner F, owner C, owner P, owner R} {
@@ -1355,7 +1378,7 @@ func retain_storage_address_from(facts:const OperandFacts in F, code:NativeComma
     };
     val view <- incoming_storage_view(facts, owner_site);
     if (view == no_node()) return;
-    val selected <- descriptor_load(code, plan, view, 0:UInt64);
+    val selected <- borrowed_backing_from_view(facts, code, plan, state, owner_site, view);
     val regional <- new_block(plan);
     val ready <- new_block(plan);
     command(code, plan, branch_equal(), selected, 0:UInt64, ready, regional);
@@ -1380,7 +1403,7 @@ func resolve_storage_extent(facts:const OperandFacts in F, code:NativeCommands i
     };
     val view <- incoming_storage_view(facts, owner_site);
     if (view == no_node()) return;
-    val selected <- descriptor_load(code, plan, view, 0:UInt64);
+    val selected <- borrowed_backing_from_view(facts, code, plan, state, owner_site, view);
     val regional <- new_block(plan);
     val ready <- new_block(plan);
     command(code, plan, branch_equal(), selected, 0:UInt64, ready, regional);
@@ -1398,7 +1421,7 @@ func resolve_storage_range_from(facts:const OperandFacts in F, code:NativeComman
     val selected <- controller;
     val ready <- no_node();
     if (controller == no_node()) {
-        selected <- descriptor_load(code, plan, view, 0:UInt64);
+        selected <- borrowed_backing_from_view(facts, code, plan, state, owner_site, view);
         val regional <- new_block(plan);
         ready <- new_block(plan);
         command(code, plan, branch_equal(), selected, 0:UInt64, ready, regional);
@@ -5038,11 +5061,16 @@ func direct_record_controller(facts:const OperandFacts in F, code:NativeCommands
 }
 
 func record_place_controller(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    state:const LoweringState in R, at:UInt64) -> UInt64
-    where {const owner F, owner C, owner P, const owner R} {
+    state:LoweringState in R, at:UInt64) -> UInt64
+    where {const owner F, owner C, owner P, owner R} {
     val span <- lexical_record_controller(facts, code, plan, state, at);
     if (span != no_node()) return span;
-    return record_controller(facts, code, plan, state, facts[at].owner)
+    val owner_site <- facts[at].owner;
+    val view <- incoming_storage_view(facts, owner_site);
+    if (view != no_node() && facts[owner_site].lexical_record_view) {
+        return borrowed_backing_from_view(facts, code, plan, state, owner_site, view)
+    };
+    return record_controller(facts, code, plan, state, owner_site)
 }
 
 func graph_field_address(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,

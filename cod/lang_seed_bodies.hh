@@ -2676,6 +2676,9 @@ class BodyExtraction {
            (ordinary_borrow && !slot && type.kind == Type::array && ordinary_loan_callable(*method_))) &&
           owner_placement(owner) == OwnerPlacement::region)
         body_.instance.frame.inputs.back().regional_loan_owner = owner;
+      if (ordinary_loan_transport && !slot && parameter.read_only && const_input_owner(owner) &&
+          owner_placement(owner) == OwnerPlacement::lexical && declarations().lexical_self_record(type))
+        body_.instance.frame.inputs.back().lexical_record_owner = owner;
       const bool ordinary_bits_sum = type.kind == Type::sum && declarations().bits_payload(type) && !slot;
       const bool here_loan = body_.outline && body_.outline->here && !body_.native_here_body() &&
           body_.instance.frame.inputs.size() <= body_.outline->here->reception.selected.size() &&
@@ -15973,6 +15976,7 @@ class BodyExtraction {
         if (!binding.native_reference_slot || binding.array_selection_slot || binding.direct_text_place) continue;
         input.regional_loan_owner.reset();
         input.adaptive_address_owner.reset();
+        input.lexical_record_owner.reset();
         input.adaptive_array_owner.reset();
         input.lexical_array_view = false;
       }

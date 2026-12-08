@@ -4059,7 +4059,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             generic_operand <- NoGenericOperand; may_use_incoming_policy <- true; generic_array_read <- NoArrayRead;
             allocation_owner <- no_node(); here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
-            passes_owner <- 0:UInt8;
+            passes_owner <- 0:UInt8; lexical_record_view <- false; lexical_record_argument <- false;
             operation_checks <- 0:UInt64;
             text_checks <- 0:UInt64; text_method <- no_node()
         });

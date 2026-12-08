@@ -554,6 +554,7 @@ func parse_braced_items(source:const SourceBytes in S, tokens:const Tokens in T,
                     (result.next <- result.next + 1:UInt64):void
                 }
             }};
+            if (result.exhausted || result.diagnostic != 0:UInt8) return
         } else {
             if (mode == (OrdinaryBlockItem:BlockItemMode) &&
                 punct_at(source, tokens, result.next, past) == APOSTROPHE) {
