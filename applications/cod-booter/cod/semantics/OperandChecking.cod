@@ -13,6 +13,8 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promise_call, match_promise_term,
     PromiseCheck { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner, PromiseWrongHere } };
 using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
+using "./NameResolution.cod" unsupported_parameter_default;
+using "./../syntax/ParserStorage.cod" { callable_group_header, first_parameter_default };
 using "./CaseSchemas.cod" published_lexical_self_record;
 using "./CaseSchemas.cod" { bundled_reuse_type, ConstructorCaseFact { LexicalProductRoot, FreshRegionalRoot } };
 using "reuse/vector" { vector };
@@ -7373,6 +7375,11 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     val selector_argument <- no_node();
     val slice_method <- no_node();
     if (!callable_formals(nodes, revision, used, definition, formal)) return invalid_operand_tree();
+    if (argument == no_node() && formal < used && links[formal].next == no_node()) {
+        val group <- callable_group_header(nodes, revision, definition);
+        if (group != no_node() && first_parameter_default(nodes, revision, used, group) != no_node())
+            return unsupported_parameter_default();
+    };
     val multiple_methods <- links[definition].next_method != no_node();
     if (multiple_methods || links[definition].mirrored_formals) {
         if (transfer_name(source, nodes, definition_name(nodes, revision, used, definition)))
@@ -10052,6 +10059,11 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (family_method != family_past || (obligation && !declares_failure) ||
             (pack_method != no_node()) != (contracts[header].membership == VariadicMethod))
             return operand_problem(report, at, unproved_call_target());
+        if (call.arguments == no_node() && contracts[family_first:InterfaceRow].entry_count == 1:UInt64 &&
+            (case contracts[header].payload of {
+                OrdinaryValueFamily { val first_default_site <-, } -> first_default_site != no_node();
+                _ -> false
+            })) return operand_problem(report, at, unsupported_parameter_default());
         if (!prepare_imported_value_actuals(nodes, links, call.arguments, used, revision))
             return operand_problem(report, at, invalid_operand_tree());
         supplied[at] <- make ImportedOrdinaryValueCall {
@@ -11652,12 +11664,17 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
     val header <- (no_node()):InterfaceRow;
     val has_pack <- false;
     val pack <- no_node();
+    val group <- callable_group_header(nodes, revision, first_method);
+    val first_default <- if (group == no_node()) { no_node() }
+                         else { first_parameter_default(nodes, revision, used, group) };
     for (unused in 0:UInt64 .. used) {
         if (method == no_node()) {
             write_interface_header(rows[start:InterfaceRow], module, head, ordinary_value_family_interface(),
                 0:UInt8, next - start - 1:UInt64);
             rows[start:InterfaceRow].membership <- if (has_pack) { VariadicMethod } else { FixedMethods };
-            (rows[start:InterfaceRow].payload <- make OrdinaryValueFamily { first_promise <- links[head].first_promise }):void;
+            (rows[start:InterfaceRow].payload <- make OrdinaryValueFamily {
+                first_promise <- links[head].first_promise; first_default_site <- first_default
+            }):void;
             return next
         };
         if (inspect_callable(nodes, revision, used, method, callable) != ModuleCallable ||

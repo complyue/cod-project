@@ -183,8 +183,8 @@ export data ExprPayload =
         previous:NodeLink, binding:NodeId, mode:FormalMode, binding_const:bool, field:bool, raw_target:bool, variadic_at:UInt64,
         default_initializer:NodeLink,
       }
-    | DefinitionParameterDefault { operand:NodeId, }
-    | CallerParameterDefault { body:NodeId, }
+    | DefinitionParameterDefault { operand:NodeId, first_node:UInt64, }
+    | CallerParameterDefault { body:NodeId, first_node:UInt64, }
     | HereFormal { previous:NodeLink, signature:NodeId, }
     | MirroredSliceFormal { previous:NodeLink, pattern:NodeId, binding:NodeLink, mode:FormalMode, }
     | OwnerConstraint { previous:NodeLink, declared_owner:NodeId, readonly:bool, }
@@ -235,6 +235,19 @@ export data ExprPayload =
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };
 export array ExprNodes[AstRow]:AstSlot;
+
+# A default's syntax is kept for the selected call. Its nodes are consecutive,
+# with the wrapping default node immediately after them.
+export func parameter_default_first(nodes:const ExprNodes in N, at:UInt64) -> UInt64 where {const owner N} {
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            DefinitionParameterDefault { val first <- first_node, } -> first;
+            CallerParameterDefault { val first <- first_node, } -> first;
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    }
+}
 
 export func published_syntax_id(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
                                 id:const NodeId in I) -> bool where {const owner N, const owner I} {
@@ -1997,6 +2010,52 @@ export func is_lexical_callable_definition(nodes:const ExprNodes in N, at:UInt64
         };
         Vacant -> false
     }
+}
+
+export func callable_group_header(nodes:const ExprNodes in N, revision:UInt64, at:UInt64) -> UInt64
+    where {const owner N} {
+    if (at >= nodes.size) return no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            CallableDefinition { val group_header <-, } -> case group_header of {
+                LinkTo { val header <- node, } | published_syntax_id(nodes, revision, at, header) -> header.index;
+                _ -> no_node()
+            };
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    }
+}
+
+export func first_parameter_default(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, signature:UInt64) -> UInt64
+    where {const owner N} {
+    ref head = make UInt64 { no_node() };
+    ref sites = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
+    };
+    if (!find_signature_clause(nodes, revision, used, signature, SignatureHead:SignatureSyntax, head) ||
+        inspect_signature(nodes, revision, used, head, sites) != (SignatureHead:SignatureSyntax)) return no_node();
+    val formal <- sites.parameter_tail;
+    val result <- no_node();
+    val default_site <- no_node();
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+    for (unused in 0:UInt64 .. used) {
+        if (formal == no_node()) return result;
+        if (inspect_sequence_entry(nodes, revision, used, formal, entry) != (FormalSequence:SequenceSyntax)) return no_node();
+        default_site <- case nodes[formal:AstRow] of {
+            Occupied { val syntax <- node, } -> case syntax.payload of {
+                Formal { val default_initializer <-, } -> case default_initializer of {
+                    LinkTo { val initializer <- node, } | published_syntax_id(nodes, revision, formal, initializer) -> initializer.index;
+                    _ -> no_node()
+                };
+                _ -> no_node()
+            };
+            Vacant -> no_node()
+        };
+        if (default_site != no_node()) { (result <- default_site):void };
+        (formal <- entry.previous):void
+    };
+    return no_node()
 }
 
 export enum DeclarationSyntax:UInt8 {

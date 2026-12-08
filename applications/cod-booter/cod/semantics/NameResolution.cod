@@ -13,6 +13,7 @@ using "ASCII" ASCII {
     DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./../syntax/ParserStorage.cod" { parameter_default_first, callable_group_header, first_parameter_default };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../graph/ModuleExportStorage.cod" { arithmetic_family_interface, named_value_family_interface, ordinary_value_family_interface };
 using "./../graph/ModuleExports.cod" { arithmetic_family_shape, named_value_family_shape, source_text_family_shape };
@@ -191,6 +192,12 @@ export data NameBinding {
     guard_site:UInt64,
 }
 export array NameBindings[UInt64]:NameBinding;
+
+export func dormant_parameter_default(nodes:const ExprNodes in N, names:const NameBindings in B, at:UInt64) -> bool
+    where {const owner N, const owner B} {
+    val scope <- names[at].scope;
+    return names[at].object_body_deferred && scope < nodes.size && parameter_default_first(nodes, scope) < scope
+}
 
 export data ProductTypeRecovery {
     maximum:UInt64,
@@ -853,6 +860,7 @@ func missing_case_arm() -> UInt8 { return 92:UInt8; }
 func unsupported_constructor_initializer() -> UInt8 { return 118:UInt8; }
 func conflicting_variadic_family() -> UInt8 { return 129:UInt8 }
 func unsupported_variadic_body() -> UInt8 { return 130:UInt8 }
+export func unsupported_parameter_default() -> UInt8 { return 125:UInt8 }
 export func unsupported_callable_promise() -> UInt8 { return 131:UInt8 }
 export func unprovided_callable_promise() -> UInt8 { return 132:UInt8 }
 func unsupported_handle_rebind() -> UInt8 { return 133:UInt8 }
@@ -7534,19 +7542,53 @@ export func first_module_variadic_formal(nodes:const ExprNodes in N, revision:UI
     return no_node()
 }
 
-func check_callable_profile(nodes:const ExprNodes in N, state:NameState in R, allow_structural:bool)
-    -> void where {const owner N, owner R} {
+func shared_default_family(nodes:const ExprNodes in N, bindings:const NameBindings in B, work:const NameWork in W,
+    family:UInt64, group:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner W} {
+    if (family >= used || bindings[family].kind != callable_binding() ||
+        work[family].imported_interface != (no_node()):InterfaceRow) return false;
+    val method <- family;
+    for (unused in 0:UInt64 .. used) {
+        if (method == no_node()) return true;
+        if (method >= used || callable_group_header(nodes, revision, method) != group) return false;
+        (method <- work[method].next_method):void
+    };
+    return false
+}
+
+func check_callable_profile(nodes:const ExprNodes in N, bindings:const NameBindings in B, work:const NameWork in W,
+    state:NameState in R, allow_structural:bool)
+    -> void where {const owner N, const owner B, const owner W, owner R} {
     ref declaration = make CallableSites { signature <- no_node(); body <- no_node(); function_form
         <- false; };
     val unsupported <- no_node();
     val form <- OtherCallableSyntax;
+    val group <- no_node();
+    val family <- no_node();
+    val default_site <- no_node();
     for (at in 0:UInt64 .. state.syntax_used) {
-        form <- inspect_callable(nodes, state.syntax_revision, state.syntax_used, at, declaration);
-        unsupported <- variadic_method_formal(nodes, state.syntax_revision, state.syntax_used, at);
-        if (unsupported != no_node() && (!allow_structural || form != ModuleCallable)) {
-            reject_name(state, unsupported, unsupported_variadic_body());
-            return
-        }
+        if (!dormant_parameter_default(nodes, bindings, at)) {
+            form <- inspect_callable(nodes, state.syntax_revision, state.syntax_used, at, declaration);
+            if (form == ModuleCallable || form == ModuleCallablePromise) {
+                group <- callable_group_header(nodes, state.syntax_revision, at);
+                family <- bindings[at].declaration;
+                if (at == family || group == no_node() || family >= state.syntax_used ||
+                    group != callable_group_header(nodes, state.syntax_revision, family)) {
+                    default_site <- first_parameter_default(nodes, state.syntax_revision, state.syntax_used,
+                        if (group == no_node()) { (declaration.signature) } else { group });
+                    if (default_site != no_node() && (group == no_node() ||
+                        !shared_default_family(nodes, bindings, work, family, group, state.syntax_used, state.syntax_revision))) {
+                        reject_name(state, default_site, unsupported_parameter_default());
+                        return
+                    }
+                }
+            };
+            unsupported <- variadic_method_formal(nodes, state.syntax_revision, state.syntax_used, at);
+            if (unsupported != no_node() && (!allow_structural || form != ModuleCallable)) {
+                reject_name(state, unsupported, unsupported_variadic_body());
+                return
+            }
+        };
     }
 }
 
@@ -7607,6 +7649,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         enum_head <- no_node(); enum_code <- 0:UInt64; sum_head <- no_node();
         constructor_selection <- no_node(); constructor_row <- no_node(); constructor_ordinal <- no_node();
     };
+    val default_start <- no_node();
     for (at in 0:UInt64 .. tree.used) {
         if (lookup_failure_export(selected[at:AstRow].kind) &&
             (bundled_path != (BundledPathOperations:BundledPathModule) ||
@@ -7624,10 +7667,20 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
             selection.mode != ReexportResource) { (selected[at:AstRow].kind) } else { 0:UInt8 };
         bindings[at].runtime_state <- NoLocalRuntimeState:LocalRuntimeState;
         bindings[at].object_body_deferred <- false;
+        bindings[at].scope <- no_node();
+        # As with a generic recipe, ordinary operand and object walks leave
+        # default contents to the demand that will supply their environment.
+        default_start <- parameter_default_first(nodes, at);
+        if (default_start < at) {
+            for (node in default_start .. at) {
+                bindings[node].scope <- at;
+                bindings[node].object_body_deferred <- true;
+            };
+            (bindings[at].object_body_deferred <- true):void
+        };
         bindings[at].template_body <- false;
         bindings[at].repeated_defer <- false;
         bindings[at].mixed_defer <- false;
-        bindings[at].scope <- no_node();
         bindings[at].finalizer <- no_node();
         bindings[at].guarded_local_link <- no_node();
         bindings[at].guard_site <- no_node();
@@ -7694,7 +7747,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         register_callable_promises(source, nodes, bindings, work, state)
     };
     if (state.diagnostic == 0:UInt8) {
-        check_callable_profile(nodes, state, allow_structural)
+        check_callable_profile(nodes, bindings, work, state, allow_structural)
     };
     if (state.diagnostic == 0:UInt8) { register_native_callables(source, nodes, bindings, work, state,
         first); } else {};

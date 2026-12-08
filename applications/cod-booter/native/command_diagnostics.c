@@ -313,7 +313,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: generic product name requires type arguments\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 129)
         fputs(": error: two distinct variadic methods in one callable family\n", stderr);
-    else if (diagnostic->stage == 3 && diagnostic->code == 125)
+    else if ((diagnostic->stage == 3 || diagnostic->stage == 4) && diagnostic->code == 125)
         fputs(": error: call preparation for a parameter default is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 130)
         fputs(": error: variadic calls and bodies are outside the supported compiler profile\n", stderr);
