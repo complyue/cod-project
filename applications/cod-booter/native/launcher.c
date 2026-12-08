@@ -282,6 +282,24 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: expected a region option named 'capacity_hint', 'ptr_bits', 'max_backing_size', or 'publish_hint'\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 235)
         fputs(": error: duplicate region construction option\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 238)
+        fputs(": error: write a compiler setting as 'default (value -> option_name)'\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 239)
+        fputs(": error: unknown compiler option\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 240)
+        fputs(": error: duplicate compiler option\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 241)
+        fputs(": error: this compiler option requires a supported compile-time value of its declared type\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 242)
+        fputs(": error: set graph_capacity in the command's __main__.cod or use --graph-capacity\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 243)
+        fputs(": error: set string_table_cap in the command's __main__.cod or use --string-table-cap\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 244)
+        fputs(": error: set max_diagnostics in the command's __main__.cod or use --max-diagnostics\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 245)
+        fputs(": error: ptr_bits requires 32 or 64\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 249)
+        fputs(": error: invalid value for the compiler option\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 246)
         fputs(": error: put intrinsic region options directly after 'region', before any explicit schema\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 247)

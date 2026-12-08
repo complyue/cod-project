@@ -27,6 +27,18 @@ cod_native_status cod_native_diagnostic_limit_impl(cod_native_DiagnosticDestinat
     return COD_NATIVE_OK;
 }
 
+cod_native_status cod_native_set_diagnostic_limit_impl(cod_native_DiagnosticDestination_borrow destination,
+    uint64_t limit) {
+    cod_booter_diagnostic_sink *sink = snapshot_destination(destination);
+    if (sink) {
+        sink->finding_limit = limit;
+    } else if (!destination.payload || destination.payload > UINTPTR_MAX ||
+               destination.payload != destination.owner) {
+        return COD_NATIVE_BOUNDARY_ERROR;
+    }
+    return COD_NATIVE_OK;
+}
+
 cod_native_status cod_native_write_diagnostic_impl(cod_native_DiagnosticDestination_borrow destination,
     uint8_t stage, uint32_t code, uint64_t first_line, uint64_t first_column, uint64_t past_line, uint64_t past_column,
     uint64_t related_line, uint64_t related_column, uint64_t os_error, uint8_t *status) {

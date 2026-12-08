@@ -535,6 +535,17 @@ func append_parse_report(nodes:ExprNodes in A, result:ParseResult in R, first:UI
     return result.root
 }
 
+# Record a finding on an already-read module without changing its root.
+export func append_module_finding(nodes:ExprNodes in A, result:ParseResult in R,
+    first:UInt64, past:UInt64, code:UInt8) -> bool where {owner A, owner R} {
+    val root <- result.root;
+    val diagnostic <- result.diagnostic;
+    val added <- append_parse_report(nodes, result, first, past, code) != no_node();
+    result.root <- root;
+    if (added) { (result.diagnostic <- diagnostic):void };
+    return added
+}
+
 export func seed_lexical_reports(tokens:const Tokens in T, nodes:ExprNodes in A,
                                  result:ParseResult in R, first:UInt64, past:UInt64) -> bool
     where {const owner T, owner A, owner R} {
