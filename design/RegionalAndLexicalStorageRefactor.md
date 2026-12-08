@@ -1,8 +1,10 @@
 # Regional and lexical storage: reference-model refactoring
 
-Design revision: 63 · Recorded: 2026-12-04 · Status: one-ADT placement, scoped storage semantics, private regional and lexical backing growth and bounded retention of idle spans selected. Per-site reservation profiling is planned for production. Complete layout, encoding and backend integration remain under review.
+Design revision: 64 · Recorded: 2026-12-07 · Status: one-ADT placement, scoped storage semantics, private regional and lexical backing growth and bounded retention of idle spans selected. Per-site reservation profiling is planned for production. Complete layout, encoding and backend integration remain under review.
 
 ## Design authority
+
+R64 defines [lexical pointer-width selection](#selecting-the-width-of-a-lexical-owner) under [P-884](DesignAuthorityRegistry.md#p-884). R63 and [P-853](DesignAuthorityRegistry.md#p-853) are **continued** for actual-owner layout, the 32-bit fallback, mixed-width access and independent intrinsic region construction. [User decision](../CHANGELOG.md#h-compiler-option-defaults-20261207)
 
 R63 applies [P-860](DesignAuthorityRegistry.md#p-860) to [C field access](#foreign-interfaces-adapt-to-cod-semantics) and [simple lexical values](#backed-graph-pointer-layout). R62/P-853 is **continued** for backed graph payloads and the proof for lexical placement. Use existing opportunities for register or stack storage and by-value arguments as part of ordinary lowering. [User decision](../CHANGELOG.md#h-typed-c-views-and-values-20261204)
 
@@ -95,6 +97,21 @@ A 32-bit backing spans at most 2³² bytes in total. Its last representable byte
 Ordinary allocations in `crt` use the malloc family and whole-allocation release through `crt.reuser`. The separate `in handle` owner lends provider storage under its original resource and lifetime. Its native absolute pointer and opaque handle convention grant no CoD allocation authority. Neither native owner uses a CoD graph offset to identify a native allocation. [Native and CRT ownership](ConstructionAndAcquisition.md#manual-heap-placement-in-crt) · [Region options](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction)
 
 For acceptance, use a catalog in both widths with a self-link in the first field, two fields targeting one record, and a null link. Open both widths in one process. Check field stride, cross-owner edge rejection, growth or remapping with a live selection, and the last legal byte and exclusive end of a 32-bit backing. A 64-bit reader must preserve a large offset while a 32-bit-only reader cannot traverse even a small-offset record from that graph.
+
+### Selecting the width of a lexical owner
+
+At the start of an owning full scope, `owner here(64 -> ptr_bits)` selects 64-bit graph links for that scope’s own backing. The same declaration accepts 32. It is a compile-time declaration for the lifetime of the owner. An ordinary grouping block shares the enclosing owner. A fresh nested full scope chooses its own width. A scope whose values qualify for register or stack placement can continue to use that placement.
+
+For each lexical owner, the first specified width takes effect.
+
+1. Its own `owner here(...)` declaration.
+2. The defining module’s `default (64 -> ptr_bits)` or `default (32 -> ptr_bits)`.
+3. The compilation’s `--ptr-bits 64` or `--ptr-bits 32`.
+4. The language default of 32.
+
+The module setting applies to the whole module, including its top-level owner. Specify the key once per module. A source width must be known at compile time and have value 32 or 64. Diagnose an invalid selection at the directive or command option. The [module option rules](../applications/cod-booter/docs/CompilerPipeline.md#command-line-and-module-defaults) govern imports and compilation defaults.
+
+For the catalog acceptance, compile with `--ptr-bits 64`. A report module with `default (32 -> ptr_bits)` builds an ordinary 32-bit lexical catalog and creates a second catalog in a full scope beginning with `owner here(64 -> ptr_bits)`. Pass both catalogs to the same imported reader. It follows each catalog’s links at that owner’s width, including when a selected link survives backing growth. Its own lexical scratch uses its defining module’s settings. A module with no selection gets the command width. In that same invocation a bare `make region` still creates a 32-bit graph. Explicit region construction and the expected width when reopening a DBMR follow the [region options](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction).
 
 ## Terms and representation boundaries
 
