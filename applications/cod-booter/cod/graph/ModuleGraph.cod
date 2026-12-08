@@ -4,7 +4,7 @@ using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field
 using "./ModuleExportStorage.cod" { BackedLayout, enum_type, generic_callable_interface, scalar_need_interface, shallow_array_spare_interface, ordinary_value_family_interface, InterfacePayload { ScalarIncomingNeed } };
 using "./ModuleExports.cod" index_out_of_bounds_identity;
 using "./ModuleExports.cod" generic_callable_export;
-using "./../semantics/NameResolution.cod" generic_method_binding;
+using "./../semantics/NameResolution.cod" { generic_method_binding, procedure_symbol_binding };
 using "./../semantics/NameResolution.cod" { named_value_export, BundledPathModule { OtherPathModule, BundledPathOperations, BundledPathComponents } };
 using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families, bind_recipe_family_uses };
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
@@ -822,6 +822,31 @@ func publish_conformance(bytes:const SourceBytes in S, rows:ModuleInterfaces in 
     }
 }
 
+func value_family_includes_method(rows:const ModuleInterfaces in I, header:UInt64, method:UInt64)
+    -> bool where {const owner I} {
+    val first <- header + 1:UInt64;
+    val past <- first + rows[header:InterfaceRow].entry_count;
+    val at <- first;
+    for (unused in first .. past) {
+        if (at >= past) return false;
+        if (rows[at:InterfaceRow].declaration == method) return true;
+        (at <- at + 1:UInt64 + rows[at:InterfaceRow].entry_count):void
+    };
+    return false
+}
+
+func scalar_need_already_published(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,
+    module:UInt64, identity:UInt64) -> bool where {const owner I} {
+    for (at in first .. past) {
+        if (case rows[at:InterfaceRow].payload of {
+            ScalarIncomingNeed { val origin <- module, val symbol_id <- identity, } ->
+                origin == module && symbol_id == identity;
+            _ -> false
+        }) return true
+    };
+    return false
+}
+
 proc append_scalar_needs(names:const NameBindings in N, requirements:const ScalarRequirementRows in R, requirement_count:UInt64,
     ref var rows:ModuleInterfaces in G, headers:UInt64, home:UInt64, policy_module:UInt64,
     policy_symbol:UInt64, used:UInt64) -> UInt64 where {const owner N, const owner R, owner G} {
@@ -832,6 +857,8 @@ proc append_scalar_needs(names:const NameBindings in N, requirements:const Scala
     val first <- 0:UInt64;
     val origin <- 0:UInt64;
     val symbol_identity <- no_node();
+    val requirement_family <- no_node();
+    val procedure_family <- false;
     for (header in 0:UInt64 .. headers) {
         definition <- rows[header:InterfaceRow].declaration;
         if ((rows[header:InterfaceRow].interface_kind == callable_binding() ||
@@ -840,21 +867,27 @@ proc append_scalar_needs(names:const NameBindings in N, requirements:const Scala
              rows[header:InterfaceRow].interface_kind == generic_callable_interface()) &&
             rows[header:InterfaceRow].defining_module == home && definition < used) {
             family <- names[definition].declaration;
+            procedure_family <- names[definition].kind == procedure_symbol_binding() &&
+                rows[header:InterfaceRow].interface_kind == ordinary_value_family_interface();
             first <- past;
             for (i in 0:UInt64 .. requirement_count) {
-                if (requirements[i:ScalarRequirementId].family == family) {
-                    if (past == no_node() - 1:UInt64) return no_node();
-                    if (past == rows.size) {
-                        reserve_interfaces(rows, past, growth_capacity(rows.size, past + 1:UInt64))
-                    };
-                    write_interface_header(rows[past:InterfaceRow], home, family, scalar_need_interface(), 0:UInt8, 0:UInt64);
+                requirement_family <- requirements[i:ScalarRequirementId].family;
+                if (requirement_family == family ||
+                    (procedure_family && value_family_includes_method(rows, header, requirement_family))) {
                     origin <- requirements[i:ScalarRequirementId].module;
                     symbol_identity <- requirements[i:ScalarRequirementId].identity;
-                    rows[past:InterfaceRow].payload <- make ScalarIncomingNeed {
-                        module <- origin; identity <- symbol_identity;
-                        command_default <- origin == policy_module && symbol_identity == policy_symbol
-                    };
-                    (past <- past + 1:UInt64):void
+                    if (!procedure_family || !scalar_need_already_published(rows, first, past, origin, symbol_identity)) {
+                        if (past == no_node() - 1:UInt64) return no_node();
+                        if (past == rows.size) {
+                            reserve_interfaces(rows, past, growth_capacity(rows.size, past + 1:UInt64))
+                        };
+                        write_interface_header(rows[past:InterfaceRow], home, family, scalar_need_interface(), 0:UInt8, 0:UInt64);
+                        rows[past:InterfaceRow].payload <- make ScalarIncomingNeed {
+                            module <- origin; identity <- symbol_identity;
+                            command_default <- origin == policy_module && symbol_identity == policy_symbol
+                        };
+                        (past <- past + 1:UInt64):void
+                    }
                 }
             };
             if (first != past) {

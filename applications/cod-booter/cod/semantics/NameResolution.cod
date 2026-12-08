@@ -5623,6 +5623,7 @@ func register_procedure_method(bindings:NameBindings in B, work:NameWork in W, s
     val declaration <- bindings[found].declaration;
     work[form].next_method <- work[declaration].next_method;
     work[declaration].next_method <- form;
+    remember(bindings, declaration, declaration, procedure_symbol_binding());
     remember(bindings, name, declaration, procedure_symbol_binding());
     remember(bindings, form, form, callable_binding());
     return true

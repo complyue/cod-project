@@ -184,7 +184,7 @@ using "./NameResolution.cod" {
     LocalRuntimeState { ReadsObservedValue, ObservesReturnValue },
 };
 using "./../graph/ModuleExports.cod" {
-    SelectedExports, symbol_export, print_export_identity,
+    SelectedExports, symbol_export, procedure_symbol_shape, print_export_identity,
     exception_root_identity, exception_type_export, index_out_of_bounds_identity, text_size_export, text_byte_export,
     text_slice_export, builder_append_export, lexical_result_export,
     workspace_limit_export, lookup_failure_export, raise_lookup_io_export, io_exception_identity, out_of_memory_identity,
@@ -10754,9 +10754,15 @@ func publishes_ordinary_value_family(names:const NameBindings in B, links:const 
         ((links[head].next_method == no_node() && links[head].first_promise == no_node()) ||
          !publishes_ordinary_call(exports, export_count, module, head, false))) return false;
 
+    return publishes_fixed_value_methods(links, views, routines, head, used)
+}
+
+func publishes_fixed_value_methods(links:const NameWork in L, views:const SuppliedViews in V,
+    routines:const ScopedRoutineContracts in R, first:UInt64, used:UInt64) -> bool
+    where {const owner L, const owner V, const owner R} {
     # A plain formal range cannot carry the selected writer or its
     # incoming symbol and completion contract.
-    val method <- head;
+    val method <- first;
     for (unused in 0:UInt64 .. used) {
         if (method == no_node()) return true;
         if (method >= used || (case views[method] of {
@@ -10770,6 +10776,25 @@ func publishes_ordinary_value_family(names:const NameBindings in B, links:const 
         (method <- links[method].next_method):void
     };
     return method == no_node()
+}
+
+func published_value_methods(names:const NameBindings in B, links:const NameWork in L,
+    views:const SuppliedViews in V, routines:const ScopedRoutineContracts in R,
+    exports:const ModuleExports in E, export_count:UInt64, module:UInt64, head:UInt64, used:UInt64) -> UInt64
+    where {const owner B, const owner L, const owner V, const owner R, const owner E} {
+    if (names[head].kind != procedure_symbol_binding()) {
+        return if (publishes_ordinary_value_family(names, links, views, routines,
+            exports, export_count, module, head, used)) { head } else { no_node() }
+    };
+    if (names[head].declaration != head) return no_node();
+    val first <- links[head].next_method;
+    if (first >= used || !publishes_fixed_value_methods(links, views, routines, first, used)) return no_node();
+    for (row in 0:UInt64 .. export_count) {
+        if (exports[row:ExportRow].origin_module == module && exports[row:ExportRow].identity == head &&
+            exports[row:ExportRow].kind == symbol_export() && procedure_symbol_shape(exports[row:ExportRow].shape))
+            return first
+    };
+    return no_node()
 }
 
 func ordinary_value_family_width(nodes:const ExprNodes in N, links:const NameWork in L,
@@ -10796,9 +10821,11 @@ export func ordinary_value_family_rows(nodes:const ExprNodes in N, names:const N
     export_count:UInt64, module:UInt64, used:UInt64, revision:UInt64) -> UInt64
     where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner R, const owner E} {
     val rows <- 0:UInt64;
+    val method <- no_node();
     for (head in 0:UInt64 .. used) {
-        if (publishes_ordinary_value_family(names, links, views, routines, exports, export_count, module, head, used) && facts[head].kind != 0:UInt8) {
-            (rows <- rows + ordinary_value_family_width(nodes, links, facts, head, used, revision)):void
+        method <- published_value_methods(names, links, views, routines, exports, export_count, module, head, used);
+        if (method < used && facts[method].kind != 0:UInt8) {
+            (rows <- rows + ordinary_value_family_width(nodes, links, facts, method, used, revision)):void
         }
     };
     return rows
@@ -10807,12 +10834,12 @@ export func ordinary_value_family_rows(nodes:const ExprNodes in N, names:const N
 # A profile limit on any member leaves the family unpublished. The caller
 # then uses an existing specialized route or reports a located call limit.
 func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWork in L,
-    facts:const OperandFacts in F, module:UInt64, base:UInt64, head:UInt64, used:UInt64,
+    facts:const OperandFacts in F, module:UInt64, base:UInt64, head:UInt64, first_method:UInt64, used:UInt64,
     revision:UInt64, rows:ModuleInterfaces in I, start:UInt64) -> UInt64
     where {const owner N, const owner L, const owner F, owner I} {
     if (start >= rows.size) return start;
     val next <- start + 1:UInt64;
-    val method <- head;
+    val method <- first_method;
     val arity <- no_node();
     val kind <- 0:UInt8;
     val formal <- no_node();
@@ -10911,7 +10938,7 @@ func prepare_recipe_families(nodes:const ExprNodes in N, links:const NameWork in
         case rows[row:InterfaceRow].payload of {
             RecipeBodyFamilyCall { val origin <- module, val family <-, } |
                 origin == module && family < used && find_interface(rows, past, module, family) == (no_node()):InterfaceRow -> {
-                (past <- stage_ordinary_value_family(nodes, links, facts, module, base, family, used, revision, rows, past)):void
+                (past <- stage_ordinary_value_family(nodes, links, facts, module, base, family, family, used, revision, rows, past)):void
             };
             _ -> {}
         }
@@ -10926,10 +10953,12 @@ export func append_ordinary_value_families(nodes:const ExprNodes in N, names:con
     rows:ModuleInterfaces in I, start:UInt64) -> UInt64
     where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner R, const owner E, owner I} {
     val count <- start;
+    val method <- no_node();
     for (head in 0:UInt64 .. used) {
-        if (publishes_ordinary_value_family(names, links, views, routines, exports, export_count, module, head, used) && facts[head].kind != 0:UInt8 &&
+        method <- published_value_methods(names, links, views, routines, exports, export_count, module, head, used);
+        if (method < used && facts[method].kind != 0:UInt8 &&
             find_interface(rows, count, module, head) == (no_node()):InterfaceRow) {
-            (count <- stage_ordinary_value_family(nodes, links, facts, module, base, head, used, revision, rows, count)):void
+            (count <- stage_ordinary_value_family(nodes, links, facts, module, base, head, method, used, revision, rows, count)):void
         }
     };
     return count
