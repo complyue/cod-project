@@ -16,7 +16,8 @@ using "./ExpressionParser.cod" {
 using "./ParserInput.cod" {
     parse_symbol,
     ParseResult, punct_at, punct_pair_at, append_syntax_node, append_module_item, append_module, parse_identifier,
-    parse_module_name, parse_resource_name, reset_parse_result, expected_name, expected_type, expected_c_linkage,
+    parse_module_name, parse_resource_name, parenthesized_action_operator, reset_parse_result, expected_name, expected_type,
+    expected_c_linkage,
     closing_token, recover_syntax, recover_syntax_until, seed_lexical_reports, parse_type_parameters, parse_product_parameters,
     parse_named_type, append_type_item, starts_postpon,
 };
@@ -490,7 +491,11 @@ func parse_nominal_type(source:const SourceBytes in S, tokens:const Tokens in T,
         if (!c_linkage(source, tokens[result.next])) { result.diagnostic <- expected_c_linkage(); return; } else {};
         (result.next <- result.next + 1:UInt64):void;
     } else {};
-    if (!parse_module_name(source, tokens, nodes, result, past)) return;
+    if (!abstract && !native && parenthesized_action_operator(source, tokens, result.next, past)) {
+        if (!parse_resource_name(source, tokens, nodes, result, past)) return
+    } else {
+        if (!parse_module_name(source, tokens, nodes, result, past)) return
+    };
     val name <- result.root;
     val generic <- !native && punct_at(source, tokens, result.next, past) == LEFT_BRACKET;
     if (generic) {
@@ -863,6 +868,14 @@ func parse_enum(source:const SourceBytes in S, tokens:const Tokens in T,
     (result.diagnostic <- expected_enum_member()):void;
 }
 
+func data_definition_head(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64)
+    -> bool where {const owner S, const owner T} {
+    if (at + 1:UInt64 >= past || !data_word(source, tokens[at])) return false;
+    val kind <- tokens[at + 1:UInt64].kind;
+    return kind == identifier() || kind == quoted_text() ||
+        parenthesized_action_operator(source, tokens, at + 1:UInt64, past)
+}
+
 func parse_module_form(source:const SourceBytes in S, tokens:const Tokens in T,
                        nodes:ExprNodes in A, result:ParseResult in R, past:UInt64,
                        previous:UInt64, published:bool, defaulted:bool) -> void
@@ -874,7 +887,6 @@ func parse_module_form(source:const SourceBytes in S, tokens:const Tokens in T,
         return;
     } else {};
     val named_declaration <- at + 1:UInt64 < past && tokens[at + 1:UInt64].kind == identifier();
-    val marked_declaration <- at + 1:UInt64 < past && tokens[at + 1:UInt64].kind == quoted_text();
     if (reference_symbol_head(source, tokens, at, past)) {
         parse_reference_symbol(source, tokens, nodes, result, past);
         return;
@@ -891,8 +903,7 @@ func parse_module_form(source:const SourceBytes in S, tokens:const Tokens in T,
         parse_region_definition(source, tokens, nodes, result, past);
         return;
     };
-    if ((data_word(source, tokens[at]) && (named_declaration || marked_declaration)) ||
-        (type_word(source, tokens[at]) && named_declaration)) {
+    if (data_definition_head(source, tokens, at, past) || (type_word(source, tokens[at]) && named_declaration)) {
         parse_nominal_type(source, tokens, nodes, result, past);
         return;
     } else {};
@@ -921,7 +932,7 @@ func named_definition_head(source:const SourceBytes in S, tokens:const Tokens in
         value_symbol_head(source, tokens, at, past) ||
         ((func_word(source, tokens[at]) || proc_word(source, tokens[at])) &&
             !callable_local_head(source, tokens, at, past)) ||
-        (data_word(source, tokens[at]) && (next_kind == identifier() || next_kind == quoted_text())) ||
+        data_definition_head(source, tokens, at, past) ||
         ((type_word(source, tokens[at]) || array_word(source, tokens[at]) || enum_word(source, tokens[at])) && next_kind == identifier());
 }
 
@@ -1188,8 +1199,7 @@ func parse_module_item(source:const SourceBytes in S, tokens:const Tokens in T,
             punct_at(source, tokens, result.next - 1:UInt64, past) == RIGHT_BRACE &&
             (((enum_word(source, tokens[definition_start]) || region_word(source, tokens[definition_start])) &&
               tokens[definition_start + 1:UInt64].kind == identifier()) ||
-             (data_word(source, tokens[definition_start]) &&
-              (tokens[definition_start + 1:UInt64].kind == identifier() || tokens[definition_start + 1:UInt64].kind == quoted_text())));
+             data_definition_head(source, tokens, definition_start, past));
         val starts_marks <- result.next < past && default_word(source, tokens[result.next]) &&
             punct_at(source, tokens, result.next + 1:UInt64, past) == LEFT_BRACE;
         val synonym <- type_word(source, tokens[definition_start]) &&

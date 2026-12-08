@@ -84,8 +84,11 @@ inline bool augmented_transfer_token(std::string_view spelling) {
       std::string_view("+-*/%").find(spelling.back()) != std::string_view::npos;
 }
 
-inline bool symbolic_source_character(char value) {
-  return std::string_view("!$%&*+-./:<=>|").find(value) != std::string_view::npos;
+inline size_t operator_character_width(std::string_view source, size_t at) {
+  if (std::string_view("!$%&*+-./:<=>|").find(source[at]) != std::string_view::npos) return 1;
+  if (static_cast<unsigned char>(source[at]) == 0xc2 && at + 1 < source.size() &&
+      static_cast<unsigned char>(source[at + 1]) == 0xb7) return 2;
+  return 0;
 }
 
 inline std::vector<Token> tokenize(const std::shared_ptr<const IndexedSource> &revision,
@@ -201,8 +204,11 @@ inline std::vector<Token> tokenize(const std::shared_ptr<const IndexedSource> &r
       emit(multiline ? TokenKind::multiline_string : TokenKind::string, std::string(raw), offset);
       continue;
     }
-    if (symbolic_source_character(c)) {
-      do { ++cursor; } while (cursor < source.size() && symbolic_source_character(source[cursor]));
+    if (auto width = operator_character_width(source, cursor)) {
+      do {
+        cursor += width;
+        width = cursor < source.size() ? operator_character_width(source, cursor) : 0;
+      } while (width);
       const auto spelling = source.substr(offset, cursor - offset);
       if (spelling == "//")
         emit_error(offset, "'//' is reserved for fraction construction; use '#' for line comments");

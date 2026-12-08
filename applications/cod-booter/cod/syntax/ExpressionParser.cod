@@ -11,7 +11,7 @@ using "./ParserInput.cod" {
     exception_binder_width, expected_name, expected_type, parse_binding_name, parse_local_binding_name,
     parse_identifier, parse_named_type, punct_at, punct_pair_at, reset_parse_result, expected_c_linkage, closing_token,
     recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports, starts_postpon,
-    indexed_operator_close, parse_resource_name, range_delimiter, ellipsis_at,
+    indexed_operator_close, parse_resource_name, parenthesized_action_operator, range_delimiter, ellipsis_at,
     starts_mirrored_slice_pattern, parse_mirrored_slice_pattern, unsupported_case_pattern,
 };
 using "./CallableSyntax.cod" {
@@ -2284,6 +2284,11 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
     };
     val indexed_close <- indexed_operator_close(source, tokens, at, past);
     if (indexed_close != no_node() && punct_at(source, tokens, indexed_close + 1:UInt64, past) == LEFT_PAREN) {
+        parse_resource_name(source, tokens, nodes, result, past):void;
+        return
+    };
+    if (parenthesized_action_operator(source, tokens, at, past) &&
+        punct_at(source, tokens, at + 3:UInt64, past) == LEFT_PAREN) {
         parse_resource_name(source, tokens, nodes, result, past):void;
         return
     };

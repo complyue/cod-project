@@ -33,7 +33,7 @@ export func lexical_error(kind:UInt8) -> bool {
     return kind >= unsupported_byte() && kind != multiline_text() && kind != bottom_token()
 }
 
-# U+22A5 is a single token. Other non-ASCII bytes keep ordinary lexer recovery.
+# U+22A5 is a single token.
 export func bottom_spelling(source:const SourceBytes in S, first:UInt64, past:UInt64) -> bool
     where {const owner S} {
     return first <= past && past <= len(source) && past - first == 3:UInt64 &&
@@ -629,11 +629,20 @@ func quoted_text_end(source:const SourceBytes in S, first:UInt64, past:UInt64,
     return
 }
 
-func symbolic_source_byte(byte:UInt8) -> bool {
+func ascii_operator_byte(byte:UInt8) -> bool {
     # ! $ % & * + - . / : < = > |
     return byte == EXCLAMATION || (byte >= DOLLAR && byte <= AMPERSAND) || byte == ASTERISK ||
         byte == PLUS || (byte >= MINUS && byte <= SLASH) || byte == COLON ||
         (byte >= LESS_THAN && byte <= GREATER_THAN) || byte == PIPE
+}
+
+func operator_character_width(source:const SourceBytes in S, at:UInt64, past:UInt64) -> UInt64
+    where {const owner S} {
+    val byte <- source[at];
+    if (ascii_operator_byte(byte)) return 1:UInt64;
+    # U+00B7 MIDDLE DOT is one operator character with a two-byte spelling.
+    if (byte == 194:UInt8 && past - at >= 2:UInt64 && source[at + 1:UInt64] == 183:UInt8) return 2:UInt64;
+    return 0:UInt64
 }
 
 # The nonzero codes follow the order of ArithmeticOperation in ParserStorage.
@@ -648,10 +657,14 @@ export func eager_arithmetic_code(byte:UInt8) -> UInt8 {
 
 export func operator_past(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UInt64
     where {const owner S} {
-    if (first >= past || past > source.size || !symbolic_source_byte(source[first]))
-        return first;
-    for (at in first + 1:UInt64 .. past) {
-        if (!symbolic_source_byte(source[at])) return at
+    if (first >= past || past > source.size) return first;
+    val next <- first;
+    val width <- 0:UInt64;
+    for (unused in first .. past) {
+        if (next == past) return past;
+        width <- operator_character_width(source, next, past);
+        if (width == 0:UInt64) return next;
+        (next <- next + width):void
     };
     return past
 }
@@ -695,8 +708,8 @@ export func scan_token(source:const SourceBytes in S, first:UInt64,
         token.past <- start + 3:UInt64;
         return
     };
-    if (symbolic_source_byte(byte)) {
-        val end <- operator_past(source, start, past);
+    val end <- operator_past(source, start, past);
+    if (end != start) {
         token.past <- end;
         token.kind <- punctuation();
         if (end - start == 2:UInt64 && source[start + 1:UInt64] == byte) {

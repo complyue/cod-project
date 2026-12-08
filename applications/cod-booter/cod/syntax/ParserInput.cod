@@ -5,7 +5,7 @@ using "ASCII" ASCII {
 using "./Lexer.cod" {
     symbol_name, const_word, exception_word, identifier, in_word, lexical_error, not_word, own_word, owner_word, punctuation,
     reserved_lexical_binder, reserved_module_name, postpon_word, catch_word, eager_arithmetic_code,
-    val_word, ref_word, ptr_word, by_word,
+    val_word, ref_word, ptr_word, by_word, source_spelling_is,
 };
 using "./ParserStorage.cod" {
     AstRow, ExprNodes, ExprNode, ExprPayload, SourceSpan, NodeId, Tokens, len, no_node, syntax_first, syntax_past, parse_report_code,
@@ -209,7 +209,11 @@ enum TypeListRole:UInt8 { TypeArguments, TypeParameters, ProductParameters, }
 func parse_named_type_at(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
                           result:ParseResult in R, past:UInt64, depth:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
-    if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return false;
+    if (parenthesized_action_operator(source, tokens, result.next, past)) {
+        if (!parse_resource_name(source, tokens, nodes, result, past)) return false
+    } else {
+        if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return false
+    };
     if (punct_at(source, tokens, result.next, past) != LEFT_BRACKET) return true;
     if (depth == 1024:UInt64) {
         result.diagnostic <- 56:UInt8;
@@ -537,6 +541,19 @@ export func indexed_operator_close(source:const SourceBytes in S, tokens:const T
     return if (punct_at(source, tokens, close, past) == RIGHT_PAREN) { close } else { no_node() }
 }
 
+export func parenthesized_action_operator(source:const SourceBytes in S, tokens:const Tokens in T,
+    at:UInt64, past:UInt64) -> bool where {const owner S, const owner T} {
+    if (punct_at(source, tokens, at, past) != LEFT_PAREN ||
+        punct_at(source, tokens, at + 2:UInt64, past) != RIGHT_PAREN ||
+        tokens[at + 1:UInt64].kind != punctuation()) return false;
+    val first <- tokens[at + 1:UInt64].first;
+    val end <- tokens[at + 1:UInt64].past;
+    if (end - first == 2:UInt64) return source_spelling_is(source, first, end, "·");
+    if (end - first != 3:UInt64) return false;
+    return source_spelling_is(source, first, end, ">>=") || source_spelling_is(source, first, end, "<$>") ||
+        source_spelling_is(source, first, end, "<&>") || source_spelling_is(source, first, end, "<|>")
+}
+
 export func parse_resource_name(source:const SourceBytes in S, tokens:const Tokens in T,
                         nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
@@ -553,7 +570,8 @@ export func parse_resource_name(source:const SourceBytes in S, tokens:const Toke
     val operator <- at + 1:UInt64;
     val accepted <- eager_arithmetic_code(punct_at(source, tokens, operator, past)) != 0:UInt8 ||
         punct_pair_at(source, tokens, operator, past, PLUS, PLUS) ||
-        punct_pair_at(source, tokens, operator, past, LESS_THAN, MINUS);
+        punct_pair_at(source, tokens, operator, past, LESS_THAN, MINUS) ||
+        parenthesized_action_operator(source, tokens, at, past);
     if (!accepted || punct_at(source, tokens, at + 2:UInt64, past) != RIGHT_PAREN) {
         result.diagnostic <- expected_name();
         return false;
