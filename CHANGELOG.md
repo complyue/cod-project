@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Interpret each generic shipment calibration at its selected precision
+
+<a id="k-generic-calibration-types-20261208"></a>
+**K-GENERIC-CALIBRATION-TYPES-20261208.** A numeric assertion uses the generic manifest's completed type. The seed and checked booter emit each array from its completed values and retire the site-and-member array cache. Two instantiations that both return `array[Float64, SheetRow]` now read 16777216 and 16777217 when the written precision is respectively `Float32` and `Float64`. The equal-value case reads 1.0 twice. The linked manifest verifies both decimal and integer assertions, signed zero, branded indices and text across imports without requiring a literal identity outcome. Invalid range and index-axis uses preserve the previous object and generated C files. The 8 MiB self-build produces C providers identical to the seed’s. The linked successor replays the two precision orders, held-reference relay, import depth and mixed-width regional workloads. [Linked calibration](applications/cod-booter/workloads/generic-manifest/Report.cod) · [Revised static-owner contract](design/RegionalOwnership.md#static-literal-owner)
+
 ## 2026-12-08 — Leave static literal identity to the compiler
 
 <a id="h-static-literal-sharing-20261208"></a>

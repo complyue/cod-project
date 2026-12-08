@@ -21,7 +21,6 @@ using "./InitializationChecking.cod" publish_initialization_commands;
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish, concrete_type_word };
 using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
-using "./NativeCommands.cod" { generic_array_literal, array_literal_member };
 using "./../semantics/GenericBodyChecking.cod" GenericBodyOperation { ReturnGenericStaticArray, GenericStaticArrayElement, GenericStaticArrayText };
 using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, syntax_past };
 using "./../semantics/NameResolution.cod" { builtin_f32, builtin_f64 };
@@ -8234,12 +8233,10 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     _ -> { plan.diagnostic <- invalid_native_module(); return };
                 }
             };
-            ReturnGenericStaticArray { val module <-, val site <-, val count <-, val element <-,
-                val axis_module <-, val axis_identity <-, val axis_kind <-, } -> {
+            ReturnGenericStaticArray { val count <-, val element <-, } -> {
                 if (count > past - next) { plan.diagnostic <- invalid_native_module(); return };
                 packed <- if (element == builtin_u8()) { 1:UInt64 } else { 0:UInt64 };
-                command(code, plan, generic_array_literal(), returned_word(), module, site, count * 2:UInt64 + packed);
-                command(code, plan, array_literal_member(), element:UInt64, axis_kind:UInt64, axis_module, axis_identity);
+                command(code, plan, array_literal(), returned_word(), 0:UInt64, 0:UInt64, count * 2:UInt64 + packed);
                 for (entry in next .. next + count) {
                     case operations[entry] of {
                         GenericStaticArrayElement { val bits <-, } -> emit(code, plan, array_literal_element(), bits, 0:UInt64);
@@ -9782,8 +9779,7 @@ func lower_static_array(nodes:const ExprNodes in N, links:const NameWork in L, f
         return
     };
     val packed <- if (facts[at].array_scalar == scalar_u8()) { 1:UInt64 } else { 0:UInt64 };
-    command(code, plan, array_literal(), slot(at), syntax_first(nodes, used, at), syntax_past(nodes, used, at),
-        facts[at].value_bits * 2:UInt64 + packed);
+    command(code, plan, array_literal(), slot(at), 0:UInt64, 0:UInt64, facts[at].value_bits * 2:UInt64 + packed);
     if (syntax.single != no_node()) {
         lower_array_literal_element(nodes, facts, code, plan, syntax.single, at, revision);
         return

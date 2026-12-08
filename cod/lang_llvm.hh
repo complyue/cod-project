@@ -134,7 +134,6 @@ class LLVMEmission {
   std::map<std::pair<size_t, bool>, llvm::StructType *> regional_product_layouts_;
   std::map<std::pair<size_t, bool>, llvm::GlobalVariable *> dbmr_schemas_;
   std::map<const Expression *, llvm::GlobalVariable *> text_literals_;
-  std::map<std::pair<const Expression *, size_t>, llvm::GlobalVariable *> array_literals_;
   std::vector<llvm::Function *> methods_;
   struct DelayedDeferEntry {
     unsigned field;
@@ -1613,8 +1612,6 @@ class LLVMEmission {
     return literal->second;
   }
   llvm::GlobalVariable *static_array_literal(const Expression &expr, const Type &type) {
-    auto [literal, first] = array_literals_.try_emplace({&expr, type.identity});
-    if (!first) return literal->second;
     const auto elements = std::span(expr.children).subspan(expr.kind == Expression::Kind::index ? 1 : 0);
     const auto &element = program_->arrays.at(type.identity).element;
     std::vector<llvm::Constant *> contents;
@@ -1635,9 +1632,8 @@ class LLVMEmission {
     auto *header = llvm::ConstantStruct::get(array_header_,
         {integer(contents.size()), integer(array_prefix(element_layout))});
     auto *value = llvm::ConstantStruct::getAnon({header, payload});
-    literal->second = new llvm::GlobalVariable(module_, value->getType(), true, llvm::GlobalValue::PrivateLinkage,
-                                               value, "array.literal");
-    return literal->second;
+    return new llvm::GlobalVariable(module_, value->getType(), true, llvm::GlobalValue::PrivateLinkage,
+                                    value, "array.literal");
   }
   llvm::FunctionCallee runtime(const std::string &name, llvm::Type *result, std::vector<llvm::Type *> arguments) {
     return module_.getOrInsertFunction(name, llvm::FunctionType::get(result, arguments, false));
