@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 169 · Recorded: 2026-12-06 · Status: design draft with scoped confirmed requirements.
+Design revision: 170 · Recorded: 2026-12-08 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R170 revises [P-854](DesignAuthorityRegistry.md#p-854) for [objects in the static owner](#static-literal-owner). The compiler chooses literal identity and storage sharing. This supersedes r164’s site-and-type identity guarantee. The readonly image lifetime and the typed value of every literal continue. [User decision](../CHANGELOG.md#h-static-literal-sharing-20261208)
 
 R169 **continues** r168/[P-881](DesignAuthorityRegistry.md#p-881) in the [structural owner cast](#owner-root-binding-at-placement). The intrinsic can supply the collection’s required policy directly at placement in a named owner or the current full lexical owner. [User clarification](../CHANGELOG.md#h-noreuse-placement-cast-20261206)
 
@@ -326,7 +328,9 @@ A nullable edge can close a cycle by rebinding to a ready target. A finite cycle
 
 `in static` names the intrinsic readonly owner of program-image literals. A helper can return a readonly borrow of a string or array literal that remains live for the program image’s lifetime. A readonly owner formal may borrow it. This owner supplies no writable access, user allocation, reuser, spare operation or user cleanup.
 
-Within one running image, each written literal site has a stable target for each concrete literal type. Two calls evaluating that site at the same type select the same target. Separate literal sites have distinct targets even for equal contents, including empty literals. Importing a definition under another name, inlining it or emitting its body in another unit preserves its defining site. A readonly view or successful `:CString` refinement retains its selected target. A backend may share bytes if it preserves all observable [reference identities](RegionalAndLexicalStorageRefactor.md#reference-identity-and-the-is-operator). No host address or section layout is part of this contract.
+The compiler chooses the identities of objects in `static`. It may give literal results shared or separate storage across evaluations, written sites, generic substitutions, imports and concrete types. For two separately obtained literals the language prescribes no identity outcome from those facts. A legal `is` comparison observes the implementation’s selected targets. An already held reference can be forwarded with its ordinary owner, access and lifetime. Where `==` is defined, it follows the selected equality operation and reads the values according to their types. [Reference identity](RegionalAndLexicalStorageRefactor.md#reference-identity-and-the-is-operator)
+
+Literal results with the same payload layout may use one readonly image payload, even for incompatible CoD types, when its alignment, extent, initialized representation and any stored references serve every typed use. For example, a `Float32` array containing 1.0 and a `UInt32` array containing its binary32 bit pattern can share storage on a host with the same array layout. Each reference retains its declared element type and index domain. Sharing supplies neither a conversion nor an equality overload. The compiler can also emit each payload separately. [Generic calibration example](CollectionsAndBuiltinContainers.md#static-array-literals)
 
 A static borrow can outlive a lexical call. A field in a separately owned backed graph still requires a target in its own backing. For a manifest initialized from an image string, the selected [text transfer](Utf8Strings.md#storage-and-transfer-policies) can install or reuse destination-owned immutable text. A dynamic string or readonly DBMR view retains its actual owner. [Array literals](CollectionsAndBuiltinContainers.md#static-array-literals)
 

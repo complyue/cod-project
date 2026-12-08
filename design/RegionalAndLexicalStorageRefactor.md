@@ -1,8 +1,10 @@
 # Regional and lexical storage: reference-model refactoring
 
-Design revision: 64 · Recorded: 2026-12-07 · Status: one-ADT placement, scoped storage semantics, private regional and lexical backing growth and bounded retention of idle spans selected. Per-site reservation profiling is planned for production. Complete layout, encoding and backend integration remain under review.
+Design revision: 65 · Recorded: 2026-12-08 · Status: one-ADT placement, scoped storage semantics, private regional and lexical backing growth and bounded retention of idle spans selected. Per-site reservation profiling is planned for production. Complete layout, encoding and backend integration remain under review.
 
 ## Design authority
+
+R65 reconciles [reference identity](#reference-identity-and-the-is-operator) with the compiler’s choice of literal targets in [P-854](DesignAuthorityRegistry.md#p-854). R64 is **continued** for selected owner/locator observations and relocation. [User decision](../CHANGELOG.md#h-static-literal-sharing-20261208)
 
 R64 defines [lexical pointer-width selection](#selecting-the-width-of-a-lexical-owner) under [P-884](DesignAuthorityRegistry.md#p-884). R63 and [P-853](DesignAuthorityRegistry.md#p-853) are **continued** for actual-owner layout, the 32-bit fallback, mixed-width access and independent intrinsic region construction. [User decision](../CHANGELOG.md#h-compiler-option-defaults-20261207)
 
@@ -202,7 +204,7 @@ H-439 establishes one correctness criterion for references: each interpretation 
 
 CoD provides the intrinsic binary operators `is` and `is not`, returning independent val bool results. H-441 defines `a is not b` as the exact negation of `a is b`, equivalent to `!(a is b)` with the same once-only reference-preserving operand evaluation. Both are fixed reference operations; user payload-equality overloads do not redefine them. They use equality-operator precedence, above boolean conjunction/disjunction; chained identity expressions do not implicitly become pairwise comparisons. The two-word is not form is one comparison operation, not is applied to a negated payload. H-442 also admits unary not as the exact spelling synonym of !, with the same tight unary precedence and operation identity; [the unary contract](SymbolicDynamicScope.md#unary-logical-negation) governs. Thus not (a is b), !(a is b) and a is not b agree, while not a is b groups as (not a) is b. Ordinary value equality retains its own contract.
 
-For non-null references, `a is b` is true exactly when their selected actual owners and normalized target locators are equal. Access qualifiers, alternative views of that same target and the slot/representation carrying the reference do not change this result. Distinct targets do not become identical because their payloads, types, layouts or transient addresses match. A target locator preserves semantic subobject selection: an enclosing object and a distinct field/subobject cannot collapse merely because their native starting addresses coincide. Identity comparison grants no cast, type equivalence or stronger target/owner access.
+For non-null references, `a is b` is true exactly when their selected actual owners and normalized target locators are equal. Access qualifiers, alternative views of that same target and the slot/representation carrying the reference do not change this result. Distinct targets do not become identical because their payloads, types, layouts or transient addresses match. A target locator preserves semantic subobject selection: an enclosing object and a distinct field/subobject cannot collapse merely because their native starting addresses coincide. Identity comparison grants no cast, type equivalence or stronger target/owner access. The [static owner](RegionalOwnership.md#static-literal-owner) leaves the choice of targets for literals to the compiler. Source sites, generic arguments and nominal types therefore supply no portable sharing or separation test for those literals.
 
 ```text
 val a:u64 <- 7u64;

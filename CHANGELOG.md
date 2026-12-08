@@ -1,9 +1,16 @@
 # Changelog
 
-## 2026-12-08 — Interpret the shipment calibration at its selected precision
+## 2026-12-08 — Interpret each generic shipment calibration at its selected precision
 
 <a id="k-generic-calibration-types-20261208"></a>
-**K-GENERIC-CALIBRATION-TYPES-20261208.** The checked booter reads numeric assertions to the generic manifest's completed array element type. A written decimal and a written integer both yield 16777216 for `Float32` and 16777217 for `Float64`. Signed zero and the original array identity survive a source-preserving archive alias. The linked signed adjustments exercise dependent assertions at both integer widths. An out-of-range integer assertion, an inexact bare integer and an overflowing decimal assertion preserve the previous object and generated C files. [Linked calibration](applications/cod-booter/workloads/generic-manifest/Report.cod) · [Checked profile](applications/cod-booter/docs/ModuleGraph.md#returning-generic-manifest-arrays)
+**K-GENERIC-CALIBRATION-TYPES-20261208.** A numeric assertion uses the generic manifest's completed type. The seed and checked booter emit each array from its completed values and retire the site-and-member array cache. Two instantiations that both return `array[Float64, SheetRow]` now read 16777216 and 16777217 when the written precision is respectively `Float32` and `Float64`. The equal-value case reads 1.0 twice. The linked manifest verifies both decimal and integer assertions, signed zero, branded indices and text across imports without requiring a literal identity outcome. Invalid range and index-axis uses preserve the previous object and generated C files. [Linked calibration](applications/cod-booter/workloads/generic-manifest/Report.cod) · [Revised static-owner contract](design/RegionalOwnership.md#static-literal-owner)
+
+## 2026-12-08 — Leave static literal identity to the compiler
+
+<a id="h-static-literal-sharing-20261208"></a>
+**H-STATIC-LITERAL-SHARING-20261208.** The project user directed that “`static` owner 属下的对象身份规则留给编译器实现自由选择”. Literal results may share a single readonly payload across incompatible source types when its layout and contents serve both views. Each view keeps its own type and applicable `==`. This supersedes [P-854’s site-and-type identity guarantee](#h-static-array-literals-20261203). Readonly image lifetime, typed indexing, numeric assertions and ordinary owner/access checks continue. D-14r169→170, D-28r64→65, D-30r65→66, UTF-8 r9→10, module graph r116→117 and registry r1539→1540. [User decision](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) · [Superseded identity contract](https://github.com/complyue/cod-project/blob/b6b413d8563ca82aab6ceca19bd049fab01b3176/design/RegionalOwnership.md#static-literal-owner)
+
+The independent-precision workload at one defining site returns `array[Float64, SheetRow]` from `[16777217.0:P]`. Reading the two typed results must yield 16777216 for Float32 and 16777217 for Float64. The b6b413d8 seed emitted one constant and returned the former for both. The mainline manifest package owns the compiler correction and migration of literal identity checks to typed observations. [Acceptance](applications/cod-booter/docs/ModuleGraph.md#returning-generic-manifest-arrays)
 
 ## 2026-12-08 — Select the generic manifest by shipment type
 
