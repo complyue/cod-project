@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-08 — Compose library actions and ship the grammar as data
+
+<a id="h-library-actions-and-external-grammar-20261208"></a>
+**H-LIBRARY-ACTIONS-AND-EXTERNAL-GRAMMAR-20261208.** The project user chose library-authored composition and asked to restore “`cod.grammar` 外挂，且恢复其作为首个 HLVM 例子”. Freight and audit supply their operations and declared effects. The library defines the receiver types and call methods once. The compiler checks typed same-owner action fields and their invocation contracts. The booter must compile the written shipment, the CoD grammar builder and the production frontend. The installed frontend interprets the external DBMR with bundled `pcl.cod`. A prebuilt executor admits new combinations in its supported vocabulary and diagnoses incompatible required operations or typed links before execution. The physical cross-build encoding remains open. [User decision](codex://threads/01a2548d-a566-7213-a871-5221518fa9f2) · [Published prototype and compiler analysis](https://github.com/complyue/cod-project/blob/1eeb917d991304f9ee38fc79d17e4d57d8792c6e/applications/monad/protocol.md)
+
+[P-882](design/DesignAuthorityRegistry.md#p-882) supersedes the [native sidecar requirement](#h-action-sidecar-parser-owners-20261207) and [frontend-compiled grammar](#h-compiled-parser-grammar-20261207). [P-883](design/DesignAuthorityRegistry.md#p-883) retains the [middle dot and booter acceptance](#h-functional-composition-20261207) and supersedes the per-composition type and code generation requirement. The [shipment lifetime decision](#h-action-invocation-lifetimes-20261207) continues. The ordinary shipment matched 134 observations across both widths. Prebuilt readers ran later archive and recursive grammar data at both widths. The typed library and packaged parser remain implementation targets. Roadmap r69→70, parser WIP r8→9, D-18r137→138, D-10r316→317, registry r1536→1537.
+
 ## 2026-12-08 — Preserve static array identity in the generic manifest
 
 <a id="k-generic-manifest-arrays-20261208"></a>
