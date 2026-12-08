@@ -71,8 +71,8 @@ using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaces, find_interface, published_region_schema, published_region_root, sum_type, enum_type, constructor_type, generic_product_interface, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
     RecipeResultMode { ReferenceRecipe },
-    generic_callable_interface,
-    InterfacePayload { GenericCallable, RecipeFormal, RecipeResult, RecipeTypeParameter, ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, RecipeField, RecipeRequiredRoot }, ArrayReadCompletion { NoArrayRead }
+    generic_callable_interface, FamilyMembership { FixedMethods },
+    InterfacePayload { GenericCallable, RecipeFormal, RecipeResult, RecipeTypeParameter, ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, RecipeField, RecipeRequiredRoot }
 };
 
 export data ConstructorCaseFact =
@@ -1938,10 +1938,14 @@ func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes
                 selected[site:AstRow].shape != ordinary_callable_shape() ||
                 selected[site:AstRow].dependency_module != selected[site:AstRow].origin_module) return true;
             val header <- (find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity)):UInt64;
-            # The operand checker still requires the prepared call's result.
-            if (header >= published || interfaces[header:InterfaceRow].result_kind != sum_type() ||
-                (interfaces[header:InterfaceRow].array_read_completion == NoArrayRead &&
-                 (interfaces[header:InterfaceRow].native_function == no_node() || interfaces[header:InterfaceRow].has_here != 0:UInt8))) return true;
+            # The checked signature supplies the result type. Ordinary operand
+            # preparation still checks this call and its arguments.
+            if (header >= published || interfaces[header:InterfaceRow].interface_kind != callable_binding() ||
+                interfaces[header:InterfaceRow].membership != FixedMethods ||
+                interfaces[header:InterfaceRow].result_kind != sum_type() ||
+                interfaces[header:InterfaceRow].native_reception != 0:UInt8 ||
+                interfaces[header:InterfaceRow].owner_role != no_node() ||
+                interfaces[header:InterfaceRow].has_here != 0:UInt8) return true;
             type.defining_module <- interfaces[header:InterfaceRow].type_module;
             (type.identity <- interfaces[header:InterfaceRow].type_identity):void
         }

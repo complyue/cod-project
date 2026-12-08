@@ -12,7 +12,8 @@ export data TypeKey { category:TypeCategory, type_kind:UInt8, mode:UInt8, module
 export array TypeKeys[UInt64]:TypeKey;
 
 # Module zero has no source declarations. This key names the intrinsic array family.
-export func intrinsic_array_declaration() -> UInt64 { return no_node() }
+using "./../syntax/ParserStorage.cod" no_node as intrinsic_array_declaration;
+export intrinsic_array_declaration;
 
 export data GenericMethodKey { interface_row:UInt64, argument_first:UInt64, argument_past:UInt64, }
 export data GenericMethodEntry {

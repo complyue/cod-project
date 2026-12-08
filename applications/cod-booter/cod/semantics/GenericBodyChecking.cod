@@ -16,6 +16,7 @@ using "./GenericTypes.cod" {
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow, ModuleInterfaceRow, InterfaceCallableKind { CheckedProcedure },
     ModuleInterfaces, sum_type, generic_array_interface, generic_recipe_arity,
+    ArrayReadCompletion, ArrayReadCompletion { NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds },
     AggregateStorage { CoDBitsAggregate },
     RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes },
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe },
@@ -186,6 +187,8 @@ data BodyCursor {
     formals:UInt64,
     allocation:UInt64,
     may_use_incoming_policy:bool,
+    array_read_closed:bool,
+    array_read_bounds:bool,
     normal:bool,
     emit_operations:bool,
     operations:UInt64,
@@ -1267,6 +1270,7 @@ func read_body_family_call(rows:const ModuleInterfaces in I, imported:const Modu
     members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
     operations:GenericBodyOperations in P, result:BodyValue in R) -> bool
     where {const owner I, const owner J, const owner M, owner V, owner C, owner P, owner R} {
+    cursor.array_read_closed <- false;
     val site <- cursor.next;
     if (site >= cursor.past) return false;
     val module <- 0:UInt64;
@@ -1595,6 +1599,7 @@ func read_nested_call(rows:const ModuleInterfaces in I, imported:const ModuleInt
     type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C, dependencies:const GenericRecipeSites in D,
     operations:GenericBodyOperations in P, expected:NestedCallResult, result:BodyValue in R) -> bool
     where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner R} {
+    cursor.array_read_closed <- false;
     (cursor.may_use_incoming_policy <- true):void;
     val site <- cursor.next;
     val selected <- find_recipe_dependency(dependencies, cursor, site);
@@ -2279,6 +2284,7 @@ func read_body_arithmetic(rows:const ModuleInterfaces in I, type_interfaces:cons
     values:BodyValues in V, cursor:BodyCursor in C, managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P,
     input:BodyValue in T, output:GenericWord in R, operation:ArithmeticOperation, source_offset:UInt64) -> bool
     where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T, owner R} {
+    cursor.array_read_closed <- false;
     cursor.next <- cursor.next + 1:UInt64;
     ref left = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
     ref right = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
@@ -2703,6 +2709,8 @@ func finish_body_indexed_return(rows:const ModuleInterfaces in I, products:const
     };
     if (!read_body_index(rows, products, arrays, arguments, fields, values, cursor, input, array, typed, false) ||
         array.role != result.role || (array.readonly && !result.readonly)) return false;
+    cursor.array_read_closed <- cursor.array_read_closed && input.cast_offset == no_node();
+    cursor.array_read_bounds <- true;
     val member <- array.identity;
     if (arrays[member].element.mode == 4:UInt8 || arrays[member].element.category != result.category ||
         arrays[member].element.type_kind != result.type_kind ||
@@ -3007,6 +3015,7 @@ func finish_body_bounds_raise(rows:const ModuleInterfaces in I, type_interfaces:
     if (!read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, index) ||
         !read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, count))
         return false;
+    cursor.array_read_bounds <- true;
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size) return false;
         val name <- if (rows[row:InterfaceRow].defining_module == cursor.local_module) {
@@ -3602,6 +3611,17 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
         if (row >= cursor.past || (!cursor.normal &&
             !(case rows[row:InterfaceRow].payload of { RecipeBodyEnd -> true; _ -> false }))) return false;
         cursor.next <- row + 1:UInt64;
+        # Complete an exit summary for a checked indexed read and its guards.
+        # Other operations still use their ordinary preparation.
+        if (cursor.array_read_closed && !(case rows[row:InterfaceRow].payload of {
+            RecipeBodyEnd -> true;
+            RecipeBodyCompare -> true;
+            RecipeBodyPredicate -> true;
+            RecipeBodyWordLocal -> true;
+            RecipeBodyBoundsRaise -> true;
+            RecipeBodyIndexedReturn -> true;
+            _ -> false
+        })) { (cursor.array_read_closed <- false):void };
         case rows[row:InterfaceRow].payload of {
             RecipeBodyEnd -> { return true };
             RecipeBodyHereCall { val formal <-, val arguments <-, } -> {
@@ -3825,6 +3845,7 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
 export data GenericBodyPlan {
     allocation:UInt64,
     may_use_incoming_policy:bool,
+    array_read_completion:ArrayReadCompletion,
     first_operation:UInt64,
     past_operation:UInt64,
     formals:UInt64,
@@ -3876,7 +3897,8 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
     });
     ref cursor = make BodyCursor {
         published <- published; type_interfaces_count <- type_count; local_module <- local_module; first <- first; next <- body; past <- past; argument_first <- argument_first; arity <- arity; local_recipe <- local_recipe; values <- 0:UInt64; formals <- 0:UInt64; allocation <- no_node();
-        may_use_incoming_policy <- false; normal <- true; emit_operations <- plan.emit_operations; operations <- operation_start; slots <- 0:UInt64;
+        may_use_incoming_policy <- false; array_read_closed <- true; array_read_bounds <- false;
+        normal <- true; emit_operations <- plan.emit_operations; operations <- operation_start; slots <- 0:UInt64;
         storage_role <- no_node(); here_formal <- no_node(); dependency_first <- dependency_first; dependency_past <- dependency_past;
         function_form <- first != 0:UInt64 && (case rows[(first - 1:UInt64):InterfaceRow].payload of {
             GenericCallable { val function_form <-, } -> function_form;
@@ -4002,6 +4024,9 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
     plan.storage_role <- storage_role;
     plan.allocation <- cursor.allocation;
     plan.may_use_incoming_policy <- cursor.may_use_incoming_policy;
+    plan.array_read_completion <- if (cursor.array_read_closed) {
+        if (cursor.array_read_bounds) { ArrayReadMayFailBounds } else { CheckedArrayRead }
+    } else { NoArrayRead };
     plan.first_operation <- operation_start;
     plan.past_operation <- cursor.operations;
     plan.slots <- cursor.slots;

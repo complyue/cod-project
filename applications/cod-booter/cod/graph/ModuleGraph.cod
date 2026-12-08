@@ -2297,7 +2297,8 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
             available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
         });
         finish_text_predicates(nodes, names, work, views, facts, sites, used, revision);
-        finish_closed_source_functions(nodes, names, work, views, facts, demand, sites, cases, text_outcomes, interfaces, routine_exits, used, revision);
+        finish_closed_source_functions(nodes, names, work, views, facts, demand, sites, cases, text_outcomes, interfaces,
+            routine_exits, routines, used, revision);
         finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
         finish_formatting_procedures(nodes, names, work, views, facts, sites, demand, routine_exits, module, used, revision);
         if ((routines.size != 0:UInt64 || ambient_handles) &&
@@ -3033,7 +3034,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val needs_routine_contracts <- if (native) {
         required != no_node() || object_exit_exports(nodes, names, work, used, revision)
     } else {
-        first_imported_text != no_node() || formatter != no_node()
+        first_imported_text != no_node() || formatter != no_node() ||
+            (source_cases && object_exit_exports(nodes, names, work, used, revision))
     };
     ref routines = make ScopedRoutineContracts(if (needs_routine_contracts) { used } else { 0:UInt64 },
         make NoInterfacePayload {});
@@ -4048,7 +4050,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             inherited_claims_first <- no_node(); inherited_claims_past <- no_node();
             imported_arithmetic <- (no_node()):InterfaceRow;
             arithmetic_left_kind <- 0:UInt8; arithmetic_right_kind <- 0:UInt8; arithmetic_argument_kind <- 0:UInt8;
-            generic_operand <- NoGenericOperand; may_use_incoming_policy <- true;
+            generic_operand <- NoGenericOperand; may_use_incoming_policy <- true; generic_array_read <- NoArrayRead;
             allocation_owner <- no_node(); here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0:UInt8;
@@ -4119,7 +4121,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
                     claims_first <- 0:UInt64; claims_past <- 0:UInt64
                 };
                 body <- make GenericBodyPlan {
-                    allocation <- no_node(); may_use_incoming_policy <- true; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
+                    allocation <- no_node(); may_use_incoming_policy <- true; array_read_completion <- NoArrayRead; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
                     formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true; fitted_result <- false; has_here <- false
                 };
                 valid <- false

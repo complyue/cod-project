@@ -20,7 +20,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     RangeHeader, RangeLoop, AnnotatedBinding, Call, EmptyCall, NamedConstruction, BracedInitializer, ReserveStorage,
     InitializerTransfer, InitializerRebind, AugmentedTransfer,
     ProtectedBlock, CatchClause, CatchHandler, CatchBinding,
-    CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseFieldReceiver, CheckedTypeAssertion, TypeMembership,
+    CaseExpression, CaseArm, ConstructorCasePattern, IntegerCasePattern, ReferenceCasePattern, CaseFieldReceiver, CheckedTypeAssertion, TypeMembership,
     HereInvocation, HereSupply, HereReceiver, ContinueValue, BreakVoid, Formal, BindSymbolEffect, TypedIntegerLiteral
 };
 using "./DeclarationDemand.cod" { DeclarationDemands, published_local_family };
@@ -763,6 +763,7 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
             CaseExpression -> true;
             CaseArm -> true;
             ConstructorCasePattern -> true;
+            IntegerCasePattern -> true;
             ReferenceCasePattern -> facts[at].reception == borrowed_ref();
             CaseFieldReceiver -> true;
             Conditional -> true;
@@ -839,7 +840,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
     val sum_result <- false;
     for (definition in 0:UInt64 .. used) {
         sum_result <- facts[definition].kind == source_sum_target() && facts[definition].reception == borrowed_ref();
-        if ((executable || demand[definition].receipt_body) && names[definition].kind == callable_binding() &&
+        if ((executable || demand[definition].body) && names[definition].kind == callable_binding() &&
             (!executable || !names[definition].object_body_deferred) && names[definition].declaration == definition &&
             work[definition].next_method == no_node() &&
             inspect_callable(nodes, revision, used, definition, callable) == ModuleCallable &&
@@ -890,7 +891,8 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
             ordinary <- inspect_checked_invocation(nodes, work, revision, used, at, call) == OrdinaryInvocation;
             stops_before_entry <- ordinary &&
                 (!can_continue(sites, call.callee) || !can_continue(sites, call.arguments));
-            imported_effects <- checked_source_array_call(views, at) || checked_scalar_call(views, at);
+            imported_effects <- checked_source_array_call(views, at) || checked_scalar_call(views, at) ||
+                work[at].imported_array_read_completion != NoArrayRead;
             imported_text <- facts[at].text_method != no_node();
             intrinsic_kind <- operand_text_intrinsic(facts, at);
             text_operation <- imported_text || intrinsic_kind == (text_size_export():UInt64) ||
@@ -929,7 +931,9 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                 };
                 # This contract represents ordinary outward completion. Leave
                 # protected/contextual exits and opaque handoffs unavailable.
-                if (!completed_object_exit && ((entered && !text_operation && work[at].imported_callable_kind == CheckedProcedure &&
+                if (!completed_object_exit && ((!executable && entered && generic_call &&
+                     facts[at].generic_array_read == NoArrayRead) ||
+                    (entered && !text_operation && work[at].imported_callable_kind == CheckedProcedure &&
                      (case views[at] of { CheckedWorkspaceWriterCall -> false; _ -> true })) ||
                     (ordinary && checked_call && !text_operation && !imported_effects &&
                         (native_call ||
@@ -1157,10 +1161,11 @@ export func finish_closed_source_functions(nodes:const ExprNodes in N, names:con
     work:const NameWork in W, views:SuppliedViews in V, facts:const OperandFacts in F,
     demand:const DeclarationDemands in D, sites:const CompletionSites in X, cases:const ConstructorCaseFacts in C,
     text:const ScopedTextOutcomes in T, interfaces:const ModuleInterfaces in I,
-    routine_exits:ScopedRoutineExits in R, used:UInt64, revision:UInt64) -> void
+    routine_exits:ScopedRoutineExits in R, routines:ScopedRoutineContracts in P, used:UInt64, revision:UInt64) -> void
     where {const owner N, const owner B, const owner W, owner V, const owner F, const owner D, const owner X,
-        const owner C, const owner T, const owner I, owner R} {
-    if (used > 9223372036854775807:UInt64 || !has_closed_function_candidate(views, demand, used)) return;
+        const owner C, const owner T, const owner I, owner R, owner P} {
+    if (used > 9223372036854775807:UInt64 ||
+        (routines.size == 0:UInt64 && !has_closed_function_candidate(views, demand, used))) return;
     ref outcomes = make FunctionEffectRows(used, make FunctionEffects { available <- true; bounds <- false; numeric <- false; allocates <- false;
         text_storage <- false; text_allocation <- false; invalid_slice <- false; open_scoped_exit <- false });
     complete_function_effects(nodes, names, work, views, facts, demand, sites, cases, text, interfaces, 0:UInt64, outcomes, used, revision);
@@ -1171,6 +1176,13 @@ export func finish_closed_source_functions(nodes:const ExprNodes in N, names:con
         nonallocating <- available && !outcomes[at].allocates;
         if (demand[at].public_text_routine && demand[at].receipt_body) {
             publish_scoped_exit(outcomes[at], routine_exits, at)
+        };
+        if (at < routines.size && is_function(nodes, at) && nonallocating &&
+            !outcomes[at].open_scoped_exit && !outcomes[at].invalid_slice && !outcomes[at].text_allocation) {
+            (routines[at] <- make CheckedObjectCallExit {
+                out_of_memory <- false; invalid_slice <- false;
+                numeric_fault <- outcomes[at].numeric; bounds <- outcomes[at].bounds
+            }):void
         };
         if (prepared_product_writer(views, at) && nonallocating) {
             (views[at] <- make CheckedProductWriter {

@@ -1,7 +1,11 @@
 using "./NativeDeclarations.cod" attached_here_call;
 using "./GenericInterfaces.cod" { ManagedClaimLocation, find_managed_claim_location };
 using "./NameResolution.cod" fresh_policy_binding;
-using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_bool_word, interface_enum_word, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode };
+using "./../graph/ModuleExportStorage.cod" {
+    interface_u64_word as scalar_u64, interface_bool_word as scalar_bool, interface_enum_word,
+    interface_string_loan as string_kind, interface_independent_value as independent_value,
+    interface_reference_mode as borrowed_ref, interface_pointer_mode as nullable_ptr,
+};
 using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promise_call, match_promise_term,
     PromiseCheck { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner, PromiseWrongHere } };
 using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
@@ -321,6 +325,7 @@ export data OperandFact {
     scalar_backing:UInt8,
     generic_operand:GenericOperand,
     may_use_incoming_policy:bool,
+    generic_array_read:ArrayReadCompletion,
     owner_requirement:OwnerRequirement,
     passes_owner:UInt8,
     arithmetic_left_kind:UInt8,
@@ -943,14 +948,14 @@ export data ReturnRecovery {
 }
 
 export func void_result() -> UInt8 { return 1:UInt8; }
-export func scalar_u64() -> UInt8 { return interface_u64_word(); }
+export scalar_u64;
 export func exception_type() -> UInt8 { return 3:UInt8; }
 export func null_literal() -> UInt8 { return 4:UInt8; }
 export func never_result() -> UInt8 { return 5:UInt8; }
-export func scalar_bool() -> UInt8 { return interface_bool_word(); }
+export scalar_bool;
 func scalar_enum() -> UInt8 { return interface_enum_word(); }
 export func product_kind() -> UInt8 { return 8:UInt8; }
-export func string_kind() -> UInt8 { return interface_string_loan(); }
+export string_kind;
 func c_string_kind() -> UInt8 { return 10:UInt8; }
 export func scalar_u8() -> UInt8 { return 11:UInt8; }
 export func source_array_loan() -> UInt8 { return 12:UInt8 }
@@ -1061,10 +1066,10 @@ func widens_unsigned(actual:UInt8, expected:UInt8) -> bool {
     return rank != 0:UInt8 && rank < unsigned_rank(expected)
 }
 
-export func independent_value() -> UInt8 { return interface_independent_value() }
+export independent_value;
 export func local_place() -> UInt8 { return 2:UInt8; }
-export func borrowed_ref() -> UInt8 { return interface_reference_mode(); }
-export func nullable_ptr() -> UInt8 { return interface_pointer_mode(); }
+export borrowed_ref;
+export nullable_ptr;
 export func borrowed_reception(mode:UInt8) -> bool { return mode == borrowed_ref() || mode == nullable_ptr() }
 export func owning_exception() -> UInt8 { return 6:UInt8; }
 export func owning_region_argument() -> UInt8 { return 7:UInt8; }
@@ -5103,7 +5108,8 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             facts[operand].case_receipt == no_node() && facts[operand].reservation == no_node();
         if (checked_ref_argument(nodes, argument)) return unproved_owner();
         if (source_only) {
-            if (!(permits_scoped_loan && (slot_call || region_root || forwarded_record)) &&
+            # An indexed loan already names this argument's original typed place.
+            if (!(permits_scoped_loan && (slot_call || region_root || forwarded_record || indexed)) &&
                 !receipt_loan_signature(nodes, links, facts, definition, first, used, revision,
                     allow_writable_array, scoped_aggregate_call, mixed_aggregate_loan))
                 return unproved_owner()
@@ -6910,7 +6916,7 @@ func lend_imported_fresh_sum(names:const NameBindings in B, facts:OperandFacts i
 
 func scoped_imported_product_actual(names:const NameBindings in B, facts:const OperandFacts in F,
     cases:const ConstructorCaseFacts in C, at:UInt64, value:UInt64, argument:UInt64, writable:bool,
-    case_field_loan:bool, inline_product_loan:bool, inline_output:bool, checked_array_contract:bool,
+    case_field_loan:bool, inline_output:bool, checked_array_contract:bool,
     readonly_product:bool) -> bool where {const owner B, const owner F, const owner C} {
     if (uses_c_record_storage(facts, value)) return false;
     if (names[value].kind == local_binding()) {
@@ -6920,7 +6926,7 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
                 ConstructedProductReference { val owner_site <-, } ->
                     owner_site == facts[value].owner && (checked_array_contract || owner_site == names[at].scope);
                 # The checked fixed field loan already carries its actual owner.
-                StoredProductAlias { val formal <-, } -> formal != no_node() || (inline_product_loan && !writable);
+                StoredProductAlias { val formal <-, } -> formal != no_node() || !writable;
                 RegionalRootBorrow { val projection <-, } -> readonly_product && !writable && projection < declaration &&
                     facts[projection].owner == facts[value].owner && facts[value].reservation == no_node();
                 _ -> false
@@ -6930,7 +6936,8 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
         (case cases[value] of {
             IndexedAggregateLoan { val consumer <-, val write_access <- writable, } ->
                 consumer == argument && write_access == writable;
-            InlineProductField -> inline_output || (inline_product_loan && !writable);
+            # The checked projection carries the inline field and its base owner.
+            InlineProductField -> inline_output || !writable;
             RegionRootField { val owner_site <-, } ->
                 (checked_array_contract || (readonly_product && !writable)) && owner_site == facts[value].owner;
             CaseProductField -> case_field_loan && !writable && facts[value].target_readonly != 0:UInt8 &&
@@ -7058,11 +7065,6 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
          result_owner == no_node() && scalar_kind(returned_kind));
     val case_field_loan <- readonly_call || (source_only && links[at].imported_callable_kind == CheckedProcedure &&
         (case views[at] of { CheckedArrayCall -> true; _ -> false }));
-    val inline_product_loan <- source_only && (slot_call || (case views[at] of {
-        CheckedParserWriterCall { val inline_input <-, } -> inline_input;
-        CheckedWorkspaceWriterCall -> true;
-        _ -> false
-    }));
     val writes_inline_product <- source_only && (case views[at] of {
         ImportedProductLoanCall -> true;
         ImportedProductWriter -> true;
@@ -7256,7 +7258,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             };
             if (source_only && expected == source_product_loan() && value != argument && names[value].kind != formal_binding() &&
                 !scoped_imported_product_actual(names, facts, cases, at, value, argument,
-                    links[argument].imported_target_readonly == 0:UInt8, case_field_loan, inline_product_loan, inline_output,
+                    links[argument].imported_target_readonly == 0:UInt8, case_field_loan, inline_output,
                     slot_call || (!readonly_product && (links[argument].imported_regional_owner || links[argument].imported_storage_locator)),
                     readonly_product))
                 return unproved_owner();
@@ -7604,12 +7606,13 @@ func checked_product_parameter(contracts:const ModuleInterfaces in I, published:
         (product_types_checked || published_value_product(contracts, published, row))
 }
 
-func product_value_signature(contracts:const ModuleInterfaces in I, published:UInt64, header:UInt64)
+func aggregate_value_signature(contracts:const ModuleInterfaces in I, published:UInt64, header:UInt64)
     -> bool where {const owner I} {
     val view <- header:InterfaceRow;
     if (header >= published || contracts[view].interface_kind != callable_binding() ||
         contracts[view].entry_count >= published - header) return false;
     if (contracts[view].result_kind == independent_product_bits()) return true;
+    if (contracts[view].result_kind == sum_type() && contracts[view].native_reception == 0:UInt8) return true;
     for (row in header + 1:UInt64 .. header + 1:UInt64 + contracts[view].entry_count) {
         if (contracts[row:InterfaceRow].value_kind == prepared_product_argument()) return true
     };
@@ -7768,7 +7771,7 @@ func checked_fixed_loan_result(contracts:const ModuleInterfaces in I, published:
 }
 
 func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64,
-    header:UInt64, product_types_checked:bool) -> bool where {const owner I} {
+    header:UInt64, aggregate_types_checked:bool) -> bool where {const owner I} {
     if (header >= published || published > contracts.size) return false;
     val arity <- contracts[header:InterfaceRow].entry_count;
     val declared_result <- contracts[header:InterfaceRow].scalar_source_body ||
@@ -7782,9 +7785,13 @@ func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64
          !checked_static_result(contracts, header:InterfaceRow) && !checked_array_result_shape(contracts, header:InterfaceRow) &&
          ((result != sum_type() && result != record_type()) ||
           contracts[header:InterfaceRow].native_reception != borrowed_ref()) &&
+         (result != sum_type() || contracts[header:InterfaceRow].native_reception != 0:UInt8 ||
+          !has_nominal_identity(contracts[header:InterfaceRow]) ||
+          !(aggregate_types_checked || checked_aggregate_storage(contracts, published, contracts[header:InterfaceRow].type_module,
+              contracts[header:InterfaceRow].type_identity, sum_type()) == CoDBitsAggregate)) &&
          (result != scalar_enum() || !has_nominal_identity(contracts[header:InterfaceRow])) &&
          (result != independent_product_bits() || !has_nominal_identity(contracts[header:InterfaceRow]) ||
-          !(product_types_checked || published_value_product(contracts, published, header))) &&
+          !(aggregate_types_checked || published_value_product(contracts, published, header))) &&
          (!brand_type(result) || published_brand_backing(contracts, published, header:InterfaceRow, result) == 0:UInt8)) ||
         contracts[header:InterfaceRow].owner_count != 0:UInt64 || contracts[header:InterfaceRow].has_here != 0:UInt8 ||
         contracts[header:InterfaceRow].callable_kind == NoCallableKind) return false;
@@ -7799,7 +7806,7 @@ func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64
         contracts[header:InterfaceRow].native_reception == borrowed_ref() &&
         contracts[header:InterfaceRow].owner_role != static_text_owner()) return true;
     for (position in 0:UInt64 .. arity) {
-        if (!checked_source_parameter(contracts, published, first, position, product_types_checked)) return false
+        if (!checked_source_parameter(contracts, published, first, position, aggregate_types_checked)) return false
     };
     return true
 }
@@ -7950,7 +7957,7 @@ func checked_parameterized_scalar_past(contracts:const ModuleInterfaces in I, pu
     if (header >= published || published > contracts.size) return no_node();
     val arity <- contracts[header:InterfaceRow].entry_count;
     val result <- contracts[header:InterfaceRow].result_kind;
-    if (arity == 0:UInt64 || arity >= published - header || !contracts[header:InterfaceRow].scalar_source_body ||
+    if (arity >= published - header || !contracts[header:InterfaceRow].scalar_source_body ||
         contracts[header:InterfaceRow].interface_kind != callable_binding() || contracts[header:InterfaceRow].callable_kind != CheckedFunction ||
         contracts[header:InterfaceRow].membership != FixedMethods || contracts[header:InterfaceRow].native_function != no_node() ||
         (result != builtin_u64() && result != builtin_u8() && result != builtin_bool()) ||
@@ -8289,7 +8296,7 @@ func checked_workspace_writer_past(contracts:const ModuleInterfaces in I, publis
 }
 
 func checked_parser_writer_past(contracts:const ModuleInterfaces in I, published:UInt64,
-    header:UInt64, aggregate_loan:bool in S) -> UInt64 where {const owner I, owner S} {
+    header:UInt64) -> UInt64 where {const owner I} {
     if (header >= published || published > contracts.size) return no_node();
     val count <- contracts[header:InterfaceRow].entry_count;
     val owners <- contracts[header:InterfaceRow].owner_count;
@@ -8316,6 +8323,7 @@ func checked_parser_writer_past(contracts:const ModuleInterfaces in I, published
     val output_array <- (find_interface(contracts, published, contracts[output:InterfaceRow].type_module, contracts[output:InterfaceRow].type_identity)):UInt64;
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
     if (!read_published_array_index(contracts, published, output_array, index)) return no_node();
+    ref aggregate_loan = make bool { false };
     if (!checked_readonly_query_inputs(contracts, published, first, output, owners - 2:UInt64, aggregate_loan, true))
         return no_node();
     return past
@@ -9140,6 +9148,10 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             aggregate, cases, call.arguments, header_index + 1:UInt64, header_index + 1:UInt64 + loan_count,
             used, revision, false)) return operand_problem(report, at, invalid_operand_tree());
         remember_imported_call(links, contracts, at, header, false);
+        if (source_only && placement_loan) {
+            links[at].imported_array_read_completion <- contracts[header].array_read_completion;
+            (links[at].imported_numeric_fault <- contracts[header].source_numeric_fault):void
+        };
         if (placement_loan && (case contracts[header].payload of {
             CheckedTextReceiver -> true; CheckedLocalTextRoutine -> source_only; _ -> false
         })) {
@@ -9289,7 +9301,11 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (!bind_imported_call(nodes, links, contracts, interface_count, products, arrays, type_keys,
             at, header_index, call.arguments, used, revision, true, true))
             return operand_problem(report, at, wrong_argument_count());
+        if (!prepare_imported_aggregate_loans(nodes, names, selected, links, contracts, interface_count,
+            aggregate, cases, call.arguments, header_index + 1:UInt64, slot_past, used, revision, false))
+            return operand_problem(report, at, invalid_operand_tree());
         remember_imported_call(links, contracts, at, header, true);
+        links[at].imported_numeric_fault <- contracts[header].source_numeric_fault;
         if (contracts[header].result_kind == enum_type()) {
             links[at].imported_type_module <- contracts[header].type_module;
             (links[at].imported_type_identity <- contracts[header].type_identity):void
@@ -9464,7 +9480,8 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     val handles <- source_only && source_handle_call(contracts, interface_count, header_index);
     val array_read <- source_only && header != (no_node()):InterfaceRow && contracts[header].array_read_completion != NoArrayRead;
     if (source_only && header != (no_node()):InterfaceRow && contracts[header].scalar_source_body &&
-        (contracts[header].entry_count != 0:UInt64 || contracts[header].result_kind == builtin_bool())) {
+        (contracts[header].entry_count != 0:UInt64 || contracts[header].result_kind == builtin_bool() ||
+         contracts[header].source_numeric_fault)) {
         val scalar_past <- checked_parameterized_scalar_past(contracts, interface_count, header_index);
         if (obligation || scalar_past == no_node() || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
@@ -9666,8 +9683,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return true
     };
     if (source_only && header != (no_node()):InterfaceRow && contracts[header].source_writer == ParserWriter) {
-        ref parser_aggregate_loan = make bool { false };
-        val parser_past <- checked_parser_writer_past(contracts, interface_count, header_index, parser_aggregate_loan);
+        val parser_past <- checked_parser_writer_past(contracts, interface_count, header_index);
         if (obligation || parser_past == no_node() || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
@@ -9678,7 +9694,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         remember_imported_call(links, contracts, at, header, true);
         links[at].imported_array_read_completion <- contracts[header].array_read_completion;
         links[at].imported_numeric_fault <- contracts[header].source_numeric_fault;
-        (supplied[at] <- make CheckedParserWriterCall { inline_input <- parser_aggregate_loan }):void;
+        (supplied[at] <- make CheckedParserWriterCall {}):void;
         return true
     };
     if (array_read && contracts[header].callable_kind == CheckedProcedure) {
@@ -9769,13 +9785,13 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return operand_problem(report, at, unsupported_imported_call())
     };
     val source_here <- source_only && links[at].expects_here == 1:UInt8 && links[at].active != no_node();
-    val product_values <- product_value_signature(contracts, interface_count, header_index);
+    val aggregate_values <- aggregate_value_signature(contracts, interface_count, header_index);
     val bottom <- header != (no_node()):InterfaceRow && contracts[header].result_kind == never_result();
     val borrowed_result <- header != (no_node()):InterfaceRow &&
         borrowed_reception(contracts[header].native_reception);
     if (borrowed_result && !checked_fixed_loan_result(contracts, interface_count, header_index))
         return operand_problem(report, at, unsupported_imported_call());
-    if (source_only && (bottom || borrowed_result || product_values)) {
+    if (source_only && (bottom || borrowed_result || aggregate_values)) {
         if (!defining_view || !direct_source_using(nodes, selection, used, revision) ||
             !checked_source_call(contracts, interface_count, header_index, false) ||
             contracts[header].membership != FixedMethods ||
@@ -9786,7 +9802,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     };
     val needs_scalar_supply <- header != (no_node()):InterfaceRow && contracts[header].scalar_needs_count != 0:UInt64;
     if (source_only && !obligation && !handles && !array_read && !source_here && !bottom && !borrowed_result &&
-        !product_values && !needs_scalar_supply) return true;
+        !aggregate_values && !needs_scalar_supply) return true;
     if (header == (no_node()):InterfaceRow || contracts[header].interface_kind != callable_binding()) {
         if (obligation || !source_only) return operand_problem(report, at, unsupported_imported_call());
         return true
@@ -9848,7 +9864,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         links[at].imported_type_identity <- contracts[header].type_identity;
         if (scalar_reader) { (supplied[at] <- make CheckedArrayReaderCall {}):void }
     };
-    if ((obligation || source_here || bottom || (source_only && (borrowed_result || product_values)) ||
+    if ((obligation || source_here || bottom || (source_only && (borrowed_result || aggregate_values)) ||
         (array_read && !scalar_reader)) &&
         required == no_node()) { (required <- at):void };
     return true
@@ -10026,7 +10042,7 @@ func callable_interface_arity(nodes:const ExprNodes in N, links:const NameWork i
     } else {
         val nominal_value <- facts[definition].reception == independent_value() &&
             (kind == scalar_enum() || (brand_type(kind) && unsigned_rank(scalar_representation(facts, definition)) != 0:UInt8) ||
-             kind == independent_product_bits() || (!source_only && kind == independent_sum_bits()));
+             kind == independent_product_bits() || kind == independent_sum_bits());
         if (!native_scalar(kind) && kind != void_result() && kind != never_result() && !nominal_value) return no_node()
     };
     return interface_parameter_count(nodes, links, facts, first, used, revision, source_only,
@@ -10075,7 +10091,7 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
             if (kind == source_product_loan() ||
                 (kind == source_array_loan() && (!source_only || has_slot_array(facts, formal)))) return true;
             if (kind == source_sum_target()) return !source_only || allow_closed_member;
-            if (!source_only && kind == source_builder_loan()) return true;
+            if (kind == source_builder_loan()) return true;
             if (kind == product_kind()) {
                 val type <- facts[formal].identity;
                 return facts[formal].identity_module == 0:UInt64 && type < used &&
@@ -10240,7 +10256,9 @@ func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWor
                 }
             };
             contracts[row:InterfaceRow].value_kind <- kind;
-            if (kind == c_handle_type() || kind == array_type() || kind == record_type()) {
+            # A closed member row names the defining formal's type term.
+            if (!contracts[row:InterfaceRow].closed_member_parameter &&
+                (kind == c_handle_type() || kind == array_type() || kind == record_type())) {
                 if (facts[formal].identity == no_node()) return no_node();
                 publish_nominal_identity(facts, formal, module, contracts[row:InterfaceRow])
             };
@@ -10286,7 +10304,7 @@ export func append_array_slot_interfaces(nodes:const ExprNodes in N, names:const
     for (definition in 0:UInt64 .. used) {
         if (inspect_callable(nodes, revision, used, definition, callable) == ModuleCallable) {
             case views[definition] of {
-                CheckedArraySlotBody { val failures <-, } -> {
+                CheckedArraySlotBody { val failures <-, val numeric_fault <-, } -> {
                     if (publishes_ordinary_call(exports, export_count, module, definition, false)) {
                         kind <- facts[definition].kind;
                         result <- if (kind == void_result()) { builtin_void() }
@@ -10336,6 +10354,7 @@ export func append_array_slot_interfaces(nodes:const ExprNodes in N, names:const
                         contracts[count:InterfaceRow].array_slot_failures.out_of_memory <- failures.out_of_memory;
                         contracts[count:InterfaceRow].array_slot_failures.region_capacity <- failures.region_capacity;
                         contracts[count:InterfaceRow].array_slot_failures.invalid_capacity <- failures.invalid_capacity;
+                        contracts[count:InterfaceRow].source_numeric_fault <- numeric_fault;
                         contracts[count:InterfaceRow].array_slot_checked <- true;
                         for (row in 0:UInt64 .. export_count) {
                             if (ordinary_callable_export(exports, row, module, definition)) {
@@ -10650,7 +10669,7 @@ func callable_has_placement_signature(nodes:const ExprNodes in N, links:const Na
                 kind == generic_member_loan() ||
                 (kind == source_array_loan() && plain_array_signature && !array_slot_alias(facts, formal)) ||
                 kind == source_sum_target() || kind == source_handle_loan() ||
-                (semantic_loan && immutable_text_kind(kind)))));
+                (semantic_loan && (native_scalar(kind) || immutable_text_kind(kind) || kind == source_builder_loan())))));
         array_signature <- array_signature && (value_input ||
             (reception == borrowed_ref() && has_slot_array(facts, formal) && !array_slot_alias(facts, formal)));
         (formal <- links[formal].next):void
@@ -10968,12 +10987,14 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
     val selector_projection <- false;
     val ordinary <- false;
     val loan_result <- false;
+    val sum_value <- false;
     ref first = make UInt64 { no_node() };
     ref failure = make UInt64 { no_node() };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     for (at in 0:UInt64 .. used) {
         ordinary <- inspect_callable(nodes, revision, used, at, callable) == ModuleCallable &&
-            names[at].declaration == at && links[at].arithmetic_method == 0:UInt8 && links[at].first_promise == no_node();
+            names[at].declaration == at && links[at].arithmetic_method == 0:UInt8 && links[at].first_promise == no_node() &&
+            (!source_only || !(case views[at] of { CheckedArraySlotBody -> true; _ -> false }));
         readonly_product <- ordinary && callable.function_form && callable.body < used &&
             !names[at].template_body && links[at].next_method == no_node() && facts[at].kind == scalar_u64() &&
             facts[at].reception == independent_value() &&
@@ -10992,7 +11013,10 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
         selector_projection <- ordinary && callable_formals(nodes, revision, used, at, first) && first < used &&
             facts[first].selector_projection_call < used &&
             publishes_ordinary_call(exports, export_count, module_id, at, false);
-        checked_loan <- placement || readonly_product || (source_only && selector_projection);
+        sum_value <- source_only && facts[at].kind == independent_sum_bits() &&
+            facts[at].reception == independent_value() && needs_body_check(demand, at) &&
+            publishes_ordinary_call(exports, export_count, module_id, at, false);
+        checked_loan <- placement || readonly_product || (source_only && selector_projection) || sum_value;
         if (ordinary && checked_loan == checked_loans_only &&
             (checked_loan || selector_projection || !source_only || links[at].published_extent_function ||
              ((!product_only || links[at].value_product_signature) &&
@@ -11109,6 +11133,16 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                     if (source_only && at < routines.size && (case routines[at] of {
                         CheckedTextReceiver -> true; CheckedLocalTextRoutine -> true; _ -> false
                     })) { (contracts[count:InterfaceRow].payload <- routines[at]):void };
+                    if (source_only && at < routines.size) {
+                        case routines[at] of {
+                            CheckedObjectCallExit { val bounds <-, val numeric_fault <-, } -> {
+                                contracts[count:InterfaceRow].array_read_completion <-
+                                    if (bounds) { ArrayReadMayFailBounds } else { CheckedArrayRead };
+                                (contracts[count:InterfaceRow].source_numeric_fault <- numeric_fault):void
+                            };
+                            _ -> {}
+                        }
+                    };
                     (contracts[count:InterfaceRow].placement_signature <- true):void
                 };
                 if (readonly_product) {
@@ -11118,7 +11152,8 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                     };
                     (contracts[count:InterfaceRow].payload <- make CheckedReadonlyProductSignature {}):void
                 };
-                if (source_only && !checked_loan && !checked_source_call(contracts, past, count, links[at].value_product_signature)) {
+                if (source_only && (!checked_loan || sum_value) &&
+                    !checked_source_call(contracts, past, count, links[at].value_product_signature || sum_value)) {
                     operand_problem(report, at, unsupported_imported_call());
                     return no_node()
                 };
@@ -15581,6 +15616,7 @@ data GenericBodyContract {
     valid:bool,
     allocation_role:UInt64,
     may_use_incoming_policy:bool,
+    array_read_completion:ArrayReadCompletion,
     fields_first:UInt64,
     fields_past:UInt64,
 }
@@ -16695,6 +16731,7 @@ func apply_generic_allocations(nodes:const ExprNodes in N, links:const NameWork 
                     return operand_problem(report, site, unsupported_generic_type())
             };
             facts[site].may_use_incoming_policy <- bodies[body].may_use_incoming_policy;
+            facts[site].generic_array_read <- bodies[body].array_read_completion;
             role <- bodies[body].allocation_role;
             if (role != no_node()) {
                 actual <- prepared_generic_owner(work.owners, work.requests[call].owners_first,
@@ -17193,7 +17230,7 @@ func complete_generic_bodies(rows:const ModuleInterfaces in I, published:UInt64,
     val choice <- no_node();
     val valid <- false;
     ref plan = make GenericBodyPlan {
-        allocation <- no_node(); may_use_incoming_policy <- true; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
+        allocation <- no_node(); may_use_incoming_policy <- true; array_read_completion <- NoArrayRead; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
         formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node();
         emit_operations <- false; fitted_result <- false; has_here <- false
     };
@@ -17215,6 +17252,7 @@ func complete_generic_bodies(rows:const ModuleInterfaces in I, published:UInt64,
         contracts[site].valid <- valid;
         contracts[site].allocation_role <- plan.allocation;
         contracts[site].may_use_incoming_policy <- plan.may_use_incoming_policy;
+        contracts[site].array_read_completion <- plan.array_read_completion;
         contracts[site].fields_first <- fields_first;
         contracts[site].fields_past <- plan.fields_past;
         if (valid) { (fields_first <- plan.fields_past):void }
@@ -17231,6 +17269,7 @@ func finish_generic_calls(nodes:const ExprNodes in N, links:const NameWork in L,
     if (work.calls == 0:UInt64 && work.inherited_used == 0:UInt64) return true;
     ref bodies = make GenericBodyContracts(used, make GenericBodyContract {
         valid <- false; allocation_role <- no_node(); may_use_incoming_policy <- true;
+        array_read_completion <- NoArrayRead;
         fields_first <- 0:UInt64; fields_past <- 0:UInt64
     });
     ref selected = make GenericContractSelections(used, no_node());
@@ -17339,7 +17378,7 @@ proc finish_object_generic_calls(nodes:const ExprNodes in N, names:const NameBin
             claims_first <- 0:UInt64; claims_past <- 0:UInt64
         };
         body <- make GenericBodyPlan {
-            allocation <- no_node(); may_use_incoming_policy <- true; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
+            allocation <- no_node(); may_use_incoming_policy <- true; array_read_completion <- NoArrayRead; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
             formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true; fitted_result <- false; has_here <- false
         };
         valid <- false
@@ -17413,7 +17452,7 @@ func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:
     counts:GenericObjectCounts in P)
     -> void where {const owner I, const owner J, const owner L, const owner M, const owner Q, const owner S, const owner K, owner D, const owner G, owner P} {
     ref completed = make GenericBodyPlan {
-        allocation <- no_node(); may_use_incoming_policy <- true; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
+        allocation <- no_node(); may_use_incoming_policy <- true; array_read_completion <- NoArrayRead; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
         formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true; fitted_result <- false; has_here <- false
     };
     val request <- no_node();
@@ -22165,6 +22204,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].allocation_owner <- no_node();
         facts[at].generic_operand <- (NoGenericOperand:GenericOperand);
         facts[at].may_use_incoming_policy <- true;
+        facts[at].generic_array_read <- NoArrayRead;
         facts[at].here_owner <- no_node();
         facts[at].owner_chain <- no_node();
         facts[at].owner_requirement <- (NoOwnerRequirement:OwnerRequirement);
