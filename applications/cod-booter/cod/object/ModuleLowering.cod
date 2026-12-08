@@ -158,7 +158,8 @@ using "./../syntax/ParserStorage.cod" AssignmentSyntax {
 using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange };
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type,
-    host_process_exit_interface, host_working_directory_interface, runtime_actor_done_interface };
+    host_process_exit_interface, host_working_directory_interface, runtime_actor_done_interface,
+    InterfacePayload { ScalarIncomingNeed } };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./../semantics/ExceptionPayload.cod" CaughtFieldUses;
 using "./ExceptionObjectLayout.cod" {
@@ -202,7 +203,7 @@ using "./../semantics/CompletionChecking.cod" {
 };
 using "./ScopedObjectPlan.cod" {
     ScopedObjectSites, ScopedCaptures, ScopedObjectSite, ScopedCapture,
-    ScopedObjectOperation { NoScopedOperation, GuardedScopedCaptureUse, ScopedHandler, ScopedBehave, StartupProcedureInvocation, LexicalProcedure },
+    ScopedObjectOperation { NoScopedOperation, GuardedScopedCaptureUse, ScopedHandler, ScopedBehave, StartupProcedureInvocation, NamedProcedureCapture, NamedProcedureInvocation, LexicalProcedure },
     prepare_scoped_objects,
 };
 using "./../graph/ModuleExports.cod" {
@@ -9580,6 +9581,74 @@ func reference_cell(code:NativeCommands in C, plan:NativePlan in P, state:const 
     return cell
 }
 
+func scalar_capture_cell(interfaces:const ModuleInterfaces in I, code:NativeCommands in C,
+    plan:NativePlan in P, row:InterfaceRow) -> UInt64 where {const owner I, owner C, owner P} {
+    val cell <- new_slot(plan);
+    case interfaces[row].payload of {
+        ScalarIncomingNeed { val module <-, val identity <-, } -> {
+            command(code, plan, reference_symbol_address(), cell, module, identity, 0:UInt64);
+            return cell
+        };
+        _ -> {
+            plan.diagnostic <- invalid_native_module();
+            return no_node()
+        }
+    }
+}
+
+func snapshot_procedure_scalars(interfaces:const ModuleInterfaces in I, code:NativeCommands in C,
+    plan:NativePlan in P, family:InterfaceRow, snapshot:UInt64) -> void where {const owner I, owner C, owner P} {
+    val count <- interfaces[family].scalar_needs_count;
+    if (count == 0:UInt64) return;
+    val first <- interfaces[family].scalar_needs_first;
+    emit(code, plan, allocate_words(), snapshot, count);
+    val value <- new_slot(plan);
+    val cell <- no_node();
+    for (offset in 0:UInt64 .. count) {
+        cell <- scalar_capture_cell(interfaces, code, plan, (first + offset):InterfaceRow);
+        if (cell == no_node()) return;
+        emit(code, plan, load_target(), value, cell);
+        emit(code, plan, store_target(), descriptor_word(code, plan, snapshot, offset), value)
+    }
+}
+
+func install_procedure_scalars(interfaces:const ModuleInterfaces in I, code:NativeCommands in C,
+    plan:NativePlan in P, family:InterfaceRow, snapshot:UInt64) -> void where {const owner I, owner C, owner P} {
+    val first <- interfaces[family].scalar_needs_first;
+    val count <- interfaces[family].scalar_needs_count;
+    val cell <- no_node();
+    for (offset in 0:UInt64 .. count) {
+        cell <- scalar_capture_cell(interfaces, code, plan, (first + offset):InterfaceRow);
+        if (cell == no_node()) return;
+        emit(code, plan, store_target(), cell, descriptor_load(code, plan, snapshot, offset))
+    }
+}
+
+func invoke_selected_procedure(interfaces:const ModuleInterfaces in I, code:NativeCommands in C,
+    plan:NativePlan in P, state:LoweringState in R, installation:UInt64, at:UInt64, replay:bool, offset:UInt64)
+    -> void where {const owner I, owner C, owner P, owner R} {
+    val family <- no_node();
+    val method <- no_node();
+    case state.scoped[installation].operation of {
+        NamedProcedureCapture { val selected <- family, val entry <- method, } -> {
+            (family <- selected):void;
+            (method <- entry):void
+        };
+        _ -> { plan.diagnostic <- invalid_native_module(); return }
+    };
+    val target <- interfaces[method:InterfaceRow].native_function;
+    if (target == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val saved <- if (replay) { new_slot(plan) } else { no_node() };
+    if (replay) {
+        snapshot_procedure_scalars(interfaces, code, plan, family:InterfaceRow, saved);
+        install_procedure_scalars(interfaces, code, plan, family:InterfaceRow, slot(installation))
+    };
+    emit(code, plan, source_site(), call_site(), offset);
+    command(code, plan, invoke_function(), target, slot(at), call_category(), call_site());
+    if (replay) { install_procedure_scalars(interfaces, code, plan, family:InterfaceRow, saved) };
+    propagate_invocation_failure(code, plan, state, slot(at), no_node())
+}
+
 func establish_reference(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, group:UInt64, input:UInt64)
     -> void where {const owner N, const owner F, owner C, owner P, owner R} {
@@ -9848,6 +9917,15 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             ScopedBehave { val handler <-, val first <- first_argument, } -> {
                 lower_scoped_behave(nodes, names, links, interfaces, facts, sites, code, plan, state, at, handler, first);
+                return
+            };
+            NamedProcedureCapture { val family <-, } -> {
+                snapshot_procedure_scalars(interfaces, code, plan, family:InterfaceRow, slot(at));
+                return
+            };
+            NamedProcedureInvocation { val activation <-, val replay <-, } -> {
+                invoke_selected_procedure(interfaces, code, plan, state, activation, at, replay,
+                    syntax_first(nodes, state.syntax_used, at));
                 return
             };
             StartupProcedureInvocation { val module <-, val identity <-, } -> {

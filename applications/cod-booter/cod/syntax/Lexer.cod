@@ -141,6 +141,11 @@ export func behave_word(source:const SourceBytes in S, token:const Token in T) -
     return word_is(source, token, "behave")
 }
 
+export func perform_word(source:const SourceBytes in S, token:const Token in T) -> bool
+    where {const owner S, const owner T} {
+    return word_is(source, token, "perform")
+}
+
 export func throw_word(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
     return word_is(source, token, "throw")
@@ -240,7 +245,7 @@ export func reserved_value_name(source:const SourceBytes in S, token:const Token
         val_word(source, token) || const_word(source, token) || make_word(source, token) || return_word(source, token) ||
         throw_word(source, token) || try_word(source, token) || catch_word(source, token) || finally_word(source, token) ||
         defer_word(source, token) || if_word(source, token) || for_word(source, token) || case_word(source, token) ||
-        behave_word(source, token);
+        behave_word(source, token) || perform_word(source, token);
 }
 
 func numeric_type_word(source:const SourceBytes in S, token:const Token in T) -> bool

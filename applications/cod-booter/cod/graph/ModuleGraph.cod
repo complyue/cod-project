@@ -3,17 +3,17 @@ using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member, concrete_type_word, word_constant };
 using "./ModuleExportStorage.cod" { BackedLayout, enum_type, generic_callable_interface, scalar_need_interface, shallow_array_spare_interface, ordinary_value_family_interface, InterfacePayload { ScalarIncomingNeed } };
 using "./ModuleExports.cod" index_out_of_bounds_identity;
-using "./ModuleExports.cod" { generic_callable_export, niladic_u64_procedure_symbol_shape, procedure_symbol_shape };
+using "./ModuleExports.cod" { generic_callable_export, procedure_symbol_shape };
 using "./../object/NativeCommands.cod" { unresolved_startup_procedure, invoke_function, call_category, call_site };
 using "./../syntax/ParserStorage.cod" {
     inspect_scoped_procedure, ScopedProcedureSites, inspect_signature, SignatureSites, ResourceNature { ProcedureResource },
 };
 using "./ModuleExportStorage.cod" {
-    startup_procedure_interface, InterfaceCallableKind { CheckedProcedure },
+    startup_procedure_interface,
     InterfacePayload { StartupProcedureUse, StartupProcedureDefault, StartupProcedureOverride },
 };
-using "./../semantics/NativeDeclarations.cod" SuppliedView { StartupProcedureCall };
-using "./../semantics/OperandChecking.cod" scalar_u64;
+using "./../semantics/NativeDeclarations.cod" SuppliedView { StartupProcedureCall, NamedProcedureActivation };
+using "./../semantics/OperandChecking.cod" completed_procedure_method;
 using "./../semantics/NameResolution.cod" { generic_method_binding, procedure_symbol_binding };
 using "./../semantics/NameResolution.cod" { named_value_export, BundledPathModule { OtherPathModule, BundledPathOperations, BundledPathComponents } };
 using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families, bind_recipe_family_uses };
@@ -2771,13 +2771,17 @@ proc stage_startup_procedure_uses(source:const SourceBytes in S, lines:const Sou
                     rows[staged].name_first <- syntax_first(nodes, tree.used, name);
                     (rows[staged].name_past <- syntax_past(nodes, tree.used, name)):void
                 };
+                NamedProcedureActivation { val origin <- module, val identity <-, } -> {
+                    staged <- append_startup_procedure(rows, used, module);
+                    (rows[staged].payload <- make StartupProcedureOverride { module <- origin; identity <- identity }):void
+                };
                 _ -> {}
             };
             if (inspect_scoped_procedure(nodes, tree.revision, tree.used, at, handler)) {
                 (inspect_signature(nodes, tree.revision, tree.used, handler.head, header)):void;
                 staged <- append_startup_procedure(rows, used, module);
                 (rows[staged].payload <- make StartupProcedureOverride {
-                    identity <- names[header.name].declaration
+                    module <- module; identity <- names[header.name].declaration
                 }):void
             }
         }
@@ -2785,35 +2789,11 @@ proc stage_startup_procedure_uses(source:const SourceBytes in S, lines:const Sou
     return no_node()
 }
 
-func startup_contract_method(rows:const ModuleInterfaces in I, used:UInt64, module:UInt64, identity:UInt64,
-    shape:UInt8) -> UInt64 where {const owner I} {
-    val family <- find_interface(rows, used, module, identity):UInt64;
-    if (family >= used || rows[family:InterfaceRow].interface_kind != ordinary_value_family_interface() ||
-        rows[family:InterfaceRow].scalar_needs_count != 0:UInt64) return no_node();
-    val first <- family + 1:UInt64;
-    val past <- first + rows[family:InterfaceRow].entry_count;
-    val kind <- if (shape == niladic_u64_procedure_symbol_shape()) { scalar_u64() } else { void_result() };
-    val method <- first;
-    val selected <- no_node();
-    for (unused in first .. past) {
-        if (method < past) {
-            if (rows[method:InterfaceRow].entry_count == 0:UInt64 &&
-                rows[method:InterfaceRow].callable_kind == CheckedProcedure &&
-                rows[method:InterfaceRow].result_kind == kind && rows[method:InterfaceRow].native_reception == 0:UInt8) {
-                if (selected != no_node()) return no_node();
-                selected <- method
-            };
-            (method <- method + 1:UInt64 + rows[method:InterfaceRow].entry_count):void
-        }
-    };
-    if (method != past || selected == no_node() || !rows[selected:InterfaceRow].no_user_nominal_exit) return no_node();
-    return selected
-}
-
 proc stage_entry_procedure_defaults(selections:const CheckedSelections in E, selected_used:UInt64,
     imported:const ModuleInterfaces in I, interface_count:UInt64, home:UInt64,
     ref var rows:ModuleInterfaces in W, used:UInt64 in C)
     -> void where {const owner E, const owner I, owner W, owner C} {
+    val family <- no_node();
     val method <- no_node();
     val staged <- 0:InterfaceRow;
     for (at in 0:UInt64 .. selected_used) {
@@ -2821,7 +2801,10 @@ proc stage_entry_procedure_defaults(selections:const CheckedSelections in E, sel
             SelectedResource { val mode <-, val nature <-, val origin <- defining_module, val identity <-, val shape <-, } |
                 (mode == UseResource || mode == ImportResource) && nature == ProcedureResource &&
                 origin != 0:UInt64 && procedure_symbol_shape(shape) -> {
-                method <- startup_contract_method(imported, interface_count, origin, identity, shape);
+                family <- find_interface(imported, interface_count, origin, identity):UInt64;
+                method <- if (family < interface_count && imported[family:InterfaceRow].scalar_needs_count == 0:UInt64) {
+                    completed_procedure_method(imported, interface_count, family, shape)
+                } else { no_node() };
                 if (method < interface_count) {
                     staged <- append_startup_procedure(rows, used, home);
                     (rows[staged].payload <- make StartupProcedureDefault {
@@ -4766,8 +4749,8 @@ func resolved_startup_procedure(rows:const ModuleInterfaces in I, first:UInt64, 
     val selected <- no_node();
     for (at in first .. past) {
         case rows[at:InterfaceRow].payload of {
-            StartupProcedureOverride { val target <- identity, } |
-                rows[at:InterfaceRow].defining_module == module && target == identity -> { return no_node() };
+            StartupProcedureOverride { val origin <- module, val target <- identity, } |
+                origin == module && target == identity -> { return no_node() };
             StartupProcedureDefault { val origin <- module, val target <- identity, val ordinal <-, } |
                 origin == module && target == identity -> {
                 if (selected != no_node() && (case rows[selected:InterfaceRow].payload of {
