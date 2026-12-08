@@ -200,7 +200,6 @@ using "./../graph/ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header,
     CallableUseProofs, matches_source_call, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
     FamilyMembership { FixedMethods, PromiseOnly }, ScopedRoutineContracts,
-    MirroredSelectorConstraint,
     InterfacePayload { CallablePromise, OrdinaryValueFamily, MirroredSelectorFormal, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedObjectCallExit, CheckedTextWriter, CheckedReadonlyProductSignature, CheckedSelectorProjection },
     InterfaceCallableKind { NoCallableKind, CheckedFunction, CheckedProcedure },
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
@@ -11579,13 +11578,15 @@ func publish_mirrored_selector_formal(nodes:const ExprNodes in N, facts:const Op
     };
     if (!inspect_slice_case(nodes, revision, used, facts[formal].mirrored_slice, pattern)) return false;
     val endpoint <- if (pattern.start != no_node()) { (pattern.start) } else { (pattern.stop) };
-    ref shape = make MirroredSelectorConstraint {
+    ref coordinate = make OperatorOperand {
+        kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    if (slice_field_constraint(facts, endpoint)) { publish_slice_field_type(facts, endpoint, module, coordinate) };
+    rows[row].payload <- make MirroredSelectorFormal {
         supplied <- pattern.supplied; stop_inclusive <- pattern.stop_inclusive;
-        coordinate <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+        coordinate <- coordinate;
         step_kind <- if (slice_field_constraint(facts, pattern.step)) { (facts[pattern.step].kind) } else { 0:UInt8 }
     };
-    if (slice_field_constraint(facts, endpoint)) { publish_slice_field_type(facts, endpoint, module, shape.coordinate) };
-    rows[row].payload <- make MirroredSelectorFormal { constraint <- shape };
     return true
 }
 
@@ -19911,25 +19912,25 @@ func imported_selector_rank(nodes:const ExprNodes in N, facts:const OperandFacts
     val shape <- 0:UInt8;
     val literal <- no_node();
     return case formal.payload of {
-        MirroredSelectorFormal { val constraint <-, } -> {
+        MirroredSelectorFormal { val supplied <-, val stop_inclusive <-, val declared <- coordinate, val step_kind <-, } -> {
             if (facts[actual].kind != slice_value()) {
                 return if (selector_abstraction(facts[actual].kind)) { (UnrepresentedImport:ImportedValueRank) }
                     else { (InapplicableImport:ImportedValueRank) }
             };
-            coordinate <- constraint.coordinate.kind;
+            coordinate <- declared.kind;
             if (coordinate != 0:UInt8 && (coordinate != facts[actual].range_coordinate ||
-                (brand_type(coordinate) && (facts[actual].identity_module != constraint.coordinate.module ||
-                 facts[actual].identity != constraint.coordinate.identity))))
+                (brand_type(coordinate) && (facts[actual].identity_module != declared.module ||
+                 facts[actual].identity != declared.identity))))
                 return (InapplicableImport:ImportedValueRank);
             advance <- facts[actual].selector_advance;
-            if (constraint.step_kind != 0:UInt8 && advance != constraint.step_kind)
+            if (step_kind != 0:UInt8 && advance != step_kind)
                 return (InapplicableImport:ImportedValueRank);
             shape <- facts[actual].selector_endpoints + (if (advance == 0:UInt8) { 0:UInt8 } else { 4:UInt8 });
-            if (shape != constraint.supplied) return (InapplicableImport:ImportedValueRank);
+            if (shape != supplied) return (InapplicableImport:ImportedValueRank);
             literal <- ungrouped(nodes, revision, used, actual);
             if (literal >= used || facts[literal].selector_inclusion == 0:UInt8)
                 return (UnrepresentedImport:ImportedValueRank);
-            if ((facts[literal].selector_inclusion == 2:UInt8) != constraint.stop_inclusive)
+            if ((facts[literal].selector_inclusion == 2:UInt8) != stop_inclusive)
                 return (InapplicableImport:ImportedValueRank);
             ExactImport:ImportedValueRank
         };
@@ -19940,13 +19941,15 @@ func imported_selector_rank(nodes:const ExprNodes in N, facts:const OperandFacts
 func refines_imported_selector(narrow:const ModuleInterfaceRow in A, broad:const ModuleInterfaceRow in B)
     -> bool where {const owner A, const owner B} {
     return case broad.payload of {
-        MirroredSelectorFormal { val required <- constraint, } -> case narrow.payload of {
-            MirroredSelectorFormal { val actual <- constraint, } -> {
-                actual.supplied == required.supplied && actual.stop_inclusive == required.stop_inclusive &&
-                    (required.step_kind == 0:UInt8 || actual.step_kind == required.step_kind) &&
-                    (required.coordinate.kind == 0:UInt8 ||
-                        (actual.coordinate.kind == required.coordinate.kind && actual.coordinate.module == required.coordinate.module &&
-                         actual.coordinate.identity == required.coordinate.identity))
+        MirroredSelectorFormal { val supplied <-, val inclusive <- stop_inclusive,
+            val coordinate <-, val advance <- step_kind, } -> case narrow.payload of {
+            MirroredSelectorFormal { val narrow_supplied <- supplied, val narrow_inclusive <- stop_inclusive,
+                val narrow_coordinate <- coordinate, val narrow_advance <- step_kind, } -> {
+                narrow_supplied == supplied && narrow_inclusive == inclusive &&
+                    (advance == 0:UInt8 || narrow_advance == advance) &&
+                    (coordinate.kind == 0:UInt8 ||
+                        (narrow_coordinate.kind == coordinate.kind && narrow_coordinate.module == coordinate.module &&
+                         narrow_coordinate.identity == coordinate.identity))
             };
             _ -> false
         };
