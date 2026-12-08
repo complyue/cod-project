@@ -550,6 +550,8 @@ struct CheckedBinding {
   // Rebinding or an exposed binding slot can still require the native slot.
   bool native_reference_slot = false;
   bool array_selection_slot = false;
+  // A lexical slot holds the selected offset under a proved regional owner.
+  bool regional_record_slot = false;
 };
 
 enum class ResultMode { value, borrowed_ref, borrowed_ptr, borrowed_handle, owned_region, owned_exception };
@@ -581,6 +583,8 @@ struct CheckedInput {
   // The selected lexical record loan needs a locator in the caller's span.
   std::optional<size_t> lexical_record_owner = {};
   bool lexical_array_view = false;
+  // A live lexical offset slot uses this separately supplied owner.
+  std::optional<size_t> regional_slot_owner = {};
   bool operator==(const CheckedInput &) const = default;
 };
 struct CheckedFrame {
