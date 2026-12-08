@@ -426,17 +426,26 @@ func mirrored_arm_commands(facts:const OperandFacts in F, links:const NameWork i
 }
 
 export func object_command_capacity(plans:const ObjectAggregateSites in P, facts:const OperandFacts in F,
-    call_targets:const CallTargets in F, links:const NameWork in L,
+    call_targets:const CallTargets in F, links:const NameWork in L, interfaces:const ModuleInterfaces in I,
     sites:UInt64, generic_first:UInt64, generic_count:UInt64, ordinary:UInt64) -> UInt64
-    where {const owner P, const owner F, const owner L} {
+    where {const owner P, const owner F, const owner L, const owner I} {
     val commands <- ordinary;
     # Each additional arm repeats the argument passes and emits its tests.
     # Count them even in modules that need no ordinary aggregate plans.
     val site <- no_node();
+    val imported <- (no_node()):InterfaceRow;
+    val arity <- 0:UInt64;
     for (choice in 0:UInt64 .. call_targets.size) {
         site <- call_targets[choice].site;
         if (site < facts.size && choice >= facts[site].first_call_target && choice < facts[site].past_call_target) {
-            (commands <- add_commands(commands, mirrored_arm_commands(facts, links, call_targets[choice].formals))):void
+            imported <- call_targets[choice].imported;
+            if (imported == (no_node()):InterfaceRow) {
+                (commands <- add_commands(commands, mirrored_arm_commands(facts, links, call_targets[choice].formals))):void
+            } else {
+                arity <- interfaces[imported].entry_count;
+                if (arity > (no_node() - 4:UInt64) / 32:UInt64) return no_node();
+                (commands <- add_commands(commands, 4:UInt64 + 32:UInt64 * arity)):void
+            }
         }
     };
     val copy <- 0:UInt64;

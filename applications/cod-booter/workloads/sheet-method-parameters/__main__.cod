@@ -1,4 +1,8 @@
-using "./Index.cod" sheet_stride as read_stride;
+using "./Index.cod" {
+    sheet_stride as read_stride,
+    cell_code as classify_cell,
+    step_code as classify_step,
+};
 
 using "./Rows.cod" SheetRow;
 using "std:exceptions" NullPointerException;
@@ -9,32 +13,11 @@ func row_limit(rows:const Slice in S) -> UInt64 where {const owner S} of {
     (_) => 0:UInt64
 }
 
-func cell_range((..= val row:SheetRow), columns:Slice) -> UInt64 { 117:UInt64 }
-func cell_range(rows:Slice, (.. by val step:Int64)) -> UInt64 { 201:UInt64 }
-func cell_range((..= val row:SheetRow), (.. by val step:Int64)) -> UInt64 {
-    if (row == 17:SheetRow && step == -2:Int64) { 318:UInt64 } else { 0:UInt64 }
-}
-
-func cell_range(rows:Slice, columns:Slice) -> UInt64 { 0:UInt64 }
-
-func forwarded_cells(rows:Slice, columns:Slice) -> UInt64 { cell_range(rows, columns) }
+func forwarded_cells(rows:Slice, columns:Slice) -> UInt64 { classify_cell(rows, columns) }
 
 data StoredSelection <: Slice { revision:UInt64, }
 
-func step_class(s:const Slice in S) -> UInt64 throws NullPointerException where {const owner S} of {
-    ((..)) => 0:UInt64;
-    ((.. by val step:Int64)) => if (step == -2:Int64) { 1:UInt64 } else { 4:UInt64 };
-    ((.. by val step:UInt64)) => {
-        if (step == 9:UInt64) {
-            ptr absent:UInt64 = null in here;
-            return absent
-        };
-        2:UInt64
-    };
-    (_) => 3:UInt64
-}
-
-func forwarded_step(s:Slice) -> UInt64 throws NullPointerException { step_class(s) }
+func forwarded_step(s:Slice) -> UInt64 throws NullPointerException { classify_step(s) }
 
 func "C" report_sheet(value:UInt64) -> void;
 
@@ -43,7 +26,7 @@ report_sheet(if (read_stride(stride) == -2:Int64) { 2:UInt64 } else { 0:UInt64 }
 report_sheet(row_limit(..= 17:SheetRow));
 report_sheet(row_limit(..= 17:UInt64));
 report_sheet(row_limit(..));
-report_sheet(cell_range(..= 17:SheetRow, stride));
+report_sheet(classify_cell(..= 17:SheetRow, stride));
 
 report_sheet(forwarded_cells(..= 17:SheetRow, stride));
 report_sheet(forwarded_cells(..= 17:SheetRow, .. by 1:UInt64));

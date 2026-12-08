@@ -160,7 +160,7 @@ using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, Nonempty
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type,
     host_process_exit_interface, host_working_directory_interface, runtime_actor_done_interface,
-    InterfacePayload { IncomingSymbolNeed } };
+    OperatorOperand, InterfacePayload { IncomingSymbolNeed, MirroredSelectorFormal } };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./../semantics/ExceptionPayload.cod" CaughtFieldUses;
 using "./ExceptionObjectLayout.cod" {
@@ -1883,13 +1883,13 @@ func pass_prepared_operand(code:NativeCommands in C, plan:NativePlan in P, word:
     if (chain != no_node()) { emit(code, plan, pass_argument(), slot(chain), 0:UInt64); };
 }
 
-func invoke_selector_method(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
-    call:UInt64, first:UInt64, definition:UInt64, used:UInt64) -> void
+func invoke_selector_entry(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
+    call:UInt64, first:UInt64, entry:UInt64, used:UInt64) -> void
     where {const owner L, owner C, owner P} {
     val argument <- first;
     for (unused in 0:UInt64 .. used) {
         if (argument == no_node()) {
-            command(code, plan, invoke_function(), plan.function_base + definition, slot(call), call_category(), call_site());
+            command(code, plan, invoke_function(), entry, slot(call), call_category(), call_site());
             return
         };
         emit(code, plan, pass_argument(), slot(argument), 0:UInt64);
@@ -1910,10 +1910,10 @@ func invoke_selector_dispatch(links:const NameWork in L, facts:const OperandFact
     val joined <- new_block(plan);
     command(code, plan, branch_equal(), shape, bounded_range_value():UInt64, range_path, slice_path);
     position(code, plan, state, slice_path);
-    invoke_selector_method(links, code, plan, call, first, facts[call].selector_slice_callee, state.syntax_used);
+    invoke_selector_entry(links, code, plan, call, first, plan.function_base + facts[call].selector_slice_callee, state.syntax_used);
     finish_block(code, plan, state, joined);
     position(code, plan, state, range_path);
-    invoke_selector_method(links, code, plan, call, first, facts[call].call_definition, state.syntax_used);
+    invoke_selector_entry(links, code, plan, call, first, plan.function_base + facts[call].call_definition, state.syntax_used);
     finish_block(code, plan, state, joined);
     position(code, plan, state, joined);
 }
@@ -1927,7 +1927,7 @@ func invoke_slice_field_dispatch(links:const NameWork in L, facts:const OperandF
     val first <- facts[call].call_definition;
     val alternate <- facts[call].selector_slice_callee;
     if (alternate == no_node()) {
-        invoke_selector_method(links, code, plan, call, argument, first, state.syntax_used);
+        invoke_selector_entry(links, code, plan, call, argument, plan.function_base + first, state.syntax_used);
         return
     };
     val selector <- descriptor_load(code, plan, packet, 1:UInt64);
@@ -1956,10 +1956,10 @@ func invoke_slice_field_dispatch(links:const NameWork in L, facts:const OperandF
         command(code, plan, branch_equal(), nominal, facts[argument].identity, matched, next)
     };
     position(code, plan, state, matched);
-    invoke_selector_method(links, code, plan, call, argument, first, state.syntax_used);
+    invoke_selector_entry(links, code, plan, call, argument, plan.function_base + first, state.syntax_used);
     finish_block(code, plan, state, done);
     position(code, plan, state, next);
-    invoke_selector_method(links, code, plan, call, argument, alternate, state.syntax_used);
+    invoke_selector_entry(links, code, plan, call, argument, plan.function_base + alternate, state.syntax_used);
     finish_block(code, plan, state, done);
     position(code, plan, state, done)
 }
@@ -2452,7 +2452,7 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         invocation_argument_order(nodes, links, state.syntax_used, at));
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     if (facts[at].first_call_target < facts[at].past_call_target) {
-        invoke_mirrored_targets(nodes, links, facts, code, plan, state, at, first_argument);
+        invoke_mirrored_targets(nodes, links, interfaces, facts, code, plan, state, at, first_argument);
         propagate_invocation_failure(code, plan, state, slot(at), no_node());
         return
     };
@@ -3381,29 +3381,22 @@ func read_case_place(facts:const OperandFacts in F, code:NativeCommands in C, pl
     storage_operation(code, plan, load_target(), destination, slot(subject), facts[subject].reservation, site)
 }
 
-func test_mirrored_slice(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    state:LoweringState in R, subject:UInt64, pattern:const SliceCaseSites in I, matched:UInt64, next:UInt64) -> void
+func test_mirrored_shape(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, subject:UInt64, supplied:UInt8, inclusive:bool, coordinate:const OperatorOperand in I,
+    advance:UInt8, matched:UInt64, next:UInt64) -> void
     where {const owner F, owner C, owner P, owner R, const owner I} {
-    val abstract_subject <- selector_abstraction(facts[subject].kind);
-    val endpoint <- if (pattern.start != no_node()) { (pattern.start) } else { (pattern.stop) };
-    val coordinate <- if (endpoint != no_node() && facts[endpoint].kind != matched_slice_field()) {
-        endpoint
-    } else { no_node() };
-    val branded <- coordinate != no_node() && brand_type(facts[coordinate].kind);
-    val wildcard_advance <- pattern.supplied >= 4:UInt8 &&
-        (pattern.step == no_node() || facts[pattern.step].kind == matched_slice_field());
+    val abstract_subject <- selector_abstraction(facts[subject].kind) || facts[subject].kind == prepared_slice_product_argument();
+    val branded <- brand_type(coordinate.kind);
+    val wildcard_advance <- supplied >= 4:UInt8 && advance == 0:UInt8;
     val mask <- 65535:UInt64;
-    val expected <- (slice_value():UInt64) + (pattern.supplied % 4:UInt8):UInt64 * 256:UInt64;
+    val expected <- (slice_value():UInt64) + (supplied % 4:UInt8):UInt64 * 256:UInt64;
     if (!wildcard_advance) {
         mask <- mask + 16711680:UInt64;
-        if (pattern.step != no_node()) {
-            (expected <- expected + (facts[pattern.step].kind:UInt64) * 65536:UInt64):void
-        }
+        (expected <- expected + (advance:UInt64) * 65536:UInt64):void
     };
-    if (coordinate != no_node()) {
-        mask <- mask + 1099494850560:UInt64;
-        expected <- expected + (facts[coordinate].kind:UInt64) * 16777216:UInt64;
-        if (branded) { (expected <- expected + (facts[coordinate].scalar_backing:UInt64) * 4294967296:UInt64):void }
+    if (coordinate.kind != 0:UInt8) {
+        mask <- mask + 4278190080:UInt64;
+        (expected <- expected + (coordinate.kind:UInt64) * 16777216:UInt64):void
     };
     val shape <- if (abstract_subject) { descriptor_load(code, plan, slot(subject), 4:UInt64) } else { new_slot(plan) };
     if (!abstract_subject) { emit(code, plan, word_constant(), shape, selector_shape_word(facts, subject)) };
@@ -3425,21 +3418,35 @@ func test_mirrored_slice(facts:const OperandFacts in F, code:NativeCommands in C
         if (abstract_subject) {
             val check_identity <- new_block(plan);
             val module_word <- descriptor_load(code, plan, slot(subject), 5:UInt64);
-            command(code, plan, branch_equal(), module_word, selector_defining_module(facts, coordinate, state.module),
-                check_identity, next);
+            command(code, plan, branch_equal(), module_word, coordinate.module, check_identity, next);
             position(code, plan, state, check_identity);
             val check_inclusion <- new_block(plan);
             val identity_word <- descriptor_load(code, plan, slot(subject), 6:UInt64);
-            command(code, plan, branch_equal(), identity_word, facts[coordinate].identity, check_inclusion, next);
+            command(code, plan, branch_equal(), identity_word, coordinate.identity, check_inclusion, next);
             position(code, plan, state, check_inclusion)
-        } else { if (facts[subject].identity_module != facts[coordinate].identity_module ||
-                     facts[subject].identity != facts[coordinate].identity) {
+        } else { if (selector_defining_module(facts, subject, state.module) != coordinate.module ||
+                     facts[subject].identity != coordinate.identity) {
             finish_block(code, plan, state, next);
             return
         } }
     };
     val inclusion <- descriptor_load(code, plan, slot(subject), 2:UInt64);
-    command(code, plan, branch_equal(), inclusion, if (pattern.stop_inclusive) { 1:UInt64 } else { 0:UInt64 }, matched, next)
+    command(code, plan, branch_equal(), inclusion, if (inclusive) { 1:UInt64 } else { 0:UInt64 }, matched, next)
+}
+
+func test_mirrored_slice(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, subject:UInt64, pattern:const SliceCaseSites in I, matched:UInt64, next:UInt64) -> void
+    where {const owner F, owner C, owner P, owner R, const owner I} {
+    val endpoint <- if (pattern.start != no_node()) { (pattern.start) } else { (pattern.stop) };
+    ref coordinate = make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+    if (endpoint != no_node() && facts[endpoint].kind != matched_slice_field()) {
+        coordinate.kind <- facts[endpoint].kind;
+        coordinate.module <- selector_defining_module(facts, endpoint, state.module);
+        (coordinate.identity <- facts[endpoint].identity):void
+    };
+    val advance <- if (pattern.step == no_node() || facts[pattern.step].kind == matched_slice_field()) { 0:UInt8 }
+        else { (facts[pattern.step].kind) };
+    test_mirrored_shape(facts, code, plan, state, subject, pattern.supplied, pattern.stop_inclusive, coordinate, advance, matched, next)
 }
 
 func test_mirrored_formals(nodes:const ExprNodes in N, links:const NameWork in L,
@@ -3470,22 +3477,53 @@ func test_mirrored_formals(nodes:const ExprNodes in N, links:const NameWork in L
     (plan.diagnostic <- invalid_native_module()):void
 }
 
-func invoke_mirrored_targets(nodes:const ExprNodes in N, links:const NameWork in L,
+func test_imported_mirrored_formals(links:const NameWork in L, interfaces:const ModuleInterfaces in I,
     facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, method:InterfaceRow, first:UInt64, next:UInt64)
+    -> void where {const owner L, const owner I, const owner F, owner C, owner P, owner R} {
+    val argument <- first;
+    val matched <- no_node();
+    for (formal in method:UInt64 + 1:UInt64 .. method:UInt64 + 1:UInt64 + interfaces[method].entry_count) {
+        case interfaces[formal:InterfaceRow].payload of {
+            MirroredSelectorFormal { val supplied <-, val inclusive <- stop_inclusive,
+                val coordinate <-, val advance <- step_kind, } -> {
+                matched <- new_block(plan);
+                test_mirrored_shape(facts, code, plan, state, argument, supplied, inclusive, coordinate, advance, matched, next);
+                position(code, plan, state, matched)
+            };
+            _ -> {}
+        };
+        (argument <- links[argument].next):void
+    };
+    return
+}
+
+func invoke_mirrored_targets(nodes:const ExprNodes in N, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, call:UInt64, first:UInt64)
-    -> void where {const owner N, const owner L, const owner F, owner C, owner P, owner R} {
+    -> void where {const owner N, const owner L, const owner I, const owner F, owner C, owner P, owner R} {
     val joined <- new_block(plan);
     val next <- no_node();
+    val imported <- (no_node()):InterfaceRow;
+    val entry <- no_node();
     for (target in facts[call].first_call_target .. facts[call].past_call_target) {
         next <- new_block(plan);
-        test_mirrored_formals(nodes, links, facts, code, plan, state,
-            state.call_targets[target].formals, first, next);
+        imported <- state.call_targets[target].imported;
+        if (imported == (no_node()):InterfaceRow) {
+            test_mirrored_formals(nodes, links, facts, code, plan, state, state.call_targets[target].formals, first, next);
+            (entry <- plan.function_base + state.call_targets[target].method):void
+        } else {
+            test_imported_mirrored_formals(links, interfaces, facts, code, plan, state, imported, first, next);
+            (entry <- interfaces[imported].native_function):void
+        };
         if (plan.diagnostic != 0:UInt8) return;
-        invoke_selector_method(links, code, plan, call, first, state.call_targets[target].method, state.syntax_used);
+        invoke_selector_entry(links, code, plan, call, first, entry, state.syntax_used);
         finish_block(code, plan, state, joined);
         position(code, plan, state, next)
     };
-    invoke_selector_method(links, code, plan, call, first, facts[call].call_definition, state.syntax_used);
+    entry <- if (links[call].imported_function == no_node()) { plan.function_base + facts[call].call_definition }
+        else { (links[call].imported_function) };
+    invoke_selector_entry(links, code, plan, call, first, entry, state.syntax_used);
     finish_block(code, plan, state, joined);
     position(code, plan, state, joined)
 }
@@ -13007,7 +13045,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             return false
         }
     };
-    val ordinary_commands <- object_command_capacity(aggregates, facts, call_targets, links, object_sites,
+    val ordinary_commands <- object_command_capacity(aggregates, facts, call_targets, links, interfaces, object_sites,
         generic_first, operation_count, ordinary_capacity);
     if (dbmr.used > no_node() - ordinary_commands || dbmr.overhead > no_node() - ordinary_commands - dbmr.used) {
         plan.diagnostic <- native_command_capacity();
@@ -13101,7 +13139,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         make EntryProcedureDefault { module <- 0:UInt64; identity <- no_node(); method <- no_node() });
     for (at in 0:UInt64 .. procedure_defaults_used) { (default_specs[at] <- procedure_defaults[at]):void };
     ref targets = make CallTargets(call_targets.size, make CallTarget {
-        site <- no_node(); method <- no_node(); formals <- no_node(); specificity <- 0:UInt64
+        site <- no_node(); method <- no_node(); imported <- (no_node()):InterfaceRow; formals <- no_node(); specificity <- 0:UInt64
     });
     for (at in 0:UInt64 .. call_targets.size) { (targets[at] <- call_targets[at]):void };
     const ref state = make LoweringState {
