@@ -4656,6 +4656,47 @@ proc prepare_child_path(handle entry:PathOwner in A, handle importing:SourceRevi
     return 0:UInt8
 }
 
+proc record_child_failure(edges:DependencyEdges in F, edge:UInt64, index:ModuleIndex in G, id:VisitId,
+    compiled:CompilerStatus, failure:VisitFailure in R) -> UInt8 where {owner F, owner G, owner R} {
+    if (compiled == ScratchFailed) return 8:UInt8;
+    edges[edge].finding <- failure.finding;
+    if (compiled == DiagnosticsIncomplete) return dependency_diagnostics_incomplete();
+    if (failure.rejection != 6:UInt8 && failure.rejection != 9:UInt8 &&
+        failure.rejection != package_issue() && failure.rejection != dependency_proof_pending()) {
+        (failure.rejection <- if (compiled == FormUnsupported) { 16:UInt8 } else { 7:UInt8 }):void
+    };
+    if (!mark_failed_visit(index.visits, id, failure)) return 8:UInt8;
+    return failure.rejection
+}
+
+proc check_cached_child(strings:StringTable in G, index:ModuleIndex in G,
+    key:const KeyLookup in K, child:VisitId, failure:VisitFailure in R, edges:DependencyEdges in F, edge:UInt64)
+    -> UInt8 where {owner G, const owner K, owner R, owner F} {
+    if ((child:UInt64) >= index.visits.length) return 8:UInt8;
+    if (child == 0:VisitId && entry_target(strings.bytes, key.first, key.past)) return 22:UInt8;
+    if (visit_rejection(index.visits, child, failure)) {
+        edges[edge].finding <- failure.finding;
+        return failure.rejection
+    };
+    if (!visit_has_membership(index.visits, child)) return 6:UInt8;
+    return 0:UInt8
+}
+
+proc record_child_selection(edges:DependencyEdges in F, edge:UInt64, selected:SelectedExports in F,
+    strings:StringTable in G, index:ModuleIndex in G, child:VisitId, kind:ModulePathKind,
+    import_first:UInt64, import_past:UInt64) -> UInt8 where {owner F, owner G} {
+    const val site <- edges[edge].site:AstRow;
+    val module <- (child:UInt64) + 1:UInt64;
+    selected[site].dependency_module <- module;
+    if (kind == SourceRelative) {
+        ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+        if (!published_module_key(index.visits, index.visits.length, strings.used, module, key)) return 8:UInt8;
+        (selected[site].permits_private <- namespace_descendant(
+            strings.bytes, import_first, import_past, key.first, key.past)):void
+    };
+    return 0:UInt8
+}
+
 proc visit_child(handle entry:PathOwner in A,
                  handle importing:SourceRevision in S,
                  handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
@@ -4686,13 +4727,8 @@ proc visit_child(handle entry:PathOwner in A,
         val child_id <- match_key.id;
         ref child_failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         if (child_id != no_visit()) {
-            if ((child_id:UInt64) >= index.visits.length) return 8:UInt8;
-            if (child_id == 0:VisitId && entry_target(strings.bytes, match_key.first, match_key.past)) return 22:UInt8;
-            if (visit_rejection(index.visits, child_id, child_failure)) {
-                edges[edge].finding <- child_failure.finding;
-                return child_failure.rejection
-            };
-            if (!visit_has_membership(index.visits, child_id)) return 6:UInt8;
+            val cached <- check_cached_child(strings, index, match_key, child_id, child_failure, edges, edge);
+            if (cached != 0:UInt8) return cached
         } else {
             if (depth >= 128:UInt64) return 9:UInt8;
             handle child_path:Path = make handle Path() in owner_path;
@@ -4707,29 +4743,10 @@ proc visit_child(handle entry:PathOwner in A,
             val compiled <- visit_open_revision(child_source, entry, diagnostic,
                 purpose, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins, strings, index, packages, published, objects,
                 revision, child_id, match_key.first, match_key.past, depth, child_failure, target, run);
-            if (compiled != Complete) {
-                if (compiled == ScratchFailed) return 8:UInt8;
-                edges[edge].finding <- child_failure.finding;
-                if (compiled == DiagnosticsIncomplete) return dependency_diagnostics_incomplete();
-                if (child_failure.rejection != 6:UInt8 && child_failure.rejection != 9:UInt8 &&
-                    child_failure.rejection != package_issue() &&
-                    child_failure.rejection != dependency_proof_pending()) {
-                    (child_failure.rejection <- if (compiled == FormUnsupported) { 16:UInt8 } else { 7:UInt8 }):void
-                };
-                if (!mark_failed_visit(index.visits, child_id, child_failure)) return 8:UInt8;
-                return child_failure.rejection
-            };
+            if (compiled != Complete)
+                return record_child_failure(edges, edge, index, child_id, compiled, child_failure);
         };
-        const val site <- edges[edge].site:AstRow;
-        val module <- (child_id:UInt64) + 1:UInt64;
-        selected[site].dependency_module <- module;
-        if (kind == SourceRelative) {
-            ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
-            if (!published_module_key(index.visits, index.visits.length, strings.used, module, key)) return 8:UInt8;
-            (selected[site].permits_private <- namespace_descendant(
-                strings.bytes, import_first, import_past, key.first, key.past)):void
-        };
-        return 0:UInt8;
+        return record_child_selection(edges, edge, selected, strings, index, child_id, kind, import_first, import_past)
     } catch (error:const SourceOpenException) {
         return 7:UInt8;
     } catch (error:const PathStorageException) {
