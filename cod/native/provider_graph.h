@@ -74,9 +74,8 @@ static inline void cod_provider_graph_word(cod_provider_text *header, cod_provid
         view, field, view, view, view, offset32, offset64);
 }
 
-static inline void cod_provider_graph_edge(cod_provider_text *header, cod_provider_text *stubs, const char *view,
-                                           const char *field, const char *child, uint64_t offset32, uint64_t offset64,
-                                           bool nullable) {
+static inline void cod_provider_graph_select(cod_provider_text *header, cod_provider_text *stubs, const char *view,
+                                           const char *field, const char *child, uint64_t offset32, uint64_t offset64) {
     cod_provider_print(header, "%s %s_select_%s(%s loan);\n", child, view, field, view);
     cod_provider_print(stubs, "%s %s_select_%s(%s loan) {\n"
         "    const uint64_t width = %s_ptr_bits(loan);\n"
@@ -89,11 +88,31 @@ static inline void cod_provider_graph_edge(cod_provider_text *header, cod_provid
         "        offset = narrow;\n"
         "    } else {\n"
         "        memcpy(&offset, payload + %" PRIu64 ", sizeof(offset));\n"
-        "    }\n"
-        "    return (%s){NULL, %s, loan.owner, offset, loan.storage};\n"
-        "}\n",
-        child, view, field, view, view, view, child, offset32, offset64, child,
-        nullable ? "offset != 0" : "1");
+        "    }\n",
+        child, view, field, view, view, view, child, offset32, offset64);
+}
+
+static inline void cod_provider_graph_edge(cod_provider_text *header, cod_provider_text *stubs, const char *view,
+                                           const char *field, const char *child, uint64_t offset32, uint64_t offset64,
+                                           bool nullable) {
+    cod_provider_graph_select(header, stubs, view, field, child, offset32, offset64);
+    cod_provider_print(stubs, "    return (%s){NULL, %s, loan.owner, offset, loan.storage};\n}\n",
+        child, nullable ? "offset != 0" : "1");
+}
+
+static inline void cod_provider_graph_array_edge(cod_provider_text *header, cod_provider_text *stubs, const char *view,
+                                                 const char *field, const char *child,
+                                                 uint64_t offset32, uint64_t offset64) {
+    cod_provider_graph_select(header, stubs, view, field, child, offset32, offset64);
+    cod_provider_print(stubs, "    uint64_t words[2];\n"
+        "    if (!offset) return (%s){0};\n"
+        "    const void *array = cod_array_data(NULL, 1, loan.owner, offset, loan.storage, sizeof(words), _Alignof(uint64_t));\n"
+        "    if (!array) return (%s){0};\n"
+        "    memcpy(words, array, sizeof(words));\n"
+        "    if (words[1] != sizeof(words) || offset > UINT64_MAX - words[1]) return (%s){0};\n"
+        "    const %s result = {NULL, words[0], loan.owner, offset + words[1], loan.storage};\n"
+        "    return %s_data(result) ? result : (%s){0};\n}\n",
+        child, child, child, child, child, child);
 }
 
 static inline void cod_provider_graph_set_edge(cod_provider_text *header, cod_provider_text *stubs,

@@ -118,7 +118,7 @@ using "./../graph/ModuleExports.cod" {
     native_handle_export, record_export, array_export, nominal_exception_export, callable_export, enum_export, sum_export, ordinary_callable_shape,
     array_slot_callable_shape, named_value_family_shape,
     symbol_export, abstract_type_export, lexical_builder_export, scalar_type_export, aggregate_export_shape,
-    numeric_record_shape, graph_record_shape, graph_word_record_shape,
+    numeric_record_shape, graph_record_shape, graph_array_record_shape, graph_word_record_shape,
     niladic_void_procedure_symbol_shape, u64_symbol_shape, enum_symbol_shape, scalar_symbol_shape,
     CheckedSelections, CheckedSelection { SelectedResource }, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     checked_selection_site, project_public_import, same_selection_spelling,
@@ -271,8 +271,9 @@ export func reference_symbol_shape(nullable:bool, readonly:bool) -> UInt8 {
 func readonly_numeric_array() -> UInt8 { return 1:UInt8; }
 func numeric_record_array() -> UInt8 { return 2:UInt8; }
 func byte_array_shape() -> UInt8 { return 3:UInt8; }
+func word_array_shape() -> UInt8 { return 4:UInt8; }
 func numeric_array_shape(shape:UInt8) -> bool {
-    return shape == readonly_numeric_array() || shape == byte_array_shape()
+    return shape == readonly_numeric_array() || shape == byte_array_shape() || shape == word_array_shape()
 }
 func scalar_exception() -> UInt8 { return 1:UInt8; }
 
@@ -534,39 +535,58 @@ func graph_word_record(nodes:const ExprNodes in N, names:const NameBindings in B
     return false
 }
 
-export func native_graph_record(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
-    marker:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner E} {
+func native_graph_shape(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    marker:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner E} {
     if (names[marker].kind != record_type()) {
-        return imported_kind(names, selected, marker) == record_export() &&
-            selected[names[marker].declaration:AstRow].shape == graph_record_shape()
+        if (imported_kind(names, selected, marker) != record_export()) return 0:UInt8;
+        val export_shape <- selected[names[marker].declaration:AstRow].shape;
+        return if (export_shape == graph_record_shape() || export_shape == graph_array_record_shape()) { export_shape } else { 0:UInt8 }
     };
     ref shape = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
     };
     if (inspect_declaration(nodes, revision, used, names[marker].declaration, shape) != NominalRecord ||
-        shape.parent_type != no_node() || shape.entries == no_node()) return false;
+        shape.parent_type != no_node() || shape.entries == no_node()) return 0:UInt8;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
     val field <- shape.entries;
-    val has_link <- false;
+    val result <- 0:UInt8;
+    val target <- no_node();
     for (unused in 0:UInt64 .. used) {
-        if (field == no_node()) return has_link;
+        if (field == no_node()) return result;
         if (inspect_sequence_entry(nodes, revision, used, field, entry) != FormalSequence ||
             inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
             formal_raw_target(nodes, revision, used, field) ||
-            inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding) return false;
+            inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding) return 0:UInt8;
         if (formal.mode == ReferenceFormal || formal.mode == PointerFormal) {
-            if (!graph_word_record(nodes, names, selected, binding.target_type, used, revision)) return false;
-            (has_link <- true):void
+            target <- binding.target_type;
+            if (formal.mode == ReferenceFormal &&
+                native_array_shape(nodes, names, selected, target, used, revision) == word_array_shape()) {
+                (result <- graph_array_record_shape()):void
+            } else {
+                if (!graph_word_record(nodes, names, selected, target, used, revision)) return 0:UInt8;
+                if (result == 0:UInt8) { (result <- graph_record_shape()):void }
+            }
         } else { if ((formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) ||
-            names[binding.target_type].kind != builtin_u64()) { return false } };
+            names[binding.target_type].kind != builtin_u64()) { return 0:UInt8 } };
         field <- entry.previous
     };
-    return false
+    return 0:UInt8
+}
+
+export func native_graph_record(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    marker:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner E} {
+    return native_graph_shape(nodes, names, selected, marker, used, revision) == graph_record_shape()
+}
+
+func native_graph_loan(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    marker:UInt64, readonly:bool, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner E} {
+    val shape <- native_graph_shape(nodes, names, selected, marker, used, revision);
+    return shape == graph_record_shape() || (readonly && shape == graph_array_record_shape())
 }
 
 func array_shape(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
@@ -580,20 +600,24 @@ func array_shape(nodes:const ExprNodes in N, names:const NameBindings in B, sele
          selected_brand_kind(names, selected, declaration.index_type) != numeric_brand_type())) return 0:UInt8;
     val element <- declaration.value_type;
     if (names[element].kind == builtin_u8()) return byte_array_shape();
+    if (names[declaration.index_type].kind == builtin_u64() && names[element].kind == builtin_u64())
+        return word_array_shape();
     if (numeric_native(names[element].kind)) return readonly_numeric_array();
     if (native_record_view(nodes, names, selected, element, used, revision)) return numeric_record_array();
     return 0:UInt8;
 }
 
+func native_array_shape(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    marker:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner E} {
+    val target <- names[marker].declaration;
+    if (names[marker].kind == array_type()) return array_shape(nodes, names, selected, target, used, revision);
+    if (imported_kind(names, selected, marker) == array_export()) return selected[target:AstRow].shape;
+    return 0:UInt8
+}
+
 func native_array_view(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                        at:UInt64, readonly:bool, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner E} {
-    val target <- names[at].declaration;
-    val shape <- 0:UInt8;
-    if (names[at].kind == array_type()) {
-        (shape <- array_shape(nodes, names, selected, target, used, revision)):void;
-    } else {
-        if (imported_kind(names, selected, at) == array_export()) { (shape <- selected[target:AstRow].shape):void; } else {};
-    };
+    val shape <- native_array_shape(nodes, names, selected, at, used, revision);
     return shape == numeric_record_array() || (readonly && numeric_array_shape(shape));
 }
 
@@ -696,7 +720,7 @@ func check_native_argument(nodes:const ExprNodes in N, names:const NameBindings 
         } else {};
         val writable_bytes <- !readonly && !here && !intrinsic &&
             native_writable_byte_array(nodes, names, selected, declared_type, used, revision);
-        val graph_record <- here && !intrinsic && native_graph_record(nodes, names, selected, declared_type, used, revision);
+        val graph_record <- here && !intrinsic && native_graph_loan(nodes, names, selected, declared_type, readonly, used, revision);
         if (direction != c_operation() || (!readonly && !writable_bytes && !graph_record) || !const_role ||
             (!byte_loan && !native_array_view(nodes, names, selected, declared_type, true, used, revision) &&
              !native_record_view(nodes, names, selected, declared_type, used, revision) && !graph_record)) {
@@ -861,7 +885,7 @@ func check_c_arguments(nodes:const ExprNodes in N, names:const NameBindings in B
             names[binding.target_type].kind == builtin_u8();
         if (here && parameter != first && (formal.mode != ReferenceFormal ||
             (!byte_loan && !native_array_view(nodes, names, selected, binding.target_type, true, used, revision) &&
-            !native_graph_record(nodes, names, selected, binding.target_type, used, revision)))) {
+            !native_graph_loan(nodes, names, selected, binding.target_type, binding.readonly, used, revision)))) {
             reject_declaration(report, parameter, invalid_native_callback());
             return
         };
@@ -1161,7 +1185,7 @@ func describe_parameter(nodes:const ExprNodes in N, names:const NameBindings in 
         row.owner_role <- role;
         row.target_readonly <- if (binding.readonly || (mode == HandleFormal && provider && const_role)) { 1:UInt8 } else { 0:UInt8 };
         if (provider && mode == ReferenceFormal && row.value_kind == record_type() &&
-            native_graph_record(nodes, names, selected, marker, used, revision)) {
+            native_graph_loan(nodes, names, selected, marker, binding.readonly, used, revision)) {
             (row.regional_owner_required <- true):void
         };
         (row.owner_readonly <- if (const_role) { 1:UInt8 } else { 0:UInt8 }):void;
@@ -9955,8 +9979,10 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
             exports[at:ExportRow].kind <- record_export();
             val record_storage <- facts[target].storage;
             if (record_storage == UnprovedAggregate) return false;
-            (exports[at:ExportRow].shape <- if (record_storage == NonBitsAggregate &&
-                native_graph_record(nodes, names, selected, name, used, revision)) { graph_record_shape() }
+            val graph_shape <- if (record_storage == NonBitsAggregate) {
+                native_graph_shape(nodes, names, selected, name, used, revision)
+            } else { 0:UInt8 };
+            (exports[at:ExportRow].shape <- if (graph_shape != 0:UInt8) { graph_shape }
             else { if (record_storage == CoDBitsAggregate && graph_word_record(nodes, names, selected, name, used, revision)) {
                 graph_word_record_shape()
             } else { aggregate_export_shape(record_storage, record_storage == CLayoutBitsRecord &&

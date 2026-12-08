@@ -123,14 +123,18 @@ inline cod_provider_view emit_c_view(const CheckedProgram &program, const Type &
   const cod_provider_view view{element.kind == Type::product ? nullptr : provider_scalar(element), read_only,
                                type.kind != Type::array};
   std::vector<cod_provider_field> fields;
+  const auto stem = "cod_native_" + name;
+  const auto suffix = std::to_string(index);
+  const auto row_name = stem + "_row" + suffix;
+  const auto view_name = stem + "_view" + suffix;
   cod_provider_row row{};
   if (!view.scalar) {
     for (const auto &field : program.schemas.at(element.identity).fields)
       fields.push_back({provider_scalar(field.type), field.source->name.c_str(), false});
     const auto &layout = layouts.at(element.identity);
-    row = {fields.data(), layout.offsets.data(), fields.size(), layout.size, layout.alignment};
+    row = {fields.data(), layout.offsets.data(), fields.size(), layout.size, layout.alignment, row_name.c_str()};
   }
-  cod_provider_write_view(&header, &stubs, name.c_str(), index, view, &row, outbound);
+  cod_provider_write_view(&header, &stubs, name.c_str(), index, view, &row, outbound ? view_name.c_str() : nullptr);
   return view;
 }
 
@@ -151,7 +155,7 @@ inline std::vector<NativeGraphChild> emit_c_graph_children(const CheckedProgram 
   for (const auto &input : operation.inputs) {
     if (!input.graph_record) continue;
     for (const auto &field : program.schemas.at(input.type.identity).fields) {
-      if (!field.stores_target()) continue;
+      if (!field.stores_target() || field.type.kind != Type::product) continue;
       auto child = std::ranges::find(children, field.type.identity, &NativeGraphChild::record);
       if (child == children.end()) {
         children.push_back({field.type.identity});
@@ -187,6 +191,12 @@ inline void emit_c_graph_view(const CheckedProgram &program, size_t record, cons
                               writable && !readonly_field(field));
     } else {
       const auto child = name + "_field" + std::to_string(i);
+      if (field.type.kind == Type::array) {
+        cod_provider_outbound_view(&header, &stubs, child.c_str(), provider_scalar(Type::uint64), true);
+        cod_provider_graph_array_edge(&header, &stubs, name.c_str(), spelling, child.c_str(),
+                                      narrow.offsets[i], wide.offsets[i]);
+        continue;
+      }
       const auto &[child_narrow, child_wide] = layouts.at(field.type.identity);
       const bool writable_child = writable && !field.readonly_target();
       const auto found = std::ranges::find(children, field.type.identity, &NativeGraphChild::record);
