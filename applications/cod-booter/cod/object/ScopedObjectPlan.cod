@@ -20,7 +20,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CompletionChecking.cod" { CompletionSites, skipped_operand };
 using "./NativeCommands.cod" slot;
-using "./../semantics/NativeDeclarations.cod" { SuppliedViews, SuppliedView { StartupProcedureCall, NamedProcedureActivation, NamedProcedureCall } };
+using "./../semantics/NativeDeclarations.cod" { SuppliedViews, SuppliedView { StartupProcedureCall, IncomingProcedureCall, NamedProcedureActivation, NamedProcedureCall } };
 
 export data ScopedObjectOperation
     = NoScopedOperation {}
@@ -31,7 +31,8 @@ export data ScopedObjectOperation
       }
     | ScopedBehave { handler:UInt64, first_argument:UInt64, }
     | StartupProcedureInvocation { module:UInt64, identity:UInt64, }
-    | NamedProcedureCapture { family:UInt64, method:UInt64, }
+    | IncomingProcedureInvocation { module:UInt64, identity:UInt64, replay:bool, }
+    | NamedProcedureCapture { module:UInt64, identity:UInt64, family:UInt64, method:UInt64, }
     | NamedProcedureInvocation { activation:UInt64, replay:bool, }
     | LexicalProcedure { parent:UInt64, arity:UInt64, };
 
@@ -193,8 +194,19 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
                     if (sites[site].registration != no_node()) return site;
                     (rows[site].operation <- make StartupProcedureInvocation { module <- module; identity <- identity }):void
                 };
-                NamedProcedureActivation { val family <-, val method <-, } -> {
-                    (rows[site].operation <- make NamedProcedureCapture { family <- family; method <- method }):void
+                IncomingProcedureCall { val module <-, val identity <-, val replay <-, } -> {
+                    (rows[site].operation <- make IncomingProcedureInvocation {
+                        module <- module; identity <- identity; replay <- replay
+                    }):void
+                };
+                NamedProcedureActivation { val module <-, val identity <-, val family <-, val method <-, } -> {
+                    scope <- names[site].scope;
+                    if (scope >= used) return site;
+                    rows[site].next_restore <- rows[scope].first_restore;
+                    rows[scope].first_restore <- site;
+                    (rows[site].operation <- make NamedProcedureCapture {
+                        module <- module; identity <- identity; family <- family; method <- method
+                    }):void
                 };
                 NamedProcedureCall { val activation <-, val replay <-, } -> {
                     (rows[site].operation <- make NamedProcedureInvocation { activation <- activation; replay <- replay }):void

@@ -100,7 +100,7 @@ export func named_region_interface() -> UInt8 { return 51:UInt8 }
 export func named_value_family_interface() -> UInt8 { return 52:UInt8 }
 export func ordinary_value_family_interface() -> UInt8 { return 53:UInt8 }
 export func shallow_array_spare_interface() -> UInt8 { return 54:UInt8 }
-export func scalar_need_interface() -> UInt8 { return 55:UInt8 }
+export func symbol_need_interface() -> UInt8 { return 55:UInt8 }
 export func generic_abstract_interface() -> UInt8 { return 56:UInt8 }
 export func startup_procedure_interface() -> UInt8 { return 57:UInt8 }
 
@@ -178,7 +178,7 @@ export data OperatorOperand {
 export data InterfacePayload =
     NoInterfacePayload {} |
     ExtensibleTextFamily {} |
-    ScalarIncomingNeed { module:UInt64, identity:UInt64, command_default:bool, } |
+    IncomingSymbolNeed { module:UInt64, identity:UInt64, procedure_symbol:bool, command_default:bool, } |
     CheckedTextReceiver {
         symbol_module:UInt64, symbol_identity:UInt64, receiver_module:UInt64, receiver_identity:UInt64,
         out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool,
@@ -212,7 +212,8 @@ export data InterfacePayload =
     OrdinaryValueFamily { first_promise:UInt64, } |
     StartupProcedureUse { module:UInt64, identity:UInt64, line:UInt64, column:UInt64, } |
     StartupProcedureDefault { module:UInt64, identity:UInt64, ordinal:UInt64, } |
-    StartupProcedureOverride { module:UInt64, identity:UInt64, } |
+    StartupProcedureOverride { module:UInt64, identity:UInt64, local_body:bool, } |
+    IncomingProcedureUse { module:UInt64, identity:UInt64, line:UInt64, column:UInt64, } |
     GenericCallable {
         parameters:UInt64, constructor_of:UInt64, function_form:bool, field_initialization:bool,
         method_exit:GenericMethodExit, source_bytes:UInt64, dependency_sites:UInt64, next_method:UInt64, first_promise:UInt64,
@@ -379,8 +380,8 @@ export data ModuleInterfaceRow {
     storage_locator:bool,
     placement_signature:bool,
     no_user_nominal_exit:bool,
-    scalar_needs_first:UInt64,
-    scalar_needs_count:UInt64,
+    symbol_needs_first:UInt64,
+    symbol_needs_count:UInt64,
 }
 export type InterfaceRow =: UInt64
 export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -> bool where {const owner I} {
@@ -493,8 +494,8 @@ export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:
     row.storage_locator <- false;
     row.placement_signature <- false;
     row.no_user_nominal_exit <- false;
-    row.scalar_needs_first <- 0:UInt64;
-    row.scalar_needs_count <- 0:UInt64;
+    row.symbol_needs_first <- 0:UInt64;
+    row.symbol_needs_count <- 0:UInt64;
     return;
 }
 
@@ -544,7 +545,7 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- (NoArrayRead:ArrayReadCompletion); source_numeric_fault <- false; source_writer <- (NoSourceWriter:SourceWriter); object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
-        scalar_needs_first <- 0:UInt64; scalar_needs_count <- 0:UInt64;
+        symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -572,7 +573,7 @@ export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publi
         object_view <- view;
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
-        scalar_needs_first <- 0:UInt64; scalar_needs_count <- 0:UInt64;
+        symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Let imported reports use the caller's tariff
+
+<a id="k-booter-imported-tariff-20261208"></a>
+**K-BOOTER-IMPORTED-TARIFF-20261208.** The same imported report can read the caller's saved and current quote through ordinary procedure calls. Its checked interface carries the requirement for a live handler. The command's renamed installation supplies the report's identity-only name. The report reads 10/20 under the outer installation, 20/30 under a nested one, and 10/20 again on exit. A failing replay restores 31 before the caller catches it and restores the outer quote on unwind. Missing supply, calls outside the scope and an unsupplied C entry receive located diagnostics. Failure preserves the previous object and C provider pair. The existing direct replay and fixed startup workloads still pass. [Imported report](applications/cod-booter/workloads/startup-tariff/imported/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#entry-module-postpon-blocks)
+
 ## 2026-12-08 — Replay the bindings captured by a selected tariff
 
 <a id="k-booter-tariff-replay-20261208"></a>

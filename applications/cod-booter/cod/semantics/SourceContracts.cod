@@ -30,7 +30,7 @@ using "./NativeDeclarations.cod" {
     prepared_array_procedure, prepared_native_scalar_call, prepared_native_scalars_only, prepared_text_writer,
     prepared_parser_writer, prepared_workspace_writer, source_call_allocates, prepared_array_inspector, prepared_array_length_call, checked_literal_call, checked_source_array_call, checked_scalar_call, readonly_indexed_byte_reader
 };
-using "./CompletionChecking.cod" { can_miss_return, possible_failure, definite_failure, skipped_operand, invocation_reached };
+using "./CompletionChecking.cod" { can_miss_return, possible_failure, definite_failure, skipped_operand, invocation_reached, no_user_nominal_exit };
 using "./OperandChecking.cod" { array_bounds_checked };
 using "./OperandChecking.cod" { declared_scalar, scalar_u8, scalar_u32, scalar_u64, completed_lexical_bits_target, allocated_source_array, borrowed_ref, source_sum_target, void_result, never_result, independent_value, independent_sum_bits, immutable_text_kind, source_builder_loan, present_target };
 using "./../syntax/ParserStorage.cod" {
@@ -40,7 +40,7 @@ using "./../syntax/ParserStorage.cod" {
     LogicalSyntax { LogicalAnd, LogicalOr, LogicalNot },
     RhsEvaluation { ConditionalRhs }
 };
-using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable, callable_binding, formal_binding, builtin_u8, builtin_u64, c_operation, record_initializer_label };
+using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable, callable_binding, formal_binding, builtin_u8, builtin_u64, builtin_void, c_operation, record_initializer_label };
 using "./NameResolution.cod" static_array_literal_binding;
 using "./NameResolution.cod" inspect_checked_invocation;
 using "./NativeDeclarations.cod" {
@@ -148,8 +148,8 @@ func checked_scalar_cleanup(nodes:const ExprNodes in N, names:const NameBindings
     return false
 }
 
-# The niladic leaf supplies an admission for its explicit result and its
-# current-binding inputs. Actual return or unchecked failure stays ordinary.
+# Publish the checked niladic signature from completed body facts.
+# Incoming binding requirements are attached to the selected family at publication.
 export func finish_niladic_procedure(nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in W, views:SuppliedViews in V, facts:const OperandFacts in F,
     demand:const DeclarationDemands in D, sites:const CompletionSites in C, plans:const ExceptionConstructionFacts in E,
@@ -159,16 +159,22 @@ export func finish_niladic_procedure(nodes:const ExprNodes in N, names:const Nam
     if (definition >= used || !demand[definition].body || demand[definition].declared_failure != no_node() ||
         work[definition].next_method != no_node() || work[definition].active != no_node() ||
         !(case views[definition] of { NoSuppliedView -> true; _ -> false }) ||
-        facts[definition].kind != scalar_u64()) return;
+        (facts[definition].kind != scalar_u64() && facts[definition].kind != void_result())) return;
+    val result_type <- if (facts[definition].kind == void_result()) { builtin_void() } else { builtin_u64() };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable || callable.function_form ||
         inspect_signature(nodes, revision, used, callable.signature, signature) != ValueResultClause ||
-        names[signature.annotation].kind != builtin_u64() ||
+        names[signature.annotation].kind != result_type ||
         inspect_signature(nodes, revision, used, signature.previous, signature) != SignatureHead ||
-        signature.parameter_tail != no_node() || is_scope_block(nodes, callable.body)) return;
+        signature.parameter_tail != no_node()) return;
+    if (no_user_nominal_exit(sites, definition)) {
+        (views[definition] <- make CheckedNiladicProcedure {}):void;
+        return
+    };
+    if (result_type != builtin_u64() || is_scope_block(nodes, callable.body)) return;
     ref tail = make UInt64 { no_node() };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref result = make UInt64 { no_node() };

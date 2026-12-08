@@ -243,7 +243,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: a transferred region may be released before this deferred use\n", stderr);
     else if (diagnostic->stage == 5 && diagnostic->code == 218)
         fputs(": error: region custody is unproved at this use after consuming call entry\n", stderr);
-    else if (diagnostic->stage == 3 && diagnostic->code == 219)
+    else if ((diagnostic->stage == 3 || diagnostic->stage == 5) && diagnostic->code == 219)
         fputs(": error: this procedure use needs a checked handler in its own invocation context\n", stderr);
     else if ((diagnostic->stage == 3 || diagnostic->stage == 4) && diagnostic->code == 230)
         fputs(": error: structural owner binding is outside the supported compiler profile\n", stderr);
@@ -708,6 +708,8 @@ static void report_symbol(const cod_booter_symbol_diagnostic *diagnostic) {
             diagnostic->location.first.line, diagnostic->location.first.column);
     if (missing_startup_procedure)
         fputs("no proved active startup procedure for '", stderr);
+    else if (diagnostic->location.code == 221)
+        fputs("cross-module invocation of an installed local body is outside the supported profile for '", stderr);
     else
         fputs(missing_claim ? "no linked managed acquisition for manager '" :
                              "declaration conflicts with a protected symbol name '", stderr);
