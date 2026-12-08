@@ -377,7 +377,7 @@ A library-defined finite-bits `Slice` can cross the same interface. The reader c
 <a id="mirrored-slice-method-parameters"></a>
 ### Mirrored slice method parameters
 
-A fixed sheet method can match a builtin slice in a positional parameter and receive its typed fields. For example, `func stride((.. by val step:Int64)) -> Int64 { step }` receives the original signed step. The checker uses supplied fields, stop inclusion, and canonical field types to compare candidates. Multiple operands participate in ordinary most-specific selection. A method that narrows both axes can resolve an overlap between methods that each narrow one. Duplicate domains and incomparable best candidates diagnose.
+A fixed sheet method can match an open builtin slice in a positional parameter and receive its typed fields. For example, `func stride((.. by val step:Int64)) -> Int64 { step }` receives the original signed step. The checker uses supplied fields, stop inclusion, and canonical field types to compare candidates. Multiple operands participate in ordinary most-specific selection. A method that narrows both axes can resolve an overlap between methods that each narrow one. Duplicate domains and incomparable best candidates diagnose.
 
 Both compilers support the direct form and the local `of` group in the [sheet-method report](../workloads/sheet-method-parameters/__main__.cod). Each arm has its own binders and body. The group shares its written result and readonly owner clause. The report calls a renamed re-export of a direct method, reads the selected stop as a SheetRow, and reaches the two-axis intersection. A const-saved selector retains its checked field types and endpoint policy. A zero step still fails during operand preparation.
 

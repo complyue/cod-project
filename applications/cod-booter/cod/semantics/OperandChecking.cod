@@ -11172,7 +11172,7 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
             publish_callable_parameter(nodes, links, facts, first, formal, arity, module, used, revision,
                 rows[row:InterfaceRow]);
             if (facts[formal].mirrored_slice != no_node() &&
-                !publish_mirrored_selector_formal(nodes, facts, formal, module, used, revision, rows[row:InterfaceRow]))
+                !publish_mirrored_selector_formal(nodes, facts, formal, module, used, revision, rows, row:InterfaceRow))
                 return start;
             if (base == no_node()) { (rows[row:InterfaceRow].native_passes_owner <- 0:UInt8):void };
             (formal <- links[formal].next):void
@@ -11572,7 +11572,7 @@ func publish_slice_field_type(facts:const OperandFacts in F, formal:UInt64, modu
 }
 
 func publish_mirrored_selector_formal(nodes:const ExprNodes in N, facts:const OperandFacts in F,
-    formal:UInt64, module:UInt64, used:UInt64, revision:UInt64, row:ModuleInterfaceRow in I) -> bool
+    formal:UInt64, module:UInt64, used:UInt64, revision:UInt64, rows:ModuleInterfaces in I, row:InterfaceRow) -> bool
     where {const owner N, const owner F, owner I} {
     ref pattern = make SliceCaseSites {
         start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
@@ -11585,7 +11585,7 @@ func publish_mirrored_selector_formal(nodes:const ExprNodes in N, facts:const Op
         step_kind <- if (slice_field_constraint(facts, pattern.step)) { (facts[pattern.step].kind) } else { 0:UInt8 }
     };
     if (slice_field_constraint(facts, endpoint)) { publish_slice_field_type(facts, endpoint, module, shape.coordinate) };
-    row.payload <- make MirroredSelectorFormal { constraint <- shape };
+    rows[row].payload <- make MirroredSelectorFormal { constraint <- shape };
     return true
 }
 

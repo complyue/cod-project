@@ -2023,6 +2023,14 @@ func append_grouped_method(source:const SourceBytes in S, tokens:const Tokens in
     return result.diagnostic == 0:UInt8
 }
 
+func finish_grouped_methods(tokens:const Tokens in T, nodes:ExprNodes in A, result:ParseResult in R,
+    opening:UInt64, close:UInt64, tail:UInt64) -> void where {const owner T, owner A, owner R} {
+    result.next <- close + 1:UInt64;
+    append_syntax_node(nodes, result, tokens[opening].first, tokens[close].past, make GroupedModuleMethods {
+        tail <- make NodeId { revision <- result.revision; index <- tail }
+    })
+}
+
 func parse_grouped_methods(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
     result:ParseResult in R, past:UInt64, header:UInt64, previous:UInt64, function_form:bool,
     published:bool, defaulted:bool) -> void
@@ -2037,10 +2045,7 @@ func parse_grouped_methods(source:const SourceBytes in S, tokens:const Tokens in
     val tail <- previous;
     for (unused in opening .. close) {
         if (result.next == close) {
-            result.next <- close + 1:UInt64;
-            append_syntax_node(nodes, result, tokens[opening].first, tokens[close].past, make GroupedModuleMethods {
-                tail <- make NodeId { revision <- result.revision; index <- tail }
-            });
+            finish_grouped_methods(tokens, nodes, result, opening, close, tail);
             return
         };
         if (!append_grouped_method(source, tokens, nodes, result, close, header, tail, function_form, published, defaulted))

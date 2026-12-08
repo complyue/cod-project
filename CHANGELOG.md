@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Match sheet method parameters against slices
+
+<a id="k-mirrored-slice-method-parameters-20261208"></a>
+**K-MIRRORED-SLICE-METHOD-PARAMETERS-20261208.** The seed and booter select fixed direct and grouped methods using the slice's supplied fields, endpoint policy and actual field types. The linked report reads the saved signed step through a renamed re-export, receives the original SheetRow and selects the two-axis intersection. It prints 2, 117, 1, 0 and 318. Duplicate domains, incomparable best methods and a wrong imported step type diagnose. Rejection preserves the previous object and provider pair. The seed also links a local four-arm relay, including a library-defined Slice and a bounds error caught by the original caller. Checked multi-target forwarding remains open. [Linked report](applications/cod-booter/workloads/sheet-method-parameters/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#mirrored-slice-method-parameters)
+
 ## 2026-12-08 — Read imported sheet and archive selectors
 
 <a id="k-imported-sheet-selectors-20261208"></a>
