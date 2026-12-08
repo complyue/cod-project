@@ -5,6 +5,11 @@
 <a id="k-manifest-title-string-fields-20261207"></a>
 **K-MANIFEST-TITLE-STRING-FIELDS-20261207.** The seed and checked booter copy imported titles into locally declared `String` fields through the selected transfer policy. Both linked title reports read the expected 11 bytes. At each regional pointer width, the report preserves an earlier `CString` and the neighboring edition through two real moves, including a same-owner copy. It retains the prior field on refused growth and reads all bytes of a new title after its shorter-lived source is released. The stable lexical field workload retains its before- and after-write failure behavior. The path-component exception still copies the complete spelling, including bytes after an embedded NUL. [Manifest fields](applications/cod-booter/docs/ModuleGraph.md#copying-manifest-titles-into-record-fields)
 
+## 2026-12-07 — Diagnose whole-build defaults outside command entries
+
+<a id="h-entry-only-build-defaults-20261207"></a>
+**H-ENTRY-ONLY-BUILD-DEFAULTS-20261207.** The user proposed “`graph_capacity` 在非 `__main__.cod` 中指定时报错更好吧” and confirmed “Apply it to all whole-build settings”. This supersedes [r23’s dormant dependency default](https://github.com/complyue/cod-project/blob/7cb5fdee7b44fe4cf3075349956c042009657895/applications/cod-booter/docs/CompilerPipeline.md#command-line-and-module-defaults). A library declaration of a shared setting now requires a diagnostic at the option, even when its value agrees with the entry. A package-root or nested command entry can set its own build budget. Each module can still set local options such as lexical `ptr_bits`. [User decision](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) · [P-884](design/DesignAuthorityRegistry.md#p-884) · [Compiler pipeline r24](applications/cod-booter/docs/CompilerPipeline.md#command-line-and-module-defaults) · [Module graph r116](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options)
+
 ## 2026-12-07 — Select lexical graph width and override compiler options in source
 
 <a id="h-compiler-option-defaults-20261207"></a>

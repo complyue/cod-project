@@ -2,6 +2,8 @@
 
 ## Design authority
 
+R116 records the placement of source defaults for the [graph and StringTable budgets](#graph-and-stringtable-capacity-options) under [P-884](../../../design/DesignAuthorityRegistry.md#p-884). R115 is **continued** for budget units, allocation and publication on failure. [User decision](../../../CHANGELOG.md#h-entry-only-build-defaults-20261207)
+
 R115 applies [P-877](../../../design/DesignAuthorityRegistry.md#p-877) to the [host module input workload](#using-bundled-filesystem-paths). R114 is **continued** for module-request classification and reuse of an already validated package suffix. [User decision](../../../CHANGELOG.md#h-invalid-path-component-20261206)
 
 R114 **continues** r113 and [P-864](../../../design/DesignAuthorityRegistry.md#p-864) for package probing, path composition and claim diagnostics. The [logical suffix](#validated-package-suffix) inherits validation from the classified request and its exact construction. [W20 review](../../../CHANGELOG.md#k-package-suffix-validation-20261206)
@@ -250,6 +252,8 @@ The string table captures its Reuse policy at placement. The hosted graph suppli
 Count each distinct spelling the compiler must retain after a visit closes, including the original quoted spelling of a literal needed for object emission. For example, `"\0"` and `"\u{0}"` occupy two entries even though both literals decode to U+0000. Repeated occurrences of one spelling share its entry and keep their own revision-relative spans. A visit-local token or comment can be read from its source revision without using an entry. The [production formatter](../../../docs/IdiomaticsGuideline.md#canonical-code-style) consumes a parse result with access to that revision’s complete original source. The booter can close the revision once its own consumers have finished.
 
 ### Graph and StringTable capacity options
+
+Both budgets are shared by every module in the compilation. Their source overrides belong in the selected command’s `__main__.cod`. A declaration of either one in a library is a compile-time error at the option. [Source and command precedence](CompilerPipeline.md#command-line-and-module-defaults)
 
 The booter accepts both limits for declaration checking, provider generation and the `cod-booter SOURCE OUTPUT` object command. Each invocation applies them to its compilation graph. The factory passes the byte ceiling as `max_backing_size` and charges the complete logical backing, including its header. The initial sizing hint is independent. The compiler's private workspace acquisition selects stable virtual reservation with sparse page activation. The StringTable option limits the number of entries.
 
