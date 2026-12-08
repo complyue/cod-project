@@ -1047,6 +1047,10 @@ The same source route can pass a readonly inline record field and can prepare a 
 
 When a defining body has established its exits, publish those facts with the checked source interface. The C type-name writer uses the bounds exit from its selected module lookup, while the named-array helpers carry the memory and capacity failures their operations can raise. A closed named member formal retains the defining type term so its caller can check the actual member and owner.
 
+A locally owned native handle can lend its resource through an ordinary imported call. The source reader uses its writable revision loan with the same nominal handle and actual owner checked in the object route. The call carries the checked open failure, and the local owner retains release responsibility.
+
+A checked ordinary procedure can carry its loan contract on the same interface that describes placement. The launcher's catalog callback forwards two readonly arrays under their shared live owner. Argument preparation checks both original selections and their owner roles before the existing synchronous completion check uses the defining procedure's contract.
+
 ### Checking a constructing throw in the path wrapper
 
 The production provider input imports `NativeSource.cod`. Its ordinary `path_key` procedure declares `throws PathNotReadyException`. An unready path executes `throw PathNotReadyException { status <- 1u64; };` before the native loan or its callback. Check this ordinary body even when the command only requests provider declarations. [Constructing throw](../../../design/ExceptionControl.md#exception-construction-throw-and-rethrow) · [Owning catch bindings](../../../design/ExceptionControl.md#exception-declarations-and-catch-bindings)
