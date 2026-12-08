@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Forward sheet slices through shared readers
+
+<a id="k-forwarded-slice-methods-20261208"></a>
+**K-FORWARDED-SLICE-METHODS-20261208.** The seed and booter route forwarded slices through a finite local method family. The two-axis report reads 318, 117, 201 and 0 in either declaration order. The step report reads 0, 1, 2, 3, 3 and 7, including a locally stored Slice reaching the fallback and the original caller catching the third arm's checked failure. Both compilers still raise the zero-step error during preparation. The checked booter preserves the visible family's effect requirement and checks third-arm calls reached from the host and during cleanup. Both uncovered intersections diagnose and preserve the previous object and C provider pair. The booter builds itself on an 8 MiB stack with seed-identical C providers and repeats the sheet report, startup tariff and 127-edge import with preserving refusal at 128. [Linked report](applications/cod-booter/workloads/sheet-method-parameters/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#mirrored-slice-method-parameters)
+
 ## 2026-12-08 — Match sheet method parameters against slices
 
 <a id="k-mirrored-slice-method-parameters-20261208"></a>

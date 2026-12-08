@@ -35,7 +35,7 @@ using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record
 using "./../syntax/ParserStorage.cod" CaseFieldMode { CaseFieldValue };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
-    prepared_product_argument, prepared_slice_product_argument, selected_arithmetic_call, erased_extent, fitted_extent, absent_target,
+    prepared_product_argument, prepared_slice_product_argument, CallTargets, selected_arithmetic_call, erased_extent, fitted_extent, absent_target,
     source_array_loan, source_product_loan, source_sum_target, generic_member_loan, fixed_scalar_storage_type,
     raw_layout_use, raw_layout_alignment, raw_layout_counted, has_raw_array_layout, void_result, immutable_text_kind,
 };
@@ -412,10 +412,33 @@ export func aggregate_copy_needs_snapshot(kind:UInt8) -> bool {
 
 # A recipe may be reused, but each bound operation that emits it needs space.
 # A lowered loop contributes its body once, irrespective of its runtime extent.
+func mirrored_arm_commands(facts:const OperandFacts in F, links:const NameWork in L, first:UInt64)
+    -> UInt64 where {const owner F, const owner L} {
+    val commands <- 4:UInt64;
+    val formal <- first;
+    for (unused in 0:UInt64 .. facts.size) {
+        if (formal == no_node()) return commands;
+        commands <- add_commands(commands,
+            if (facts[formal].mirrored_slice == no_node()) { 1:UInt64 } else { 32:UInt64 });
+        (formal <- links[formal].next):void
+    };
+    return no_node()
+}
+
 export func object_command_capacity(plans:const ObjectAggregateSites in P, facts:const OperandFacts in F,
+    call_targets:const CallTargets in F, links:const NameWork in L,
     sites:UInt64, generic_first:UInt64, generic_count:UInt64, ordinary:UInt64) -> UInt64
-    where {const owner P, const owner F} {
+    where {const owner P, const owner F, const owner L} {
     val commands <- ordinary;
+    # Each additional arm repeats the argument passes and emits its tests.
+    # Count them even in modules that need no ordinary aggregate plans.
+    val site <- no_node();
+    for (choice in 0:UInt64 .. call_targets.size) {
+        site <- call_targets[choice].site;
+        if (site < facts.size && choice >= facts[site].first_call_target && choice < facts[site].past_call_target) {
+            (commands <- add_commands(commands, mirrored_arm_commands(facts, links, call_targets[choice].formals))):void
+        }
+    };
     val copy <- 0:UInt64;
     for (at in 0:UInt64 .. sites) {
         if (facts[at].kind == abstract_root_loan()) { (commands <- add_commands(commands, 32:UInt64)):void };

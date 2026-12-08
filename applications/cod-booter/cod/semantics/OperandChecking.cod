@@ -386,6 +386,8 @@ export data OperandFact {
     scalar_family:UInt64,
     scalar_recipe_call:bool,
     selector_slice_callee:UInt64,
+    first_call_target:UInt64,
+    past_call_target:UInt64,
     selector_projection_call:UInt64,
     selector_dispatch_argument:UInt64,
     imported_arithmetic:InterfaceRow,
@@ -402,6 +404,16 @@ export data OperandFact {
     text_method:UInt64,
 }
 export array OperandFacts[UInt64]:OperandFact;
+
+export data CallTarget {
+    site:UInt64,
+    method:UInt64,
+    formals:UInt64,
+    specificity:UInt64,
+}
+export array CallTargets[UInt64]:CallTarget;
+
+
 
 # The conversion occupies the low two bits. Bits 2 and 3 independently
 # record an enum assertion and a predicate assertion. Bit 4 marks
@@ -941,6 +953,7 @@ export data OperandCheckResult {
     diagnostic:UInt8,
     node:UInt64,
     first_slice_field_call:UInt64,
+    call_targets_used:UInt64,
     selector_products:bool,
 }
 
@@ -2117,9 +2130,6 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
                 return
             };
             failure_seen <- true;
-            if (facts[clause].kind != exception_type()) { (report.diagnostic <-
-                expected_exception_type()):void; };
-            if (report.diagnostic != 0:UInt8) { report.node <- annotation; return; };
         };
         if (report.diagnostic != 0:UInt8) { report.node <- clause; return; };
         clause <- links[clause].next;
@@ -5852,7 +5862,8 @@ func declared_readonly_value_family_loan(nodes:const ExprNodes in N, names:const
 
 func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, selected:const SelectedExports in E, definition:UInt64,
-    used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner L, const owner E} {
+    used:UInt64, revision:UInt64, declares_failure:bool in R)
+    -> bool where {const owner N, const owner B, const owner L, const owner E, owner R} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable) return false;
     ref clause = make SignatureSites {
@@ -5860,8 +5871,9 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
     };
     ref result = make UInt64 { no_node() };
     ref failure = make UInt64 { no_node() };
-    if (!find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) || failure != no_node() ||
+    if (!find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
         !find_signature_clause(nodes, revision, used, callable.signature, PointerResultClause, result)) return false;
+    declares_failure <- failure != no_node();
     val pointer <- result != no_node();
     if (!fixed_value_clauses(nodes, callable.signature, used, revision, false, pointer, no_node())) return false;
     if (pointer) {
@@ -5897,12 +5909,17 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
 }
 
 func source_value_family(nodes:const ExprNodes in N, names:const NameBindings in B,
-    links:const NameWork in L, selected:const SelectedExports in E, head:UInt64,
+    links:const NameWork in L, selected:const SelectedExports in E, head:UInt64, local:bool,
     used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner L, const owner E} {
     val member <- head;
+    val mirrored <- false;
+    val declares_failure <- false;
+    ref failure = make bool { false };
     for (unused in 0:UInt64 .. used) {
-        if (member == no_node()) return true;
-        if (!source_value_signature(nodes, names, links, selected, member, used, revision)) return false;
+        if (member == no_node()) return !declares_failure || (local && mirrored);
+        if (!source_value_signature(nodes, names, links, selected, member, used, revision, failure)) return false;
+        mirrored <- mirrored || links[member].mirrored_formals;
+        declares_failure <- declares_failure || failure;
         (member <- links[member].next_method):void
     };
     return false
@@ -6095,7 +6112,7 @@ export func check_source_value_families(source:const SourceBytes in S, nodes:con
         if (names[head].kind == callable_binding() && names[head].declaration == head &&
             (links[head].next_method != no_node() || links[head].mirrored_formals) && links[head].arithmetic_method == 0:UInt8 &&
             !transfer_name(source, nodes, definition_name(nodes, revision, used, head)) &&
-            source_value_family(nodes, names, links, selected, head, used, revision)) {
+            source_value_family(nodes, names, links, selected, head, true, used, revision)) {
             if (!collect_source_value_signatures(nodes, names, links, selected, views, cases, facts, head,
                 used, revision, report)) return false;
             if (!check_value_family(nodes, links, facts, head, used, revision, false, false, views, report)) return false
@@ -6418,6 +6435,283 @@ func shared_selector_call_contract(nodes:const ExprNodes in N, links:const NameW
     return false
 }
 
+func mirror_fields_overlap(facts:const OperandFacts in F, a:UInt64, b:UInt64) -> bool
+    where {const owner F} {
+    return !slice_field_constraint(facts, a) || !slice_field_constraint(facts, b) ||
+        same_operand_type(facts, a, b)
+}
+
+# All methods here already have a common callable signature. Only the
+# mirrored slots can refine its input domain.
+func mirrored_tuple_refines(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, left:UInt64, right:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner L, const owner F} {
+    val a <- left;
+    val b <- right;
+    for (unused in 0:UInt64 .. used) {
+        if (a == no_node()) return b == no_node();
+        if (!refines_mirrored_formal(nodes, facts, a, b, used, revision)) return false;
+        a <- links[a].next;
+        (b <- links[b].next):void
+    };
+    return false
+}
+
+func mirrored_tuple_overlaps(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, left:UInt64, right:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner L, const owner F} {
+    ref a = make SliceCaseSites {
+        start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+    };
+    ref b = make SliceCaseSites {
+        start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+    };
+    val first <- left;
+    val second <- right;
+    for (unused in 0:UInt64 .. used) {
+        if (first == no_node()) return true;
+        if (facts[first].mirrored_slice != no_node() && facts[second].mirrored_slice != no_node()) {
+            if (!inspect_slice_case(nodes, revision, used, facts[first].mirrored_slice, a) ||
+                !inspect_slice_case(nodes, revision, used, facts[second].mirrored_slice, b) ||
+                a.supplied != b.supplied || a.stop_inclusive != b.stop_inclusive ||
+                !mirror_fields_overlap(facts, a.start, b.start) ||
+                !mirror_fields_overlap(facts, a.stop, b.stop) ||
+                !mirror_fields_overlap(facts, a.step, b.step)) return false;
+        };
+        first <- links[first].next;
+        (second <- links[second].next):void
+    };
+    return false
+}
+
+func mirrored_tuple_intersection(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, left:UInt64, right:UInt64, cover:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner L, const owner F} {
+    if (!mirrored_tuple_refines(nodes, links, facts, cover, left, used, revision) ||
+        !mirrored_tuple_refines(nodes, links, facts, cover, right, used, revision)) return false;
+    ref a = make SliceCaseSites {
+        start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+    };
+    ref b = make SliceCaseSites {
+        start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+    };
+    ref c = make SliceCaseSites {
+        start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+    };
+    val first <- left;
+    val second <- right;
+    val joint <- cover;
+    for (unused in 0:UInt64 .. used) {
+        if (joint == no_node()) return true;
+        if (facts[first].mirrored_slice == no_node()) {
+            if (!refines_mirrored_formal(nodes, facts, second, joint, used, revision)) return false
+        } else { if (facts[second].mirrored_slice == no_node()) {
+            if (!refines_mirrored_formal(nodes, facts, first, joint, used, revision)) return false
+        } else {
+            if (!inspect_slice_case(nodes, revision, used, facts[first].mirrored_slice, a) ||
+                !inspect_slice_case(nodes, revision, used, facts[second].mirrored_slice, b) ||
+                !inspect_slice_case(nodes, revision, used, facts[joint].mirrored_slice, c)) return false;
+            if ((slice_field_constraint(facts, c.start) &&
+                 !slice_field_constraint(facts, a.start) && !slice_field_constraint(facts, b.start)) ||
+                (slice_field_constraint(facts, c.stop) &&
+                 !slice_field_constraint(facts, a.stop) && !slice_field_constraint(facts, b.stop)) ||
+                (slice_field_constraint(facts, c.step) &&
+                 !slice_field_constraint(facts, a.step) && !slice_field_constraint(facts, b.step))) return false
+        } };
+        first <- links[first].next;
+        second <- links[second].next;
+        (joint <- links[joint].next):void
+    };
+    return false
+}
+
+func mirror_specificity(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, first:UInt64, used:UInt64, revision:UInt64)
+    -> UInt64 where {const owner N, const owner L, const owner F} {
+    ref pattern = make SliceCaseSites {
+        start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+    };
+    val formal <- first;
+    val weight <- 0:UInt64;
+    for (unused in 0:UInt64 .. used) {
+        if (formal == no_node()) return weight;
+        if (inspect_slice_case(nodes, revision, used, facts[formal].mirrored_slice, pattern)) {
+            weight <- weight + 1:UInt64;
+            if (slice_field_constraint(facts, pattern.start)) { (weight <- weight + 1:UInt64):void };
+            if (slice_field_constraint(facts, pattern.stop)) { (weight <- weight + 1:UInt64):void };
+            if (slice_field_constraint(facts, pattern.step)) { (weight <- weight + 1:UInt64):void }
+        };
+        (formal <- links[formal].next):void
+    };
+    return weight
+}
+
+func shares_mirrored_call_contract(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, base:UInt64, method:UInt64, arguments:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner L, const owner F} {
+    if (!shared_selector_call_contract(nodes, links, facts, base, method, arguments, no_node(), used, revision))
+        return false;
+    ref a = make UInt64 { no_node() };
+    ref b = make UInt64 { no_node() };
+    if (!callable_formals(nodes, revision, used, base, a) ||
+        !callable_formals(nodes, revision, used, method, b)) return false;
+    val first_a <- a;
+    val first_b <- b;
+    val prior_a <- no_node();
+    val prior_b <- no_node();
+    for (position in 0:UInt64 .. used) {
+        if (a == no_node()) return true;
+        if (facts[a].target_readonly != facts[b].target_readonly ||
+            owner_constraint_syntax(nodes, facts[a].owner) != owner_constraint_syntax(nodes, facts[b].owner))
+            return false;
+        if (owner_parameter(nodes, facts[a].owner)) {
+            prior_a <- first_a;
+            prior_b <- first_b;
+            for (previous in 0:UInt64 .. position) {
+                if (shares_owner(nodes, facts, a, prior_a) != shares_owner(nodes, facts, b, prior_b))
+                    return false;
+                prior_a <- links[prior_a].next;
+                (prior_b <- links[prior_b].next):void
+            }
+        };
+        a <- links[a].next;
+        (b <- links[b].next):void
+    };
+    return false
+}
+
+func unresolved_mirror_at_call(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, formals:UInt64, arguments:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner L, const owner F} {
+    val formal <- formals;
+    val argument <- arguments;
+    val actual <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (formal >= used || argument >= used) return false;
+        actual <- ordinary_argument_value(nodes, used, revision, argument);
+        if (actual < used && facts[formal].mirrored_slice != no_node() &&
+            facts[formal].kind == slice_selector_type() &&
+            (facts[actual].kind == slice_selector_type() || facts[actual].kind == slice_value())) return true;
+        formal <- links[formal].next;
+        (argument <- links[argument].next):void
+    };
+    return false
+}
+
+func reserve_call_targets(ref var targets:CallTargets in T, used:UInt64, additional:UInt64)
+    -> bool where {owner T} {
+    if (additional > no_node() - used) return false;
+    val required <- used + additional;
+    if (required <= targets.size) return true;
+    val doubled <- if (targets.size <= no_node() / 2:UInt64) { targets.size * 2:UInt64 } else { required };
+    val capacity <- if (doubled > required) { doubled } else { required };
+    ref replacement = make CallTargets(capacity, make CallTarget {
+        site <- no_node(); method <- no_node(); formals <- no_node(); specificity <- 0:UInt64
+    }) in T;
+    for (index in 0:UInt64 .. used) {
+        (replacement[index] <- targets[index]):void
+    };
+    targets = replacement;
+    return true
+}
+
+func covered_mirrored_targets(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, targets:const CallTargets in T,
+    first:UInt64, past:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner L, const owner F, const owner T} {
+    val a <- no_node();
+    val b <- no_node();
+    val covered <- false;
+    for (left in first .. past) {
+        a <- targets[left].formals;
+        for (right in left + 1:UInt64 .. past) {
+            b <- targets[right].formals;
+            if (mirrored_tuple_overlaps(nodes, links, facts, a, b, used, revision) &&
+                !mirrored_tuple_refines(nodes, links, facts, a, b, used, revision) &&
+                !mirrored_tuple_refines(nodes, links, facts, b, a, used, revision)) {
+                covered <- false;
+                for (joint in first .. past) {
+                    covered <- covered || mirrored_tuple_intersection(nodes, links, facts, a, b,
+                        targets[joint].formals, used, revision)
+                };
+                if (!covered) return false
+            }
+        }
+    };
+    return true
+}
+
+# The covering method supplies the ordinary preparation and result.
+# Other methods contribute runtime tests only when an actual can vary.
+func prepare_mirrored_targets(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:OperandFacts in F, ref var targets:CallTargets in F, report:OperandCheckResult in R,
+    call:UInt64, family:UInt64, arguments:UInt64, used:UInt64, revision:UInt64, fallback:UInt64 in S)
+    -> UInt8 where {const owner N, const owner L, owner F, owner R, owner S} {
+    val methods <- named_value_method_count(links, family, used);
+    if (methods == no_node()) return invalid_operand_tree();
+    val method <- family;
+    val count <- 0:UInt64;
+    val dynamic <- false;
+    val weight <- 0:UInt64;
+    val applicability <- (InapplicableValue:ValueApplicability);
+    ref formals = make UInt64 { no_node() };
+    for (unused in 0:UInt64 .. methods) {
+        if (!callable_formals(nodes, revision, used, method, formals)) return invalid_operand_tree();
+        applicability <- value_applicability(nodes, links, facts, formals, arguments, used, revision,
+            no_node(), 0:UInt8, no_node());
+        if (applicability != (InapplicableValue:ValueApplicability)) {
+            weight <- mirror_specificity(nodes, links, facts, formals, used, revision);
+            if (weight == 0:UInt64 && applicability == (ApplicableValue:ValueApplicability)) {
+                if (fallback < used) return unsupported_value_family();
+                (fallback <- method):void
+            } else {
+                count <- count + 1:UInt64;
+                (dynamic <- dynamic || unresolved_mirror_at_call(nodes, links, facts, formals, arguments,
+                    used, revision)):void
+            }
+        };
+        (method <- links[method].next_method):void
+    };
+    if (fallback >= used || !dynamic || count == 0:UInt64) return unsupported_value_family();
+    val first <- report.call_targets_used;
+    if (!reserve_call_targets(targets, first, count)) return operand_storage_exhausted();
+    val past <- first;
+    val insert <- first;
+    method <- family;
+    for (unused in 0:UInt64 .. methods) {
+        if (method != fallback) {
+            if (!callable_formals(nodes, revision, used, method, formals)) return invalid_operand_tree();
+            applicability <- value_applicability(nodes, links, facts, formals, arguments, used, revision,
+                no_node(), 0:UInt8, no_node());
+            if (applicability != (InapplicableValue:ValueApplicability)) {
+                if (!shares_mirrored_call_contract(nodes, links, facts, fallback, method, arguments, used, revision))
+                    return unsupported_value_family();
+                weight <- mirror_specificity(nodes, links, facts, formals, used, revision);
+                if (weight == 0:UInt64) return unsupported_value_family();
+                insert <- past;
+                for (offset in 0:UInt64 .. past - first) {
+                    if (insert > first && targets[insert - 1:UInt64].specificity < weight) {
+                        targets[insert] <- targets[insert - 1:UInt64];
+                        (insert <- insert - 1:UInt64):void
+                    }
+                };
+                targets[insert].site <- call;
+                targets[insert].method <- method;
+                targets[insert].formals <- formals;
+                targets[insert].specificity <- weight;
+                (past <- past + 1:UInt64):void
+            }
+        };
+        (method <- links[method].next_method):void
+    };
+    if (!covered_mirrored_targets(nodes, links, facts, targets, first, past, used, revision))
+        return ambiguous_value_call();
+    facts[call].first_call_target <- first;
+    facts[call].past_call_target <- past;
+    report.call_targets_used <- past;
+    return 0:UInt8
+}
+
 func check_here_result(nodes:const ExprNodes in N, facts:OperandFacts in F, value:UInt64,
     expected:UInt8, module:UInt64, identity:UInt64)
     -> UInt8 where {const owner N, owner F} {
@@ -6683,7 +6977,7 @@ func check_shallow_spare(nodes:const ExprNodes in N, names:const NameBindings in
 func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                        selected:const SelectedExports in E, facts:OperandFacts in F,
                        owners:CallOwners in O, views:const SuppliedViews in H, cases:const ConstructorCaseFacts in C,
-                       interfaces:const ModuleInterfaces in I, published:UInt64, report:OperandCheckResult in R,
+                       interfaces:const ModuleInterfaces in I, published:UInt64, ref var call_targets:CallTargets in F, report:OperandCheckResult in R,
                        at:UInt64, callee:UInt64, arguments:UInt64, used:UInt64,
                        revision:UInt64, source_only:bool, mixed_aggregate_loan:bool) -> UInt8
     where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F, owner O,
@@ -6920,6 +7214,13 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         if (issue != 0:UInt8) return issue;
         issue <- select_value_method(nodes, links, facts, family, argument, used, revision,
             selector_argument, range_selector_type(), definition);
+        if (issue == unsupported_value_family() && selector_argument == no_node() &&
+            links[at].expects_here == 0:UInt8 &&
+            invocation_argument_order(nodes, links, used, at) == FormalArgumentOrder) {
+            definition <- no_node();
+            (issue <- prepare_mirrored_targets(nodes, links, facts, call_targets, report, at, family,
+                argument, used, revision, definition)):void
+        };
         if (issue != 0:UInt8) return issue;
         if (selector_argument != no_node()) {
             issue <- select_value_method(nodes, links, facts, family, argument, used, revision,
@@ -7001,7 +7302,15 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                 # operand order. Keep the role mapping on this invocation.
                 (facts[at].here_owner <- owners[here_role].actual_owner):void
             };
-            if (!can_enter) { set_result(facts, at, never_result()); return 0:UInt8 };
+            if (!can_enter) {
+                if (facts[at].past_call_target != 0:UInt64) {
+                    report.call_targets_used <- facts[at].first_call_target;
+                    facts[at].first_call_target <- 0:UInt64;
+                    (facts[at].past_call_target <- 0:UInt64):void
+                };
+                set_result(facts, at, never_result());
+                return 0:UInt8
+            };
             if (!pending) { copy_fact(facts, at, definition) };
             if (borrowed_reception(facts[definition].reception) && result_owner != static_text_owner()) {
                 if (caller_owned_aggregate_result(facts, definition)) {
@@ -9025,7 +9334,7 @@ func mark_named_value_exports(nodes:const ExprNodes in N, names:const NameBindin
             };
             # Partially represented fixed imports use the ordinary family.
             # Complete named predecessors keep their existing call contract.
-            general <- represented && !complete && source_value_family(nodes, names, links, selected, head, used, revision);
+            general <- represented && !complete && source_value_family(nodes, names, links, selected, head, false, used, revision);
             if (general) {
                 method <- head;
                 for (unused in 0:UInt64 .. count) {
@@ -13027,7 +13336,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
                     views:const SuppliedViews in H, members:ConcreteMembers in M,
                 cases:const ConstructorCaseFacts in C,
                 demand:const DeclarationDemands in D, generic:GenericCallWork in Q,
-                report:OperandCheckResult in R, recovery:ReturnRecovery in R,
+                ref var call_targets:CallTargets in F, report:OperandCheckResult in R, recovery:ReturnRecovery in R,
                 at:UInt64, used:UInt64, revision:UInt64, outer:UInt64) -> bool
     where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I, const owner J,
            owner O, const owner X, const owner H, owner M, const owner C, const owner D, owner Q, owner R} {
@@ -13164,7 +13473,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             if (reached) { match_case_arm(facts, coverage, subject, expression, member, mode); } else {};
             context <- enter_case_context(facts, outer, expression);
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields,
-                views, members, cases, demand, generic, report, recovery,
+                views, members, cases, demand, generic, call_targets, report, recovery,
                                      cursor, item, used, revision, context, no_node())) return false;
             diagnostic <- finish_case_arm(nodes, names, links, facts, coverage, at, expression, member, borrowed, used, revision, arm, mode);
             if (diagnostic != 0:UInt8) return operand_problem(report, at, diagnostic);
@@ -13180,7 +13489,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             } else {};
             context <- enter_case_context(facts, outer, item);
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields,
-                views, members, cases, demand, generic, report, recovery,
+                views, members, cases, demand, generic, call_targets, report, recovery,
                                      cursor, item, used, revision, context, no_node())) return false;
             diagnostic <- merge_case_breaks(nodes, names, facts, last_exit, at, expression, reached, used, revision);
             if (reached) {
@@ -20145,7 +20454,7 @@ func check_imported_value_call(nodes:const ExprNodes in N, names:const NameBindi
 func check_composed_generic_call(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     links:NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
     views:const SuppliedViews in H, cases:const ConstructorCaseFacts in C, interfaces:const ModuleInterfaces in I,
-    published:UInt64, members:ConcreteMembers in M, generic:GenericCallWork in W, report:OperandCheckResult in R,
+    published:UInt64, members:ConcreteMembers in M, generic:GenericCallWork in W, ref var call_targets:CallTargets in F, report:OperandCheckResult in R,
     at:UInt64, used:UInt64, revision:UInt64, header:UInt64, local_definition:UInt64, tail:UInt64,
     supplier:UInt64, source_only:bool, mixed_aggregate_loan:bool) -> UInt8
     where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, owner O,
@@ -20159,7 +20468,7 @@ func check_composed_generic_call(source:const SourceBytes in S, nodes:const Expr
         if (inspect_invocation(nodes, revision, used, at, call) != OrdinaryInvocation)
             return invalid_operand_tree();
         return check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases,
-            interfaces, published, report, at, call.callee, call.arguments, used, revision,
+            interfaces, published, call_targets, report, at, call.callee, call.arguments, used, revision,
             source_only, mixed_aggregate_loan)
     };
     if (!(case interfaces[imported_method:InterfaceRow].object_view of {
@@ -20175,7 +20484,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                    fields:const CaughtFieldUses in X, views:const SuppliedViews in H, members:ConcreteMembers in M,
                    cases:const ConstructorCaseFacts in C, interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64, local_interfaces:const ModuleInterfaces in J, local_count:UInt64,
                    generic:GenericCallWork in Q,
-                       report:OperandCheckResult in R,
+                       ref var call_targets:CallTargets in F, report:OperandCheckResult in R,
                        source_only:bool, mixed_aggregate_loan:bool, symbolic_handler:UInt64,
                    at:UInt64, used:UInt64, revision:UInt64, sealed_scope:UInt64) -> UInt8
     where {const owner S, const owner N, const owner B, owner L, const owner E, owner F,
@@ -20456,7 +20765,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             BoundGenericCall { val header <-, val local_definition <-, val tail <- arguments, val supplier <-, } -> {
                 if (header < published && local_definition < used)
                     return check_composed_generic_call(source, nodes, names, links, selected, facts, owners, views, cases,
-                        interfaces, published, members, generic, report, at, used, revision,
+                        interfaces, published, members, generic, call_targets, report, at, used, revision,
                         header, local_definition, tail, supplier, source_only, mixed_aggregate_loan);
                 return check_bound_generic_call(nodes, names, links, facts, interfaces, published, local_interfaces,
                     local_count, members, generic, at, used, revision, header, local_definition, tail, supplier, !source_only)
@@ -20864,7 +21173,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (selected_indexed_call(links, at)) {
         ref indexed_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
         if (!checked_direct_invocation(nodes, links, revision, used, at, indexed_call)) return invalid_operand_tree();
-        return check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases, interfaces, published, report,
+        return check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases, interfaces, published, call_targets, report,
             at, indexed_call.callee, indexed_call.arguments, used, revision, source_only, mixed_aggregate_loan)
     };
     if (at < views.size) {
@@ -21002,7 +21311,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     mark_receiving_dependency(nodes, names, links, facts, at, used);
                     return invocation_result_problem(
                         check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases, interfaces,
-                            published, report, at, callee.index, arguments.index, used, revision, source_only, mixed_aggregate_loan),
+                            published, call_targets, report, at, callee.index, arguments.index, used, revision, source_only, mixed_aggregate_loan),
                         facts, at, invocation_argument_order(nodes, links, used, at))
                 };
                 (EmptyCall { val callee <- callee, }) -> {
@@ -21010,7 +21319,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (names[at].scope == no_node()) return 0:UInt8;
                     if (bound_arithmetic(source, nodes, names, links, selected, callee.index, used)) return wrong_argument_count();
                     mark_receiving_dependency(nodes, names, links, facts, at, used);
-                    return check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases, interfaces, published, report,
+                    return check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases, interfaces, published, call_targets, report,
                         at, callee.index, no_node(), used, revision, source_only, false);
                 };
                 (HereInvocation { val call <- call, }) -> {
@@ -21826,7 +22135,7 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
     interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64,
     local_interfaces:const ModuleInterfaces in J, local_count:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
     views:const SuppliedViews in H, members:ConcreteMembers in M, cases:const ConstructorCaseFacts in C,
-    demand:const DeclarationDemands in D, generic:GenericCallWork in Q, report:OperandCheckResult in R,
+    demand:const DeclarationDemands in D, generic:GenericCallWork in Q, ref var call_targets:CallTargets in F, report:OperandCheckResult in R,
     recovery:ReturnRecovery in R, scope:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I, const owner J,
         owner O, const owner X, const owner H, owner M, const owner C, const owner D, owner Q, owner R} {
@@ -21852,7 +22161,7 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
                 tail.previous
             } else { branch.consequent };
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields,
-                views, members, cases, demand, generic, report, recovery, test + 1:UInt64,
+                views, members, cases, demand, generic, call_targets, report, recovery, test + 1:UInt64,
                 last + 1:UInt64, used, revision, facts[test].case_context, scope)) return false;
             if (!finish_pending_block(nodes, links, facts, branch.consequent, used, revision))
                 return operand_problem(report, test, invalid_operand_tree());
@@ -22056,7 +22365,7 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                              views:const SuppliedViews in H, members:ConcreteMembers in M,
                          cases:const ConstructorCaseFacts in C,
                 demand:const DeclarationDemands in D, generic:GenericCallWork in Q,
-                         report:OperandCheckResult in R, recovery:ReturnRecovery in R,
+                         ref var call_targets:CallTargets in F, report:OperandCheckResult in R, recovery:ReturnRecovery in R,
                          first:UInt64, past:UInt64, used:UInt64,
                              revision:UInt64, context:UInt64, sealed_scope:UInt64) -> bool
     where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I, const owner J,
@@ -22102,11 +22411,11 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                 if (at < demand.size) { set_text_call(facts, at, demand[at].text_call) };
                 if (at == enclosing_case) {
                     if (!check_case(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields, views,
-                        members, cases, demand, generic, report, recovery, at, used, revision, context)) return false
+                        members, cases, demand, generic, call_targets, report, recovery, at, used, revision, context)) return false
                 } else {
                     diagnostic <- check_operand(source, nodes, names, links, selected, facts, owners,
                         fields, views, members, cases, interfaces, published, spellings, spelling_used, local_interfaces, local_count,
-                        generic, report, demand.size != 0:UInt64,
+                        generic, call_targets, report, demand.size != 0:UInt64,
                         at < demand.size && demand[at].mixed_aggregate_loan,
                         if (at < demand.size) { demand[at].callee } else { no_node() }, at, used, revision, sealed_scope);
                     if (diagnostic == 0:UInt8 && (facts[at].call_definition < used ||
@@ -22164,7 +22473,7 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                         };
                         if (names[at].runtime_state == ObservesReturnValue && is_scope_block(nodes, at)) {
                             if (!finish_inferred_return_patterns(source, nodes, names, links, selected, facts, interfaces,
-                                published, spellings, spelling_used, local_interfaces, local_count, owners, fields, views, members, cases, demand, generic, report,
+                                published, spellings, spelling_used, local_interfaces, local_count, owners, fields, views, members, cases, demand, generic, call_targets, report,
                                 recovery, at, used, revision)) return false
                         };
                     }
@@ -23006,7 +23315,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
                                   ref var staged_arguments:TypeKeys in P,
                                   counts:GenericObjectCounts in P, method_base:UInt64,
                                   ref var omitted_void:OmittedVoidNeeds in U,
-                                  report:OperandCheckResult in R, recovery:ReturnRecovery in R) -> bool
+                                  ref var call_targets:CallTargets in F, report:OperandCheckResult in R, recovery:ReturnRecovery in R) -> bool
     where {const owner S, const owner N, const owner T, const owner B, owner L, const owner E,
         owner F, const owner I, owner J,
            owner O, const owner X, const owner H, owner M, const owner C, const owner D, const owner G, owner P, owner U, owner R} {
@@ -23015,6 +23324,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     const ref arguments = members.arguments;
     const ref member_fields = members.fields;
     report.node <- no_node();
+    report.call_targets_used <- 0:UInt64;
     report.diagnostic <- invalid_operand_tree();
     ref tail = make UInt64 { no_node() };
     if (tree.diagnostic != 0:UInt8 || tree.used == 0:UInt64 || tree.used > syntax_len(nodes) ||
@@ -23050,6 +23360,8 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].last_initializer <- no_node();
         facts[at].call_definition <- no_node();
         facts[at].selector_slice_callee <- no_node();
+        facts[at].first_call_target <- 0:UInt64;
+        facts[at].past_call_target <- 0:UInt64;
         facts[at].selector_projection_call <- no_node();
         facts[at].selector_dispatch_argument <- no_node();
         facts[at].slice_conformer <- false;
@@ -23092,8 +23404,10 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     val diagnostic <- 0:UInt8;
     val throws_annotation <- false;
     for (at in 0:UInt64 .. tree.used) {
-        throws_annotation <- inspect_signature(nodes, tree.revision, tree.used, at,
-            signature) == ThrowsSignatureClause;
+        # A grouped signature template remains in the syntax store.
+        # Only the ordinary bound methods have reached a header scope.
+        throws_annotation <- names[at].scope != no_node() &&
+            inspect_signature(nodes, tree.revision, tree.used, at, signature) == ThrowsSignatureClause;
         if (throws_annotation ||
             inspect_catch_binding(nodes, tree.revision, tree.used, at, caught)) {
             annotation <- if (throws_annotation) {
@@ -23271,7 +23585,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         requests = requests; owners = mappings; inherited = inherited; module <- module; calls <- 0:UInt64; bindings <- 0:UInt64; inherited_used <- 0:UInt64; field_capacity <- 0:UInt64; lexical_fields <- imported_field_requirements; regional_roles <- false
     };
     val ready <- check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local, local_count, owners, fields, views,
-        members, cases, demand, generic, report, recovery,
+        members, cases, demand, generic, call_targets, report, recovery,
         0:UInt64, tree.used, tree.used, tree.revision, no_node(), no_node());
     if (recovery.rejected != 0:UInt64) {
         if (!ready) {
@@ -23325,12 +23639,50 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     return true
 }
 
+# The selector snapshot and its access remain live through the call. For
+# this dispatch convention no alternative receives a backing or allocation
+# capability. Check the completed owner demands before emitting entries.
+func mirrored_target_owner_words(links:const NameWork in L, facts:const OperandFacts in F,
+    first:UInt64, used:UInt64) -> bool where {const owner L, const owner F} {
+    val formal <- first;
+    for (unused in 0:UInt64 .. used) {
+        if (formal == no_node()) return false;
+        if (facts[formal].passes_owner != 0:UInt8 &&
+            facts[facts[formal].owner].owner_requirement != (NoOwnerRequirement:OwnerRequirement)) return true;
+        (formal <- links[formal].next):void
+    };
+    return true
+}
+
+func check_mirrored_owner_words(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, call_targets:const CallTargets in F, used:UInt64, revision:UInt64,
+    report:OperandCheckResult in R) -> bool
+    where {const owner N, const owner L, const owner F, owner R} {
+    ref primary = make UInt64 { no_node() };
+    val site <- no_node();
+    for (choice in 0:UInt64 .. report.call_targets_used) {
+        site <- call_targets[choice].site;
+        if (facts[site].call_definition < used &&
+            choice >= facts[site].first_call_target && choice < facts[site].past_call_target) {
+            if (choice == facts[site].first_call_target) {
+                if (!callable_formals(nodes, revision, used, facts[site].call_definition, primary))
+                    return operand_problem(report, site, invalid_operand_tree());
+                if (mirrored_target_owner_words(links, facts, primary, used))
+                    return operand_problem(report, site, unproved_owner())
+            };
+            if (mirrored_target_owner_words(links, facts, call_targets[choice].formals, used))
+                return operand_problem(report, site, unproved_owner())
+        }
+    };
+    return true
+}
+
 # Exception initializers contribute ordinary source arguments to the same
 # substitutions before the visit closes owner requirements.
 export func complete_operand_owner_views(nodes:const ExprNodes in N, tree:const ParseResult in T,
     names:const NameBindings in B, links:const NameWork in L, views:const SuppliedViews in H,
-    cases:const ConstructorCaseFacts in C, facts:OperandFacts in F, owners:CallOwners in O,
-    report:OperandCheckResult in R) -> bool
+    cases:const ConstructorCaseFacts in C, facts:OperandFacts in F, call_targets:const CallTargets in F,
+    owners:CallOwners in O, report:OperandCheckResult in R) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner H, const owner C,
         owner F, owner O, owner R} {
     close_owner_requirement(facts, owners, tree.used, (LexicalAllocator:OwnerRequirement));
@@ -23339,6 +23691,7 @@ export func complete_operand_owner_views(nodes:const ExprNodes in N, tree:const 
     if (report.managed_scopes && !check_scoped_manager_claims(nodes, links, facts, views, cases, owners, tree.used, report)) return false;
     if (report.regional_roles &&
         !close_regional_owner_requirements(nodes, names, links, facts, owners, tree.used, tree.revision, report)) return false;
+    if (!check_mirrored_owner_words(nodes, links, facts, call_targets, tree.used, tree.revision, report)) return false;
     # Number reserved owner words after the syntax-indexed words.
     val next <- tree.used;
     for (site in 0:UInt64 .. tree.used) {

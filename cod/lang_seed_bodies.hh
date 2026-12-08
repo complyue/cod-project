@@ -4227,7 +4227,18 @@ class BodyExtraction {
         const auto &left = method_at(dispatch[i]);
         for (const auto other : std::span(dispatch).subspan(i + 1)) {
           const auto &right = method_at(other);
-          if (overlaps(left, right) && !left.refines_slice_constraints(right) && !right.refines_slice_constraints(left))
+          if (!overlaps(left, right) || left.refines_slice_constraints(right) || right.refines_slice_constraints(left))
+            continue;
+          auto intersection = left.slice_parameters;
+          for (const auto &[slot, constraint] : right.slice_parameters) {
+            const auto [position, inserted] = intersection.try_emplace(slot, constraint);
+            if (inserted) continue;
+            for (size_t field = 0; field < constraint.fields.size(); ++field)
+              if (!position->second.fields[field]) position->second.fields[field] = constraint.fields[field];
+          }
+          if (std::ranges::none_of(dispatch, [&](size_t candidate) {
+                return method_at(candidate).slice_parameters == intersection;
+              }))
             implementation_gap(expr.at, "coverage of overlapping mirrored methods for a forwarded selector");
         }
       }

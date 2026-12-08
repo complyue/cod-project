@@ -87,7 +87,7 @@ using "./../semantics/ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { 
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./../semantics/OperandChecking.cod" complete_operand_owner_views;
 using "./../semantics/OperandChecking.cod" {
-    OperandFacts, ScopedTextOutcomes, CallOwners, OperandCheckResult, ReturnRecovery, OmittedVoidNeeds,
+    OperandFacts, CallTargets, ScopedTextOutcomes, CallOwners, OperandCheckResult, ReturnRecovery, OmittedVoidNeeds,
     unsupported_case_subject, unsupported_case_pattern, unsupported_product_layout, unsupported_text_operation,
     unsupported_transfer_signature, unproved_transfer_owner, unsupported_imported_call, unproved_call_target,
 };
@@ -852,7 +852,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
                                    work:NameWork in W, interfaces:const ModuleInterfaces in I, interface_count:UInt64,
                                    local:ModuleInterfaces in J, local_count:UInt64,
                                    spellings:const SourceBytes in I, spelling_used:UInt64,
-                                   module:UInt64, facts:OperandFacts in F,
+                                   module:UInt64, facts:OperandFacts in F, ref var call_targets:CallTargets in F,
                                    owners:CallOwners in O, views:const SuppliedViews in H,
                                    cases:const ConstructorCaseFacts in H, members:ConcreteMembers in M,
                                    entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G,
@@ -871,7 +871,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     } else {};
     ref operands = make OperandCheckResult {
         actor_use <- false; managed_scopes <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
-        first_slice_field_call <- no_node(); selector_products <- false
+        first_slice_field_call <- no_node(); call_targets_used <- 0:UInt64; selector_products <- false
     };
     ref recovery = make ReturnRecovery {
         maximum <- 0:UInt64; rejected <- 0:UInt64; operand_past <- no_node(); outstanding <- false; budget_stopped <- false
@@ -887,8 +887,8 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, local, local_count, owners, fields, views,
         members, cases, executable,
-        entries, method_count, published_arguments, published_fields, bodies, operations, staged_arguments, counts, method_base, omitted_void, operands, recovery) ||
-        !complete_operand_owner_views(nodes, result.frontend.tree, bindings, work, views, cases, facts, owners, operands)) {
+        entries, method_count, published_arguments, published_fields, bodies, operations, staged_arguments, counts, method_base, omitted_void, call_targets, operands, recovery) ||
+        !complete_operand_owner_views(nodes, result.frontend.tree, bindings, work, views, cases, facts, call_targets, owners, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
         return false;
     } else {};
@@ -900,7 +900,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
 export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
     bindings:const NameBindings in Y,
                                                  work:const NameWork in W,
-                                                     facts:const OperandFacts in F,
+                                                     facts:const OperandFacts in F, call_targets:const CallTargets in F,
                                                  views:const SuppliedViews in H,
                                                  demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q,
                                                  constructions:const ExceptionConstructionFacts in E,
@@ -928,7 +928,7 @@ export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
             handler <- no_node(); catch_binding <- no_node(); first_clause <- no_node(); owning_drain <- false
         });
     if (!check_module_completion(
-        nodes, result.frontend.tree, bindings, work, facts, views, demand, text, constructions, sites,
+        nodes, result.frontend.tree, bindings, work, facts, call_targets, views, demand, text, constructions, sites,
         prefixes, recovery, state, completion, interfaces, interface_count)) {
         binding_diagnostic(nodes, result, module_completion_failed(), completion.diagnostic, completion.node);
         return false;
