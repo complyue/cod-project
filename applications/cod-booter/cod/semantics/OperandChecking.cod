@@ -5108,7 +5108,8 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             facts[operand].case_receipt == no_node() && facts[operand].reservation == no_node();
         if (checked_ref_argument(nodes, argument)) return unproved_owner();
         if (source_only) {
-            if (!(permits_scoped_loan && (slot_call || region_root || forwarded_record)) &&
+            # An indexed loan already names this argument's original typed place.
+            if (!(permits_scoped_loan && (slot_call || region_root || forwarded_record || indexed)) &&
                 !receipt_loan_signature(nodes, links, facts, definition, first, used, revision,
                     allow_writable_array, scoped_aggregate_call, mixed_aggregate_loan))
                 return unproved_owner()
