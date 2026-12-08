@@ -1,3 +1,4 @@
+using "./NameResolution.cod" action_signature_type;
 using "./../graph/ModuleExportStorage.cod" published_slice_product;
 using "./NameResolution.cod" fresh_policy_binding;
 using "./NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
@@ -4381,9 +4382,9 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
 }
 
 export func published_recipe_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
-    spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
+    spellings:const SourceBytes in P, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
     published:UInt64, header:UInt64, selector:UInt64, used:UInt64) -> UInt64
-    where {const owner S, const owner N, const owner G} {
+    where {const owner S, const owner N, const owner P, const owner G} {
     if (published > interfaces.size || header >= published || interfaces[header:InterfaceRow].interface_kind != generic_product_interface() ||
         interfaces[header:InterfaceRow].entry_count >= published - header || spelling_used > spellings.size)
         return no_node();
@@ -4446,6 +4447,7 @@ func remember_product_member_initializer(facts:ConstructorCaseFacts in F, fields
 func placed_member_initializer_kind(arrays:const ArrayMembers in M, fields:const MemberFields in M, site:UInt64)
     -> UInt8 where {const owner M} {
     const ref field = fields[site];
+    if (field.target.type_kind == action_signature_type()) return action_signature_type();
     if (field.mode == ReferenceFormal && field.target.type_kind == builtin_string() && field.readonly) return builtin_string();
     if (field.mode == PointerFormal && field.target.category == ConcreteProductType && !field.raw_target && !field.readonly)
         return closed_product_binding();
@@ -4665,7 +4667,8 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
             return case_problem(report, assignment.destination, repeated_placement_field());
         kind <- placed_member_initializer_kind(arrays, member_fields, field);
         if (kind == 0:UInt8 || (mode == FieldRebind) !=
-            (kind == array_type() || kind == record_type() || kind == builtin_string() || kind == closed_product_binding()))
+            (kind == array_type() || kind == record_type() || kind == builtin_string() || kind == closed_product_binding() ||
+             kind == action_signature_type()))
             return case_problem(report, assignment.destination, unsupported_bits_construction());
         if (kind == array_type() && assignment.input < views.size && (case views[assignment.input] of {
             PreparedArrayConstruction { val placement <-, val reuser <-, } ->

@@ -1,3 +1,4 @@
+using "./../semantics/NameResolution.cod" action_signature_type;
 using "./../syntax/ParserStorage.cod" {
     ActionLocalSites, inspect_action_local, LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal },
 };
@@ -802,6 +803,8 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
             ProductMemberInitializer { val construction <-, val operand <-, val offset <-, val target <-,
                 val offset32 <-, val offset64 <-, val scalar_bytes <-, val nullable <-, } -> {
                 if (construction != at || operand >= item || offset >= words) return item;
+                # Emitting an action requires linked method evidence in addition to the receiver locator.
+                if (target.kind == action_signature_type()) return item;
                 if (target.kind == array_type() || target.kind == record_type() || target.kind == closed_product_binding() ||
                     target.kind == builtin_string() || nullable) {
                     (plans[item] <- make InitializeStoredReference {

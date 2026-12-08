@@ -1,3 +1,8 @@
+using "./../semantics/CaseSchemas.cod" published_recipe_field;
+using "./../semantics/DeclarationTypes.cod" { type_module, type_identity };
+using "./../semantics/NameResolution.cod" action_field_constructor;
+using "./../semantics/GenericInterfaces.cod" { action_field_value_term, stage_field_receiver_type };
+using "./../syntax/ParserStorage.cod" { AssignmentSites, inspect_assignment, AssignmentSyntax { FieldRebind }, checked_ref_argument };
 using "./ModuleExportStorage.cod" InterfacePayload { CheckedSelectorProjection };
 using "./ModuleExportStorage.cod" InterfacePayload { OrdinaryValueFamily };
 using "./../syntax/ParserStorage.cod" ParameterDefaultRecipe { CallerSliceLiteral, CallerSliceInvocation };
@@ -2736,14 +2741,99 @@ func request_imported_product_fields(interfaces:const ModuleInterfaces in I, pub
     return
 }
 
+func action_initializer_result(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    spellings:const SourceBytes in P, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
+    published:UInt64, module:UInt64, definition:UInt64, label:UInt64, used:UInt64) -> UInt64
+    where {const owner S, const owner N, const owner P, const owner G} {
+    val header <- (find_interface(interfaces, published, module, definition)):UInt64;
+    if (header >= published) return no_node();
+    val field <- published_recipe_field(source, nodes, spellings, spelling_used, interfaces, published, header, label, used);
+    if (field == no_node()) return no_node();
+    return action_field_value_term(interfaces, header + 1:UInt64 + interfaces[header:InterfaceRow].entry_count, field + 1:UInt64)
+}
+
+func prepare_field_receiver_request(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, selected:const SelectedExports in E,
+    staged:ModuleInterfaces in I, prefix:UInt64, imported:const ModuleInterfaces in G,
+    spellings:const SourceBytes in G, spelling_used:UInt64, imported_count:UInt64, module:UInt64,
+    requests:GenericConstructionRequests in Q, site:UInt64, label:UInt64, parent:UInt64,
+    owner_site:UInt64, used:UInt64, revision:UInt64, next:UInt64 in C) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, owner I, const owner G, owner Q, owner C} {
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref argument = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (owner_site >= site || inspect_invocation(nodes, revision, used, site, call) != OrdinaryInvocation ||
+        call.arguments >= site || inspect_sequence_entry(nodes, revision, site, call.arguments, argument) != ArgumentSequence ||
+        argument.previous != no_node() || checked_ref_argument(nodes, call.arguments)) return false;
+    val product_module <- type_module(names, selected, parent, module);
+    val product <- type_identity(names, selected, parent);
+    val family_module <- type_module(names, selected, call.callee, module);
+    val family <- type_identity(names, selected, call.callee);
+    if (!(if (family_module == module) {
+        (find_interface(staged, prefix, family_module, family)):UInt64 < prefix
+    } else {
+        (find_interface(imported, imported_count, family_module, family)):UInt64 < imported_count
+    })) return false;
+    val result <- if (product_module == module) {
+        action_initializer_result(source, nodes, source, source.size, staged, prefix, product_module, product, label, used)
+    } else {
+        action_initializer_result(source, nodes, spellings, spelling_used, imported, imported_count, product_module, product, label, used)
+    };
+    if (result == no_node() || requests[site].first != no_node()) return false;
+    val start <- next;
+    val past <- if (product_module == module) {
+        stage_field_receiver_type(staged, start, staged, prefix, result, module, site, family_module, family)
+    } else {
+        stage_field_receiver_type(staged, start, imported, imported_count, result, module, site, family_module, family)
+    };
+    if (past == no_node()) return false;
+    requests[site] <- make GenericConstructionRequest {
+        first <- start; past <- past; site <- site; owner_site <- owner_site;
+        form <- ByConstructor; has_arguments <- true; fitted_target <- false; argument <- argument.item
+    };
+    next <- past;
+    return true
+}
+
+func prepare_field_receiver_requests(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W,
+    staged:ModuleInterfaces in I, prefix:UInt64, imported:const ModuleInterfaces in G,
+    spellings:const SourceBytes in G, spelling_used:UInt64, imported_count:UInt64, module:UInt64,
+    requests:GenericConstructionRequests in Q, parent:UInt64, owner_site:UInt64, body:UInt64,
+    used:UInt64, revision:UInt64, next:UInt64 in C, report:NativeDeclarationResult in R) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, const owner W, owner I,
+        const owner G, owner Q, owner C, owner R} {
+    ref tail = make UInt64 { no_node() };
+    ref item = make UInt64 { no_node() };
+    if (!block_tail(nodes, revision, used, body, tail) ||
+        !first_sequence_entry(nodes, revision, used, tail, BlockSequence, item)) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref field = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node()) return true;
+        if (inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence) return false;
+        if (inspect_assignment(nodes, revision, used, entry.item, field) == FieldRebind &&
+            names[field.input].kind == action_field_constructor() &&
+            !prepare_field_receiver_request(source, nodes, names, selected, staged, prefix, imported, spellings,
+                spelling_used, imported_count, module, requests, field.input, field.destination, parent,
+                owner_site, used, revision, next)) {
+            report.diagnostic <- unsupported_generic_type();
+            report.node <- field.input;
+            return false
+        };
+        (item <- work[item].next):void
+    };
+    return false
+}
+
 # Collect actual construction sites and already bound owners before
 # completing member types or checking each initializer.
-func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameBindings in B,
+func prepare_generic_constructions(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, schemas:const AggregateFacts in A, staged:ModuleInterfaces in I,
-    imported:const ModuleInterfaces in G, imported_count:UInt64, module:UInt64, prefix:UInt64,
+    imported:const ModuleInterfaces in G, spellings:const SourceBytes in G, spelling_used:UInt64,
+    imported_count:UInt64, module:UInt64, prefix:UInt64,
     members:ConcreteMembers in M, views:SuppliedViews in V, report:NativeDeclarationResult in R,
     used:UInt64, revision:UInt64, object_layout:bool) -> bool
-    where {const owner N, const owner B, const owner E, const owner W, const owner A, owner I, const owner G, owner M, owner V, owner R} {
+    where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner A, owner I, const owner G, owner M, owner V, owner R} {
     ref requests = make GenericConstructionRequests(used, make GenericConstructionRequest {
         first <- no_node(); past <- no_node(); site <- no_node(); owner_site <- no_node();
         form <- NoConstruction; has_arguments <- false; fitted_target <- false; argument <- no_node()
@@ -2757,6 +2847,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
     val shape <- PositionalConstruction;
     val requested <- no_node();
     val owner_site <- no_node();
+    ref next = make UInt64 { prefix };
     for (at in 0:UInt64 .. used) {
         if (work[at].type_selection == FixedAggregateFit &&
             inspect_type_assertion(nodes, revision, used, at, assertion) &&
@@ -2796,11 +2887,15 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
                           names[construction.placement].declaration == owner_site))) {
                         (requests[requested].owner_site <- owner_site):void
                     }
-                } }
+                } };
+                if (shape == BracedConstruction && construction.contents != no_node() &&
+                    work[construction.contents].field_action_construction &&
+                    !prepare_field_receiver_requests(source, nodes, names, selected, work, staged, prefix, imported,
+                        spellings, spelling_used, imported_count, module, requests, requested, requests[requested].owner_site,
+                        construction.contents, used, revision, next, report)) return false
             }
         }
     };
-    val next <- prefix;
     if (!reuse_published_member_terms(staged, prefix, requests)) return false;
     for (at in 0:UInt64 .. used) {
         if ((names[at].kind == closed_product_binding() || names[at].kind == closed_array_binding()) &&
@@ -3174,8 +3269,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application, vector_claim, fixed_claim);
     if (generic_prefix == no_node() ||
         (has_member_requests &&
-         !prepare_generic_constructions(nodes, names, selected, work, aggregate_facts, staged_interfaces,
-             published_interfaces, interface_count, progress[0:UInt64].identity, generic_prefix,
+         !prepare_generic_constructions(source, nodes, names, selected, work, aggregate_facts, staged_interfaces,
+             published_interfaces, spellings, spelling_size, interface_count, progress[0:UInt64].identity, generic_prefix,
              members, views, interface_report, used, revision, native)) ||
         (has_member_requests && !complete_named_array_operands(members, aggregate_facts, work,
             published_interfaces, interface_count, staged_interfaces, generic_prefix,
@@ -4352,7 +4447,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             active <- no_node(); module_selection <- no_node(); module_kind <- 0:UInt8; module_scalar <- 0:UInt8; module_shape <- 0:UInt8;
             local_symbol_conflict <- no_node();
             next <- no_node(); next_method <- no_node(); next_specialization <- no_node();
-            first_receiver_method <- no_node(); receiver_specialization <- no_node();
+            first_receiver_method <- no_node(); field_action_construction <- false; receiver_specialization <- no_node();
             first_promise <- no_node(); next_promise <- no_node(); recipe_callee <- false;
             imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;

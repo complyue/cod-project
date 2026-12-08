@@ -2582,6 +2582,69 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
     return writer.next
 }
 
+# Recover the declared value result of a closed niladic action field.
+# This construction shape uses one concrete value type, so the result
+# term is a single builtin or nominal row. The caller checks the selected
+# constructor and receiver method against the actual operand and view.
+export func action_field_value_term(rows:const ModuleInterfaces in I, past:UInt64,
+    type_row:UInt64) -> UInt64 where {const owner I} {
+    if (type_row >= past || past > rows.size) return no_node();
+    val end <- no_node();
+    case rows[type_row:InterfaceRow].payload of {
+        RecipeActionType { val entries <-, val inputs <-, } -> {
+            if (inputs != 0:UInt64 || entries < 2:UInt64 || entries >= past - type_row) return no_node();
+            (end <- type_row + 1:UInt64 + entries):void
+        };
+        _ -> { return no_node() }
+    };
+    val slot <- type_row + 1:UInt64;
+    if (!(case rows[slot:InterfaceRow].payload of {
+        RecipeActionSlot { val mode <-, val owner_role <-, } -> mode == ValueFormal && owner_role == no_node();
+        _ -> false
+    })) return no_node();
+    val result <- slot + 1:UInt64;
+    if (!(case rows[result:InterfaceRow].payload of {
+        RecipeBuiltin { val mode <-, } -> mode == 0:UInt8;
+        RecipeNominal { val mode <-, } -> mode == 0:UInt8;
+        _ -> false
+    })) return no_node();
+    for (effect_row in result + 1:UInt64 .. end) {
+        if (!(case rows[effect_row:InterfaceRow].payload of {
+            RecipeActionException -> true;
+            RecipeActionSymbol -> true;
+            _ -> false
+        })) return no_node()
+    };
+    return result
+}
+
+export func action_member_value_term(rows:const ModuleInterfaces in I, published:UInt64,
+    module:UInt64, product:UInt64, signature:UInt64) -> UInt64 where {const owner I} {
+    val header <- (find_interface(rows, published, module, product)):UInt64;
+    if (header >= published || rows[header:InterfaceRow].interface_kind != generic_product_interface()) return no_node();
+    val past <- header + 1:UInt64 + rows[header:InterfaceRow].entry_count;
+    for (row in header + 1:UInt64 .. past) {
+        if (rows[row:InterfaceRow].declaration == signature &&
+            (case rows[row:InterfaceRow].payload of { RecipeActionType -> true; _ -> false })) {
+            return action_field_value_term(rows, past, row)
+        }
+    };
+    return no_node()
+}
+
+export func stage_field_receiver_type(interfaces:ModuleInterfaces in I, start:UInt64,
+    contract:const ModuleInterfaces in G, limit:UInt64, result:UInt64, module:UInt64, site:UInt64,
+    family_module:UInt64, family:UInt64) -> UInt64
+    where {owner I, const owner G} {
+    if (start >= interfaces.size || interfaces.size - start < 2:UInt64 || result >= limit) return no_node();
+    write_payload_row(interfaces, start, module, site, 0:UInt8, 0:UInt64, 0:UInt64, 0:UInt64,
+        make RecipeApplication {
+            defining_module <- family_module; declaration <- family; arguments <- 1:UInt64; mode <- 0:UInt8
+        });
+    (interfaces[(start + 1:UInt64):InterfaceRow] <- contract[result:InterfaceRow]):void;
+    return start + 2:UInt64
+}
+
 # Extract a closed demand as an ordered type expression. Layout completion
 # consumes this prefix without access to the syntax or name binder.
 export func stage_closed_type(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,

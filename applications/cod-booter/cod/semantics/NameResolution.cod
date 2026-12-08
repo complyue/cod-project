@@ -305,6 +305,7 @@ export data NameWorkSlot {
     next_method:UInt64,
     next_specialization:UInt64,
     first_receiver_method:UInt64,
+    field_action_construction:bool,
     receiver_specialization:UInt64,
     first_promise:UInt64,
     recipe_callee:bool,
@@ -718,6 +719,7 @@ export func receiver_method_binding() -> UInt8 { return 83:UInt8 }
 export func implicit_receiver_binding() -> UInt8 { return 84:UInt8 }
 export func action_local_binding() -> UInt8 { return 85:UInt8 }
 export func action_signature_type() -> UInt8 { return 86:UInt8 }
+export func action_field_constructor() -> UInt8 { return 87:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 # Result contract marker used by the bundled path procedure and its imports.
@@ -3037,6 +3039,9 @@ func resolve_record_fields(source:const SourceBytes in S, nodes:const ExprNodes 
                 (work[assignment.input].array_use <- with_raw_array_binding(work[assignment.input].array_use)):void
             };
             resolve_expression(source, nodes, bindings, work, state, assignment.input);
+            if (bindings[assignment.input].kind == action_field_constructor()) {
+                (work[at].field_action_construction <- true):void
+            };
             state.inline_field_input <- previous_inline;
             (state.field_reference_initializer <- previous_reference):void
         };
@@ -4489,6 +4494,34 @@ func returns_function_value(nodes:const ExprNodes in N, bindings:const NameBindi
         bindings[sites.annotation].kind == function_value_annotation()
 }
 
+# A construction name on the immediate input of a field binding is
+# resolved in the type namespace. The containing field supplies the
+# action contract and placement when its completed declaration is read.
+func bind_action_field_constructor(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R,
+    at:UInt64, callee:UInt64, arguments:UInt64) -> bool
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    if (state.field_reference_initializer != at || name_syntax(nodes, state.syntax_used, callee) != OrdinaryName) return false;
+    val found <- lookup(source, nodes, work, callee, 0:UInt64, state.used);
+    if (found == no_node()) {
+        if (work[callee].module_kind != generic_product_export() ||
+            !select_on_lexical_miss(bindings, work, state, callee, SelectedGenericType:ModuleNameUse, false)) return false
+    } else {
+        val kind <- bindings[found].kind;
+        val definition <- bindings[found].declaration;
+        if (kind != generic_product_binding() &&
+            !(kind == ordinary_selection() && work[definition].module_kind == generic_product_export())) return false;
+        remember(bindings, callee, definition, kind)
+    };
+    if (state.here_group || state.repeated || state.delayed != no_node()) {
+        reject_name(state, at, unsupported_ordinary_construction());
+        return true
+    };
+    remember(bindings, at, callee, action_field_constructor());
+    resolve_list(source, nodes, bindings, work, state, arguments, false, false, false);
+    return true
+}
+
 func resolve_call_head(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
     work:NameWork in W, state:NameState in R, callee:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -5094,6 +5127,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         reject_name(state, at, invalid_module_tree());
                         return;
                     };
+                    if (bind_action_field_constructor(source, nodes, bindings, work, state, at, callee.index, arguments.index))
+                        return;
                     resolve_call_head(source, nodes, bindings, work, state, callee.index);
                     reject_noncallable_shadow(nodes, bindings, work, state, callee.index);
                     if (state.diagnostic != 0:UInt8) return;
