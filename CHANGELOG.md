@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Default the stride in a sheet method group
+
+<a id="k-caller-slice-default-20261208"></a>
+**K-CALLER-SLICE-DEFAULT-20261208.** The seed and checked booter run the sheet report through a renamed import. Each omission reads its caller’s current stride and prepares it once before method selection. An explicit selector skips the helper. A zero stride reaches the `InvalidSliceStepError` handler before any arm runs in either bounds setting. Missing caller names diagnose at the omission and preserve the prior object and both generated providers. The booter rebuilds itself on an 8 MiB stack with seed-identical C providers. The linked successor repeats all 23 sheet observations, the startup tariff and the import depth boundary. [Sheet report](applications/cod-booter/workloads/sheet-method-parameters/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#mirrored-slice-method-parameters)
+
 ## 2026-12-08 — Forward a list of sheet axes through ordinary calls
 
 <a id="k-sheet-axis-packs-20261208"></a>
