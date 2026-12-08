@@ -5395,6 +5395,11 @@ class LLVMEmission {
     const auto &call = checked_.at(&expr);
     const auto &child = call.argument(expr, index);
     const auto &argument = call.arguments.at(index);
+    if (argument.selector_owner) {
+      if (!current_owners) throw std::logic_error("selector loan lacks owner preparation");
+      if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
+      (*current_owners)[index] = owner_identity(*argument.selector_owner, child.at);
+    }
     if (argument.literal_bits) return emit_scalar_literal(*argument.literal_bits, argument.type);
     const auto &operand = checked_.at(&child);
     if (argument.erase_array_extent) {
@@ -8086,6 +8091,15 @@ class LLVMEmission {
                                            b_.CreateExtractValue(incoming, 2)};
     }
     checked_ = {&layout.operations, &layout.exception_comparison_contexts};
+    for (const auto &[input, pattern] : layout.frame.slice_inputs) {
+      auto *ready = block("method.slice.ready");
+      auto *outside_domain = block("method.slice.outside.domain");
+      const auto &type = layout.storage.at(layout.frame.inputs[input].place).type;
+      test_slice_pattern(pattern, type, arguments_[input], ready, outside_domain);
+      b_.SetInsertPoint(outside_domain);
+      b_.CreateUnreachable();
+      b_.SetInsertPoint(ready);
+    }
     call_scope(method, layout);
     control_ = nullptr;
     b_.SetInsertPoint(finish_);

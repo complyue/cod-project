@@ -149,7 +149,7 @@ using "./../syntax/ParserStorage.cod" SequenceSyntax {
     ArgumentSequence, BlockSequence, ModuleSequence, ClauseSequence
 };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry, OtherCallableSyntax };
-using "./../syntax/ParserStorage.cod" FormalSyntax { OrdinaryFormal, HereFormalSyntax };
+using "./../syntax/ParserStorage.cod" FormalSyntax { OrdinaryFormal, HereFormalSyntax, MirroredSliceFormalSyntax };
 using "./../syntax/ParserStorage.cod" is_here_formal;
 using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal, InitializingPlaceFormal };
 using "./../syntax/ParserStorage.cod" AssignmentSyntax {
@@ -10752,6 +10752,9 @@ func receive_formals(nodes:const ExprNodes in N, links:const NameWork in L, fact
     val caller_chain <- no_node();
     val result_view <- no_node();
     ref sites = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
+    ref pattern = make SliceCaseSites {
+        start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+    };
     val form <- OrdinaryFormal;
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (formal == no_node()) {
@@ -10770,7 +10773,8 @@ func receive_formals(nodes:const ExprNodes in N, links:const NameWork in L, fact
             return
         };
         form <- inspect_formal(nodes, state.syntax_revision, state.syntax_used, formal, sites);
-        if (form != OrdinaryFormal && form != HereFormalSyntax) {
+        if (form != OrdinaryFormal && form != HereFormalSyntax && form != MirroredSliceFormalSyntax) {
+            plan.node <- formal;
             plan.diagnostic <- invalid_native_module();
             return;
         };
@@ -10784,6 +10788,16 @@ func receive_formals(nodes:const ExprNodes in N, links:const NameWork in L, fact
             emit(code, plan, receive_parameter(), region_controller(state, formal), index);
             register_fixed_action(code, plan, state, formal)
         } else { emit(code, plan, receive_parameter(), slot(formal), index) };
+        if (form == MirroredSliceFormalSyntax) {
+            if (!inspect_slice_case(nodes, state.syntax_revision, state.syntax_used, sites.signature, pattern)) {
+                plan.node <- sites.signature;
+                plan.diagnostic <- invalid_native_module();
+                return
+            };
+            receive_mirrored_slice_field(facts, code, plan, formal, pattern.start, 0:UInt64);
+            receive_mirrored_slice_field(facts, code, plan, formal, pattern.stop, 1:UInt64);
+            receive_mirrored_slice_field(facts, code, plan, formal, pattern.step, 3:UInt64)
+        };
         if (form == OrdinaryFormal && sites.mode == InitializingPlaceFormal) {
             storage_operation(code, plan, unbind_local(), 0:UInt64, 0:UInt64, formal, formal);
         };
@@ -12560,7 +12574,8 @@ func check_initialized_formals(nodes:const ExprNodes in N, links:const NameWork 
             return;
         };
         form <- inspect_formal(nodes, state.syntax_revision, state.syntax_used, formal, sites);
-        if (form != OrdinaryFormal && form != HereFormalSyntax) {
+        if (form != OrdinaryFormal && form != HereFormalSyntax && form != MirroredSliceFormalSyntax) {
+            plan.node <- formal;
             plan.diagnostic <- invalid_native_module();
             return;
         };

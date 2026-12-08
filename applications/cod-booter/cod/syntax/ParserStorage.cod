@@ -183,6 +183,7 @@ export data ExprPayload =
         previous:NodeLink, binding:NodeId, mode:FormalMode, binding_const:bool, field:bool, raw_target:bool, variadic_at:UInt64,
       }
     | HereFormal { previous:NodeLink, signature:NodeId, }
+    | MirroredSliceFormal { previous:NodeLink, pattern:NodeId, binding:NodeLink, mode:FormalMode, }
     | OwnerConstraint { previous:NodeLink, declared_owner:NodeId, readonly:bool, }
     | TypeConstraint { previous:NodeId, type_name:NodeId, modes:UInt8, upper_bound:NodeLink, }
     | ValueResult { previous:NodeId, type_name:NodeId, readonly:bool, explicit_value:bool, }
@@ -193,6 +194,7 @@ export data ExprPayload =
     | ThrowsClause { previous:NodeId, exception_type:NodeId, }
     | CallableDefinition { header:NodeId, body:NodeId, function_form:bool, lexical:bool, }
     | CallablePromise { header:NodeId, function_form:bool, }
+    | GroupedModuleMethods { tail:NodeId, }
     | CProviderDeclaration { header:NodeId, function_form:bool, }
     | CEntryDefinition { header:NodeId, body:NodeId, function_form:bool, }
     | ArgumentItem { previous:NodeLink, operand:NodeId, checked_ref:bool, selection_at:UInt64, }
@@ -533,6 +535,11 @@ export func inspect_sequence_entry(nodes:const ExprNodes in N, revision:UInt64, 
                 };
                 (Formal { val previous <- previous, val binding <- binding, }) -> {
                     return if (read_sequence_links(nodes, revision, at, previous, binding, entry)) {
+                        FormalSequence:SequenceSyntax
+                    } else { InvalidSequence:SequenceSyntax };
+                };
+                (MirroredSliceFormal { val previous <- previous, val pattern <- pattern, }) -> {
+                    return if (read_sequence_links(nodes, revision, at, previous, pattern, entry)) {
                         FormalSequence:SequenceSyntax
                     } else { InvalidSequence:SequenceSyntax };
                 };
@@ -1555,13 +1562,18 @@ export func is_here_formal(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -
     };
 }
 
-export enum FormalSyntax:UInt8 { InvalidFormal, OrdinaryFormal, HereFormalSyntax, }
+export enum FormalSyntax:UInt8 { InvalidFormal, OrdinaryFormal, HereFormalSyntax, MirroredSliceFormalSyntax, }
 export data FormalSites { binding:UInt64, signature:UInt64, mode:FormalMode, }
 
 func is_formal_node(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
-            case syntax.payload of { (Formal) -> { true }; (HereFormal) -> { true }; (_) -> { false }; }
+            case syntax.payload of {
+                (Formal) -> { true };
+                (HereFormal) -> { true };
+                (MirroredSliceFormal) -> { true };
+                (_) -> { false };
+            }
         };
         (Vacant) -> { false };
     };
@@ -1608,6 +1620,13 @@ export func inspect_formal(nodes:const ExprNodes in N, revision:UInt64, used:UIn
                     sites.mode <- mode;
                     sites.signature <- no_node();
                     OrdinaryFormal:FormalSyntax
+                };
+                (MirroredSliceFormal { val pattern <- pattern, val binding <- binding, val mode <- mode, }) -> {
+                    if (!published_syntax_id(nodes, revision, at, pattern)) return InvalidFormal:FormalSyntax;
+                    if (!optional_syntax_link(nodes, revision, at, binding, sites.binding)) return InvalidFormal:FormalSyntax;
+                    sites.signature <- pattern.index;
+                    sites.mode <- mode;
+                    MirroredSliceFormalSyntax:FormalSyntax
                 };
                 (HereFormal { val signature <- signature, }) -> {
                     if (!published_syntax_id(nodes, revision, at, signature)) return InvalidFormal:FormalSyntax;

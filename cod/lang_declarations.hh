@@ -486,6 +486,7 @@ class ModuleBinder {
 
   bool implies(const CheckedMethod &narrow, const CheckedMethod &broad, bool widening = false) const {
     if (narrow.parameters.size() != broad.parameters.size() || narrow.here.size() != broad.here.size()) return false;
+    if (!narrow.refines_slice_constraints(broad)) return false;
     std::vector<Type> arguments;
     for (size_t i = 0; i < narrow.parameters.size(); ++i) {
       arguments.push_back(independent_input(rigid_type(narrow, narrow.parameters[i]), i, argument_mode(parameter_at(narrow, i))));
@@ -2273,7 +2274,36 @@ class ModuleBinder {
       for (size_t i = 0; i < prepared.here.size(); ++i)
         if (!names.insert(form->parameters[i].name).second) fail(form->parameters[i].at, "duplicate parameter name");
       for (const auto &parameter : prepared.input_parameters()) {
-        if (!names.insert(parameter.name).second) fail(parameter.at, "duplicate parameter name");
+        if (!parameter.name.empty() && !names.insert(parameter.name).second)
+          fail(parameter.at, "duplicate parameter name");
+        if (const auto &pattern = parameter.mirrored_slice) {
+          const auto slice = Type{Type::abstract_type, "Slice", program_.selector_abstractions.slice};
+          const auto argument = parameter.name.empty() ? slice : resolve_signature(parameter.type, parameter.at);
+          const auto owner = std::ranges::find(prepared.input_owners(), parameter.owner, &OwnerParameter::name);
+          const auto mode = argument_mode(parameter);
+          const bool selector_loan = (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref) &&
+              parameter.read_only &&
+              owner != prepared.input_owners().end() && owner->read_only && !owner->root && !owner->explicit_parameter;
+          if (!program_.conforms_to(slice, argument) || (mode != ArgumentMode::value && !selector_loan))
+            implementation_gap(pattern->at, "a mirrored method parameter outside an ordinary selector input");
+          MirroredSliceConstraint constraint{pattern->selector_fields, pattern->text == "..="};
+          size_t written = 0;
+          for (size_t field = 0; field < constraint.fields.size(); ++field) {
+            if (!(constraint.supplied & (1u << field))) continue;
+            const auto &receiver = *pattern->case_bindings.at(written++);
+            if (receiver.annotation) {
+              const auto type = resolve_signature(*receiver.annotation, receiver.at);
+              if (!fixed_integer(field == 2 ? type : brand_backing(type)) || type.kind == Type::opaque_brand)
+                fail(receiver.at, "a mirrored field requires its declared integer type");
+              constraint.fields[field] = type;
+            }
+          }
+          if (!form->body)
+            fail(pattern->at, "a mirrored parameter requires a method body");
+          prepared.slice_parameters.emplace(prepared.parameters.size(), std::move(constraint));
+          prepared.parameters.push_back(argument);
+          continue;
+        }
         if (form->supplied_scope) continue; // The selected receiver supplies this signature.
         if (!parameter.owner.empty() && !owners.contains(parameter.owner)) fail(parameter.at, "unknown parameter owner '" + parameter.owner + "'");
         if (parameter.automatic_conversion) implementation_gap(parameter.at, "automatic parameter conversion contract");

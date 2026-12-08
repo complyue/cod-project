@@ -175,6 +175,10 @@ export data OperatorOperand {
     kind:UInt8, owner_role:UInt8, module:UInt64, identity:UInt64,
 }
 
+export data MirroredSelectorConstraint {
+    supplied:UInt8, stop_inclusive:bool, coordinate:OperatorOperand, step_kind:UInt8,
+}
+
 export data InterfacePayload =
     NoInterfacePayload {} |
     ExtensibleTextFamily {} |
@@ -185,6 +189,7 @@ export data InterfacePayload =
     } |
     CheckedSourceLoanSignature {} |
     SliceConformance {} |
+    MirroredSelectorFormal { constraint:MirroredSelectorConstraint, } |
     CheckedSelectorProjection {
         supplied:UInt8, stop_inclusive:bool, projects_step:bool,
         coordinate:OperatorOperand, step_kind:UInt8, first_type:OperatorOperand, second_type:OperatorOperand,

@@ -84,6 +84,7 @@ struct CheckedArgument {
   bool native_regional_view = false;
   bool native_lexical_view = false;
   bool erase_array_extent = false;
+  std::optional<size_t> selector_owner = {};
   bool aggregate_value() const { return mode == ArgumentMode::value && inline_aggregate_type(type); }
   bool operator==(const CheckedArgument &) const = default;
 };
@@ -140,6 +141,7 @@ struct CasePattern {
     unsigned supplied;
     bool stop_inclusive;
     std::array<const Expression *, 3> bindings{};
+    bool operator==(const Slice &) const = default;
   };
   std::shared_ptr<const Slice> slice_pattern = {};
 };
@@ -240,6 +242,7 @@ struct CheckedOperation {
   bool read_only = false;
   bool fixed_binding = false;
   bool view = false;
+  std::optional<bool> selector_inclusive = {};
   bool selector_field = false;
   bool discarded_view = false;
   PayloadReadiness readiness = PayloadReadiness::ready;
@@ -552,6 +555,7 @@ struct CheckedBinding {
   bool native_reference_slot = false;
   bool array_selection_slot = false;
   // A lexical slot holds the selected offset under a proved regional owner.
+  std::optional<bool> selector_inclusive = {};
   bool regional_record_slot = false;
 };
 
@@ -590,6 +594,7 @@ struct CheckedInput {
 };
 struct CheckedFrame {
   std::vector<CheckedInput> inputs;
+  std::map<size_t, CasePattern::Slice> slice_inputs;
   // Ordinary methods name a representative operand. Outlined scopes can
   // instead supply the identity from their prepared owner mapping.
   std::map<size_t, std::optional<size_t>> owners;
@@ -660,6 +665,19 @@ struct CheckedLexicalHere {
   CheckedHereTarget target;
   bool operator==(const CheckedLexicalHere &) const = default;
 };
+struct MirroredSliceConstraint {
+  unsigned supplied;
+  bool stop_inclusive;
+  std::array<std::optional<Type>, 3> fields{};
+
+  bool refines(const MirroredSliceConstraint &other) const {
+    if (supplied != other.supplied || stop_inclusive != other.stop_inclusive) return false;
+    for (size_t i = 0; i < fields.size(); ++i)
+      if (other.fields[i] && fields[i] != other.fields[i]) return false;
+    return true;
+  }
+};
+
 struct CheckedMethod {
   const Form *source = nullptr;
   std::string operation; // Semantic operation identity, independent of the local alias.
@@ -671,6 +689,7 @@ struct CheckedMethod {
   std::optional<size_t> preceding_operator_family;
   std::optional<size_t> instance;
   std::vector<Type> parameters;
+  std::map<size_t, MirroredSliceConstraint> slice_parameters;
   ResultContract result;
   std::optional<size_t> caller_result_owner;
   std::set<size_t> throws_categories;
@@ -709,6 +728,13 @@ struct CheckedMethod {
 
   };
   std::optional<ScopeInputs> scope_inputs;
+  bool refines_slice_constraints(const CheckedMethod &other) const {
+    for (const auto &[slot, constraint] : other.slice_parameters) {
+      const auto source = slice_parameters.find(slot);
+      if (source == slice_parameters.end() || !source->second.refines(constraint)) return false;
+    }
+    return true;
+  }
   size_t here_inputs() const {
     return here.size() + (scope_inputs ? scope_inputs->lexical_here.size() : 0);
   }

@@ -1133,6 +1133,7 @@ class BodyExtraction {
     op.owners.insert(local.owner);
     op.view = true;
     op.read_only = binding.read_only;
+    op.selector_inclusive = binding.selector_inclusive;
     op.fixed_binding = binding.fixed;
     op.regional_storage = binding.retained_abstract_target;
     op.nullable_view = binding.nullable;
@@ -1597,6 +1598,7 @@ class BodyExtraction {
         text_place || parameter.read_only || (mode == ArgumentMode::value && parameter.fixed_binding),
         parameter.fixed_binding || mode == ArgumentMode::borrowed_handle || (type == Type::string && !text_place),
         owner, !local_region);
+    if (mode == ArgumentMode::value) body.instance.storage.at(*local.place).borrowed = false;
     // A borrowed reference slot is present even when its current target is null.
     auto &binding = body.instance.bindings.at(local.binding);
     binding.nullable = (mode == ArgumentMode::borrowed_ptr && !text_place) ||
@@ -1605,6 +1607,12 @@ class BodyExtraction {
     binding.array_selection_slot = parameter.selects_caller_ref_slot() && named_array(program, type);
     frame.inputs.push_back({*local.place, mode, parameter.selects_caller_place()});
     return local;
+  }
+
+  static bool readonly_selector_input(const CheckedProgram &program, const Parameter &parameter,
+                                      ArgumentMode mode, const Type &type) {
+    return (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref) &&
+        parameter.read_only && program.selector_abstraction(type);
   }
 
   static bool ordinary_loan(const CheckedProgram &program, const Parameter &parameter, ArgumentMode mode, const Type &type) {
@@ -2457,6 +2465,7 @@ class BodyExtraction {
       result.fixed_binding = source.fixed_binding;
       result.view = source.view;
       result.selector_field = source.selector_field;
+      result.selector_inclusive = source.selector_inclusive;
       result.independent_bits_result = source.independent_bits_result;
       if (source.independent_bits_result) result.operand_type = source.operand_type;
       result.nullable_view = source.nullable_view;
@@ -2642,7 +2651,9 @@ class BodyExtraction {
     }
 
     void bind_input(const Parameter &parameter, const Type &type) {
-      const auto mode = argument_mode(parameter);
+      const auto declared_mode = argument_mode(parameter);
+      const auto mode = readonly_selector_input(declarations(), parameter, declared_mode, type)
+          ? ArgumentMode::value : declared_mode;
       const bool slot = parameter.selects_caller_ref_slot();
       const bool native_handle = mode == ArgumentMode::borrowed_handle && type.kind == Type::native_handle;
       const auto owner = mode == ArgumentMode::owning_region ? body_.instance.bindings.size() + 1
@@ -3716,7 +3727,9 @@ class BodyExtraction {
           const auto first_role = std::ranges::find(first_roles, prior.owner, &OwnerParameter::name);
           if (role == roles.end() || first_role == first_roles.end() ||
               role - roles.begin() != first_role - first_roles.begin() ||
-              parameter.read_only != prior.read_only || !ordinary_loan(program, parameter, mode, type)) return false;
+              parameter.read_only != prior.read_only ||
+              (!ordinary_loan(program, parameter, mode, type) &&
+               !(role->read_only && readonly_selector_input(program, parameter, mode, type)))) return false;
         }
       }
       return true;
@@ -3768,7 +3781,8 @@ class BodyExtraction {
         if (mode == ArgumentMode::borrowed_ref && formal == Type::c_string && call &&
             types[i] == Type::string && c_string_literal(*call->children[i])) continue;
         if (mode == ArgumentMode::owning_exception && program.covers_exception_type(types[i], formal)) continue;
-        if (mode == ArgumentMode::value && program.selector_abstraction(formal) &&
+        if ((mode == ArgumentMode::value || readonly_selector_input(program, method.input_parameters()[i], mode, formal)) &&
+            program.selector_abstraction(formal) &&
             program.conforms_to(types[i], formal)) continue;
         if (mode != ArgumentMode::value || !accepts_argument(types[i], formal, mode)) return false;
       }
@@ -4158,6 +4172,31 @@ class BodyExtraction {
       return extraction_.specialize_arguments(candidates[selected], std::move(arguments), expr.at);
     }
 
+    bool matches_mirrored_inputs(const Expression &expr, const CheckedOperation &binding,
+                                const CheckedMethod &method, std::span<const Type> types,
+                                std::span<const CheckedOperation *const> operands) const {
+      const auto &program = declarations();
+      for (const auto &[slot, constraint] : method.slice_parameters) {
+        const auto &type = types[slot];
+        const auto &actual = ungrouped_expression(binding.argument(expr, slot));
+        if (!program.slice_value(type)) {
+          if (program.selector_abstraction(type) && type.identity != program.selector_abstractions.range)
+            implementation_gap(actual.at, "the incoming selector domain of a mirrored method call");
+          return false;
+        }
+        const auto &fields = program.schemas.at(type.identity).fields;
+        for (size_t i = 0; i < constraint.fields.size(); ++i) {
+          const bool supplied = fields[i].type != Type::boolean;
+          if (supplied != bool(constraint.supplied & (1u << i)) ||
+              (constraint.fields[i] && *constraint.fields[i] != fields[i].type)) return false;
+        }
+        if (!operands[slot] || !operands[slot]->selector_inclusive)
+          implementation_gap(actual.at, "the endpoint policy at a mirrored method call");
+        if (*operands[slot]->selector_inclusive != constraint.stop_inclusive) return false;
+      }
+      return true;
+    }
+
     size_t select_overload(const Expression &expr, const CheckedFamily &family,
                            std::vector<const CheckedOperation *> &operands,
                            const CheckedOperation *prepared_first, const CheckedOperation &binding,
@@ -4204,6 +4243,11 @@ class BodyExtraction {
         operands[i] = &arg;
         types[i] = arg.type;
       }
+      std::erase_if(candidates, [&](size_t id) {
+        return !matches_mirrored_inputs(expr, binding, extraction_.method(id), types, operands);
+      });
+      if (candidates.empty())
+        fail(expr.at, "no applicable method for " + overload_name(expr, extraction_.method(family.methods.front())));
       const auto &selectors = declarations().selector_abstractions;
       std::optional<size_t> axis;
       for (size_t i = 0; i < types.size(); ++i) {
@@ -4299,8 +4343,11 @@ class BodyExtraction {
           const auto &method = definition(id);
           const bool dominated = std::ranges::any_of(applicable, [&](size_t other) {
             const auto &alternative = definition(other);
-            return matches_fixed_inputs(program, method, alternative.parameters, widening, nullptr, numerals, arrays) &&
-                   !matches_fixed_inputs(program, alternative, method.parameters, widening, nullptr, numerals, arrays);
+            const auto refines = [&](const CheckedMethod &narrow, const CheckedMethod &broad) {
+              return narrow.refines_slice_constraints(broad) &&
+                     matches_fixed_inputs(program, broad, narrow.parameters, widening, nullptr, numerals, arrays);
+            };
+            return refines(alternative, method) && !refines(method, alternative);
           });
           if (dominated) continue;
           if (best)
@@ -4635,9 +4682,27 @@ class BodyExtraction {
                                             OrdinaryLoans &loans) {
       const auto &parameter = target.input_parameters()[index];
       const auto mode = argument_mode(parameter);
+      const auto &formal = target.parameters.at(index);
+      if (readonly_selector_input(declarations(), parameter, mode, formal)) {
+        const auto &roles = target.input_owners();
+        const auto role = std::ranges::find(roles, parameter.owner, &OwnerParameter::name);
+        expect(role != roles.end() && role->read_only && !role->root && !role->explicit_parameter &&
+                   !deferred && !source.checked_ref_argument,
+               source.at, "seed needs a synchronous readonly selector input with a const owner");
+        expect(declarations().slice_value(arg.type) || declarations().bounded_range(arg.type) ||
+                   declarations().selector_abstraction(arg.type),
+               source.at, "an owner-qualified selector input needs a builtin selector value or a forwarded selector");
+        const auto owner = arg.view ? single_owner(arg, source.at) : named_owner("", source.at);
+        const auto ordinal = static_cast<size_t>(role - roles.begin());
+        const auto [previous, inserted] = loans.owners.emplace(ordinal, owner);
+        expect(inserted || previous->second == owner, source.at, "one formal owner needs the same actual owner");
+        takes_complete_value(source, arg, formal);
+        CheckedArgument argument{ArgumentMode::value, formal};
+        argument.selector_owner = owner;
+        return argument;
+      }
       const auto reference = ordinary_reference(parameter, source, arg);
       if (deferred && mode != ArgumentMode::value) require_deferred_loan(arg, source.at);
-      const auto &formal = target.parameters.at(index);
       if (deferred && mode == ArgumentMode::value && declarations().selector_abstraction(formal))
         implementation_gap(source.at, "a saved abstract selector argument for deferred invocation");
       const bool prepared_owner = prepares_reference_owner(source, arg, mode);
@@ -5084,7 +5149,13 @@ class BodyExtraction {
       }
       std::optional<SelectorOverload> selector_overload;
       bool selected_nominal_receiver = false;
-      auto method_id = operator_method ? *operator_method : selected->methods.size() == 1 ? selected->methods.front() :
+      const bool has_mirrored_inputs = std::ranges::any_of(selected->methods, [&](size_t id) {
+        return !extraction_.method(id).slice_parameters.empty();
+      });
+      if (has_mirrored_inputs && (operator_method || expr.has_here_body() || deferred))
+        implementation_gap(expr.at, "a mirrored method call outside the direct ordinary call profile");
+      auto method_id = operator_method ? *operator_method :
+          selected->methods.size() == 1 && !has_mirrored_inputs ? selected->methods.front() :
           expr.has_here_body() ? select_supplied_overload(expr, *selected, operands) :
           select_overload(expr, *selected, operands, prepared_first, op, selector_overload, selected_nominal_receiver);
       if (selector_overload && (deferred || region_receiver || expr.has_here_body()))
@@ -7702,8 +7773,8 @@ class BodyExtraction {
       const auto &target = extraction_.method(id);
       if (target.source->kind != Form::Kind::function || target.source->c_linkage ||
           target.source->explicit_captures || !target.operation.empty() || !target.type_parameters.empty() ||
-          !target.here.empty() || !target.input_owners().empty() || target.result.mode != ResultMode::value ||
-          !target.result.type ||
+          !target.here.empty() || !target.input_owners().empty() || !target.slice_parameters.empty() ||
+          target.result.mode != ResultMode::value || !target.result.type ||
           !std::ranges::all_of(target.input_parameters(), [](const Parameter &parameter) {
             return argument_mode(parameter) == ArgumentMode::value && !parameter.variadic &&
                 !parameter.automatic_conversion && !parameter.selects_caller_place();
@@ -7904,6 +7975,7 @@ class BodyExtraction {
       const auto local = declare(expr.at, expr.text, type, value,
                                  value ? fixed : expr.read_only || initial->read_only, fixed, owner);
       auto &binding = body_.instance.bindings.at(local.binding);
+      if (value && fixed) binding.selector_inclusive = initial->selector_inclusive;
       binding.nullable = nullable;
       binding.retained_abstract_target = abstract_loan;
       const bool inline_regional_array = !receiving && initial && type.kind == Type::array &&
@@ -8905,6 +8977,7 @@ class BodyExtraction {
       if (operands[2]) record_exception_departure(ExceptionCategory::invalid_slice_step);
       CheckedOperation result;
       result.type = extraction_.nominal_layouts_.slice_type(types);
+      result.selector_inclusive = source.text == "..=";
       bind_bits_result(result.type, result);
       return result;
     }
@@ -13608,6 +13681,29 @@ class BodyExtraction {
       return remember(body, CheckedOperation{});
     }
 
+    void bind_mirrored_inputs(std::span<const Parameter> parameters) {
+      for (const auto &[slot, constraint] : method_->slice_parameters) {
+        const auto &pattern = *parameters[slot].mirrored_slice;
+        CasePattern::Slice receipt{constraint.supplied, constraint.stop_inclusive};
+        size_t written = 0;
+        for (size_t field = 0; field < constraint.fields.size(); ++field) {
+          if (!(constraint.supplied & (1u << field))) continue;
+          const auto &binding = *pattern.case_bindings.at(written++);
+          if (binding.declaration_kind.empty()) continue;
+          const auto type = constraint.fields[field].value_or(Type::selector_field);
+          const auto place = declare(binding.at, binding.text, type, true, false, binding.fixed_binding, 0);
+          remember(binding, place_operand(body_.instance, place));
+          receipt.bindings[field] = &binding;
+          if (!constraint.fields[field])
+            body_.selector_fields.emplace(*place.place, BoundSelectorField{slot, &pattern, field});
+        }
+        CheckedOperation operation;
+        operation.case_pattern.slice_pattern = std::make_shared<CasePattern::Slice>(receipt);
+        remember(pattern, std::move(operation));
+        body_.instance.frame.slice_inputs.emplace(slot, receipt);
+      }
+    }
+
     BodyBinding extract_body() {
       if (tracks_defer_inputs() || tracks_exits()) replay_departures_.emplace();
       if (delayed_supplier_body()) {
@@ -13618,7 +13714,14 @@ class BodyExtraction {
       }
       if (method_) {
         const auto parameters = method_->input_parameters();
-        for (size_t i = 0; i < parameters.size(); ++i) bind_input(parameters[i], method_->parameters[i]);
+        for (size_t i = 0; i < parameters.size(); ++i) {
+          if (parameters[i].name.empty() && parameters[i].mirrored_slice) {
+            auto unnamed = parameters[i];
+            unnamed.name = "$slice." + std::to_string(i);
+            bind_input(unnamed, method_->parameters[i]);
+          } else bind_input(parameters[i], method_->parameters[i]);
+        }
+        bind_mirrored_inputs(parameters);
         if (const auto destination = method_->caller_result_owner)
           body_.instance.frame.owners.try_emplace(input_owner(*destination), std::nullopt);
         if (method_->sum_initializer) body_.instance.frame.owners.try_emplace(input_owner(0), std::nullopt);

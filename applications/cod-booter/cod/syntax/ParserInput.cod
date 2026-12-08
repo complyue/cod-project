@@ -1,11 +1,11 @@
 using "ASCII" ASCII {
     LEFT_PAREN, RIGHT_PAREN, PLUS, COMMA, MINUS, COLON, SEMICOLON, LESS_THAN, EQUAL, LEFT_BRACKET, RIGHT_BRACKET,
-    LEFT_BRACE, RIGHT_BRACE, PIPE
+    LEFT_BRACE, RIGHT_BRACE, PIPE, PERIOD, UNDERSCORE
 };
 using "./Lexer.cod" {
     symbol_name, const_word, exception_word, identifier, in_word, lexical_error, not_word, own_word, owner_word, punctuation,
     reserved_lexical_binder, reserved_module_name, postpon_word, catch_word, eager_arithmetic_code,
-    val_word, ref_word, ptr_word,
+    val_word, ref_word, ptr_word, by_word,
 };
 using "./ParserStorage.cod" {
     AstRow, ExprNodes, ExprNode, ExprPayload, SourceSpan, NodeId, Tokens, len, no_node, syntax_first, syntax_past, parse_report_code,
@@ -13,7 +13,7 @@ using "./ParserStorage.cod" {
 using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./ParserStorage.cod" ExprPayload {
     SymbolReference, NameReference, ModuleSyntax, ModuleItem, BlockSyntax, ScopeSyntax, BlockItem, AnnotatedBinding,
-        OwnerQualifiedType, AppliedType, TypeListItem, StructuralOwnerConstraint
+        OwnerQualifiedType, AppliedType, TypeListItem, StructuralOwnerConstraint, SliceCasePattern
 };
 using "./ParserStorage.cod" AstSlot { Occupied };
 using "./ParserStorage.cod" {
@@ -41,6 +41,8 @@ export func expected_name() -> UInt8 { return 19:UInt8; }
 
 export func expected_type() -> UInt8 { return 20:UInt8; }
 
+export func unsupported_case_pattern() -> UInt8 { return 48:UInt8; }
+
 export func expected_c_linkage() -> UInt8 { return 29:UInt8; }
 
 export func punct_at(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -57,6 +59,17 @@ export func punct_pair_at(source:const SourceBytes in S, tokens:const Tokens in 
     if (at >= past || tokens[at].kind != punctuation()) return false;
     val first <- tokens[at].first;
     return tokens[at].past - first == 2:UInt64 && source[first] == left && source[first + 1:UInt64] == right;
+}
+
+export func range_delimiter(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64)
+    -> UInt8 where {const owner S, const owner T} {
+    if (first >= past || tokens[first].kind != punctuation()) return 0:UInt8;
+    if (punct_pair_at(source, tokens, first, past, PERIOD, PERIOD)) return 1:UInt8;
+    val low <- tokens[first].first;
+    if (tokens[first].past - low == 3:UInt64 &&
+        source[low] == PERIOD && source[low + 1:UInt64] == PERIOD && source[low + 2:UInt64] == EQUAL)
+        return 2:UInt8;
+    return 0:UInt8
 }
 
 export func closing_token(tokens:const Tokens in T, opening:UInt64, past:UInt64) -> UInt64 where {const owner T} {
@@ -668,4 +681,96 @@ export func recover_syntax(source:const SourceBytes in S, tokens:const Tokens in
     where {const owner S, const owner T, owner A, owner R} {
     if (result.exhausted || result.diagnostic == 0:UInt8 || start > past || past >= len(tokens)) return false;
     return recover_syntax_until(tokens, nodes, result, start, recovery_boundary(source, tokens, start, past, role), past, role)
+}
+
+func slice_case_wildcard(source:const SourceBytes in S, tokens:const Tokens in T,
+    at:UInt64, past:UInt64) -> bool where {const owner S, const owner T} {
+    return at < past && tokens[at].past - tokens[at].first == 1:UInt64 && source[tokens[at].first] == UNDERSCORE
+}
+
+export func starts_mirrored_slice_pattern(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, close:UInt64)
+    -> bool where {const owner S, const owner T} {
+    if (first >= close) return false;
+    if (range_delimiter(source, tokens, first, close) != 0:UInt8) return true;
+    if (!val_word(source, tokens[first]) && !slice_case_wildcard(source, tokens, first, close)) return false;
+    val at <- first + 1:UInt64;
+    val mark <- 0:UInt8;
+    val nested <- no_node();
+    for (unused in first + 1:UInt64 .. close) {
+        if (at >= close) return false;
+        if (range_delimiter(source, tokens, at, close) != 0:UInt8) return true;
+        mark <- punct_at(source, tokens, at, close);
+        if (mark == LEFT_PAREN || mark == LEFT_BRACKET || mark == LEFT_BRACE) {
+            nested <- closing_token(tokens, at, close);
+            if (nested == no_node()) return false;
+            (at <- nested + 1:UInt64):void
+        } else { (at <- at + 1:UInt64):void }
+    };
+    return false
+}
+
+func parse_slice_case_field(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> UInt64
+    where {const owner S, const owner T, owner A, owner R} {
+    val at <- result.next;
+    if (slice_case_wildcard(source, tokens, at, past)) {
+        result.next <- at + 1:UInt64;
+        return no_node()
+    };
+    if (at >= past || !val_word(source, tokens[at])) {
+        result.diagnostic <- unsupported_case_pattern();
+        return no_node()
+    };
+    result.next <- at + 1:UInt64;
+    if (!parse_binding_name(source, tokens, nodes, result, past, false, false, false)) return no_node();
+    return result.root
+}
+
+export func parse_mirrored_slice_pattern(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, close:UInt64) -> void
+    where {const owner S, const owner T, owner A, owner R} {
+    val first <- tokens[result.next].first;
+    ref start = make NoLink {};
+    ref stop = make NoLink {};
+    ref step = make NoLink {};
+    val has_start <- range_delimiter(source, tokens, result.next, close) == 0:UInt8;
+    if (has_start) {
+        val written_start <- parse_slice_case_field(source, tokens, nodes, result, close);
+        if (result.diagnostic != 0:UInt8) return;
+        if (written_start != no_node()) {
+            start = make LinkTo { node <- make NodeId { revision <- result.revision; index <- written_start } };
+            {}
+        }
+    };
+    val delimiter <- range_delimiter(source, tokens, result.next, close);
+    if (delimiter == 0:UInt8) {
+        (result.diagnostic <- unsupported_case_pattern()):void;
+        return
+    };
+    result.next <- result.next + 1:UInt64;
+    val has_stop <- result.next < close && !by_word(source, tokens[result.next]);
+    if (has_stop) {
+        if (has_start) { (result.diagnostic <- unsupported_case_pattern()):void; return };
+        val written_stop <- parse_slice_case_field(source, tokens, nodes, result, close);
+        if (result.diagnostic != 0:UInt8) return;
+        if (written_stop != no_node()) {
+            stop = make LinkTo { node <- make NodeId { revision <- result.revision; index <- written_stop } };
+            {}
+        }
+    };
+    val has_step <- result.next < close && by_word(source, tokens[result.next]);
+    if (has_step) {
+        result.next <- result.next + 1:UInt64;
+        val written_step <- parse_slice_case_field(source, tokens, nodes, result, close);
+        if (result.diagnostic != 0:UInt8) return;
+        if (written_step != no_node()) {
+            step = make LinkTo { node <- make NodeId { revision <- result.revision; index <- written_step } };
+            {}
+        }
+    };
+    val supplied <- (if (has_start) { 1:UInt8 } else { 0:UInt8 }) +
+        (if (has_stop) { 2:UInt8 } else { 0:UInt8 }) + (if (has_step) { 4:UInt8 } else { 0:UInt8 });
+    append_syntax_node(nodes, result, first, tokens[result.next - 1:UInt64].past, make SliceCasePattern {
+        start <- start; stop <- stop; step <- step; supplied <- supplied; stop_inclusive <- delimiter == 2:UInt8
+    })
 }
