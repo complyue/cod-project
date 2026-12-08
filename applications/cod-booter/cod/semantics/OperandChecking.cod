@@ -11649,6 +11649,17 @@ export func ordinary_value_family_rows(nodes:const ExprNodes in N, names:const N
     return rows
 }
 
+func write_value_family_payload(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
+    first_promise:UInt64, first_default:UInt64, payload:InterfacePayload in I) -> void
+    where {const owner N, owner I} {
+    ref recipe = make UnrepresentedDefault {};
+    collect_default_recipe(nodes, revision, used, first_default, recipe);
+    payload <- make OrdinaryValueFamily {
+        first_promise <- first_promise; first_default_site <- first_default; default_recipe <- recipe
+    };
+    return
+}
+
 # A profile limit on any member leaves the family unpublished. The caller
 # then uses an existing specialized route or reports a located call limit.
 func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWork in L,
@@ -11670,16 +11681,13 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
     val group <- callable_group_header(nodes, revision, first_method);
     val first_default <- if (group == no_node()) { no_node() }
                          else { first_parameter_default(nodes, revision, used, group) };
-    val default_recipe <- make UnrepresentedDefault {};
-    collect_default_recipe(nodes, revision, used, first_default, default_recipe);
     for (unused in 0:UInt64 .. used) {
         if (method == no_node()) {
             write_interface_header(rows[start:InterfaceRow], module, head, ordinary_value_family_interface(),
                 0:UInt8, next - start - 1:UInt64);
             rows[start:InterfaceRow].membership <- if (has_pack) { VariadicMethod } else { FixedMethods };
-            (rows[start:InterfaceRow].payload <- make OrdinaryValueFamily {
-                first_promise <- links[head].first_promise; first_default_site <- first_default; default_recipe <- default_recipe
-            }):void;
+            write_value_family_payload(nodes, revision, used, links[head].first_promise, first_default,
+                rows[start:InterfaceRow].payload);
             return next
         };
         if (inspect_callable(nodes, revision, used, method, callable) != ModuleCallable ||
