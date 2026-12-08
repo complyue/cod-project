@@ -180,6 +180,7 @@ export data ExprPayload =
     | ScopeSyntax { items:NodeLink, ptr_bits:UInt64, }
     | BlockItem { previous:NodeLink, expression:NodeId, }
     | CallableHeader { name:NodeId, parameters:NodeLink, opening:UInt64, }
+    | ReceiverCallableHeader { receiver:NodeId, readonly:bool, name:NodeId, parameters:NodeLink, opening:UInt64, }
     | ScopedProcedureHeader { name:NodeId, parameters:NodeLink, opening:UInt64, }
     | AnnotatedBinding { name:NodeId, annotation:NodeId, readonly:bool, colon:UInt64, }
     | OwnerQualifiedType { target:NodeId, declared_owner:NodeId, anchor:UInt64, }

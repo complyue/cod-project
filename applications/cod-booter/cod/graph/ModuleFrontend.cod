@@ -10,7 +10,7 @@ using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" parameter_default_first;
 using "./../syntax/ParserStorage.cod" ExprPayload {
     NameReference, IntegerLiteral, TypedIntegerLiteral, CheckedTypeAssertion, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult,
-    DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause,
+    DeferredClauses, LocalCallableSlot, CallableDefinition, ReceiverCallableHeader, RaiseWithCause,
     RethrowWithCause, NamedArgument, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction,
     BorrowHandleConstruction, HereFormal, HereInvocation, HereSupply, RegionDefinition, OwningRegionBinding, RegionConstruction, OwningRegionResult,
     ProcedureSymbol, ScopedProcedureDefinition, ProcedureActivation, SymbolicInvocation, ValueSymbol,
@@ -377,6 +377,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 ActionType -> unsupported_action_signature();
                 ActionBinding -> unsupported_action_signature();
                 InvocationEffects -> unsupported_action_signature();
+                ReceiverCallableHeader -> unsupported_action_signature();
                 (RaiseWithCause) -> { 42:UInt8 };
                 (NamedThrow) -> { constructing_throw_profile(nodes, revision, used, at) };
                 (RethrowWithCause) -> { 44:UInt8 };

@@ -784,17 +784,22 @@ export func indexed_operator_close(source:const SourceBytes in S, tokens:const T
     return if (punct_at(source, tokens, close, past) == RIGHT_PAREN) { close } else { no_node() }
 }
 
-export func parenthesized_action_operator(source:const SourceBytes in S, tokens:const Tokens in T,
+export func action_operator_at(source:const SourceBytes in S, tokens:const Tokens in T,
     at:UInt64, past:UInt64) -> bool where {const owner S, const owner T} {
-    if (punct_at(source, tokens, at, past) != LEFT_PAREN ||
-        punct_at(source, tokens, at + 2:UInt64, past) != RIGHT_PAREN ||
-        tokens[at + 1:UInt64].kind != punctuation()) return false;
-    val first <- tokens[at + 1:UInt64].first;
-    val end <- tokens[at + 1:UInt64].past;
+    if (at >= past || tokens[at].kind != punctuation()) return false;
+    val first <- tokens[at].first;
+    val end <- tokens[at].past;
     if (end - first == 2:UInt64) return source_spelling_is(source, first, end, "·");
     if (end - first != 3:UInt64) return false;
     return source_spelling_is(source, first, end, ">>=") || source_spelling_is(source, first, end, "<$>") ||
         source_spelling_is(source, first, end, "<&>") || source_spelling_is(source, first, end, "<|>")
+}
+
+export func parenthesized_action_operator(source:const SourceBytes in S, tokens:const Tokens in T,
+    at:UInt64, past:UInt64) -> bool where {const owner S, const owner T} {
+    return punct_at(source, tokens, at, past) == LEFT_PAREN &&
+        punct_at(source, tokens, at + 2:UInt64, past) == RIGHT_PAREN &&
+        action_operator_at(source, tokens, at + 1:UInt64, past)
 }
 
 export func parse_resource_name(source:const SourceBytes in S, tokens:const Tokens in T,

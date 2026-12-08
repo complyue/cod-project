@@ -181,6 +181,10 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: expected val, ref or ptr joined by '|' in the element-mode set\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 76)
         fputs(": error: duplicate element mode\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 77)
+        fputs(": error: parenthesize this combination of action and expression operators\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 78)
+        fputs(": error: declare the receiver before .(()) and put the remaining parameters in the list\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 254)
         fputs(": error: a type default can use only earlier type parameters\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 255)
@@ -370,7 +374,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 4 && diagnostic->code == 185)
         fputs(": error: case pattern type cannot match the subject type\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 186)
-        fputs(": error: action types and invocation clauses are outside the supported checking profile\n", stderr);
+        fputs(": error: action signatures and receiver call methods are outside the supported checking profile\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 194)
         fputs(": error: membership test cannot match the operand type\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 195)
