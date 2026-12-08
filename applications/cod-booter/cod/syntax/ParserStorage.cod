@@ -1570,6 +1570,75 @@ export func inspect_type_annotation(nodes:const ExprNodes in N, revision:UInt64,
     };
 }
 
+export data ActionLocalSites { binding:UInt64, initializer:UInt64, }
+
+export func inspect_action_local(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ActionLocalSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ActionBinding { val binding <-, val initializer <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, binding) ||
+                    !published_syntax_id(nodes, revision, at, initializer)) return false;
+                sites.binding <- binding.index;
+                sites.initializer <- initializer.index;
+                true
+            };
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
+export data ActionSignatureSites {
+    owner_name:UInt64, input_tail:UInt64, result_type:UInt64, result_owner:UInt64, result_mode:FormalMode, readonly:bool,
+    throwing:UInt64, incoming:UInt64,
+}
+
+export func inspect_action_signature(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ActionSignatureSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ActionType { val input_types <-, val result_type <-, val throwing <-, val incoming <-, val receiver_owner <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, receiver_owner) ||
+                    !published_syntax_id(nodes, revision, at, result_type) ||
+                    name_syntax(nodes, at, receiver_owner.index) != (OrdinaryName:NameSyntax) ||
+                    !optional_syntax_link(nodes, revision, at, input_types, sites.input_tail) ||
+                    !optional_syntax_link(nodes, revision, at, throwing, sites.throwing) ||
+                    !optional_syntax_link(nodes, revision, at, incoming, sites.incoming)) return false;
+                if (!read_action_result(nodes, revision, at, result_type.index, sites)) return false;
+                sites.owner_name <- receiver_owner.index;
+                true
+            };
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
+func read_action_result(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ActionSignatureSites in S) -> bool where {const owner N, owner S} {
+    ref type = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ProcedureTypeAnnotation { val type_name <-, val mode <-, val readonly <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, type_name) ||
+                    !inspect_type_annotation(nodes, revision, used, type_name.index, type)) return false;
+                sites.result_type <- type.target_type;
+                sites.result_owner <- type.owner_name;
+                sites.result_mode <- mode;
+                sites.readonly <- readonly;
+                true
+            };
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
 export func inspect_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                             sites:BindingSites in S) -> BindingSyntax where {const owner N, owner S} {
     if (at >= used || at >= nodes.size) return InvalidBindingSyntax:BindingSyntax;
@@ -1841,6 +1910,7 @@ func read_signature_header(nodes:const ExprNodes in N, revision:UInt64, at:UInt6
         return InvalidSignature:SignatureSyntax;
     sites.name <- name.index;
     sites.previous <- no_node();
+    sites.annotation <- no_node();
     return shape;
 }
 
@@ -1853,6 +1923,14 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
             case syntax.payload of {
                 (CallableHeader { val name <- name, val formals <- parameters, }) -> {
                     read_signature_header(nodes, revision, at, name, formals, sites, SignatureHead:SignatureSyntax)
+                };
+                ReceiverCallableHeader { val receiver <-, val readonly <-, val name <-, val parameters <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, receiver) ||
+                        read_signature_header(nodes, revision, at, name, parameters, sites, SignatureHead:SignatureSyntax) !=
+                            (SignatureHead:SignatureSyntax)) return InvalidSignature:SignatureSyntax;
+                    sites.annotation <- receiver.index;
+                    sites.readonly <- readonly;
+                    SignatureHead:SignatureSyntax
                 };
                 (ScopedProcedureHeader { val name <- name, val formals <- parameters, }) -> {
                     read_signature_header(nodes, revision, at, name, formals, sites, ScopedProcedureHead:SignatureSyntax)

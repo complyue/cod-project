@@ -1,3 +1,7 @@
+using "./../syntax/ParserStorage.cod" {
+    ActionLocalSites, inspect_action_local, LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal },
+};
+using "./../semantics/OperandChecking.cod" action_record_result;
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFact { FreshRegionalRoot };
 using "./../syntax/ParserStorage.cod" FormalMode { ReferenceFormal };
 using "./../semantics/NameResolution.cod" {
@@ -77,6 +81,11 @@ export data ObjectAggregateOperation =
     ConstructMemberFromArgument {
         operand:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
+    } |
+    CaptureActionReceiver { input:UInt64, } |
+    InvokeActionReceiver {
+        receiver:UInt64, owner_site:UInt64, receiver32:UInt64, receiver64:UInt64,
+        offset32:UInt64, offset64:UInt64, bytes:UInt64, result32:UInt64, result64:UInt64,
     } |
     CaptureFreshRegionalRoot {} |
     ConstructFreshLexicalMember { member:UInt64, words:UInt64, offset:UInt64, } |
@@ -473,6 +482,8 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             ConstructMember { val count <-, } ->
                 (commands <- add_commands(commands, count * 7:UInt64 + 96:UInt64)):void;
             ConstructMemberFromArgument -> { (commands <- add_commands(commands, 96:UInt64)):void };
+            CaptureActionReceiver -> { (commands <- add_commands(commands, 2:UInt64)):void };
+            InvokeActionReceiver -> { (commands <- add_commands(commands, 48:UInt64)):void };
             ConstructFreshLexicalMember { val words <-, } ->
                 (commands <- add_commands(commands, words * 3:UInt64 + 12:UInt64)):void;
             InitializeFittedMember { val count <-, } ->
@@ -1488,6 +1499,45 @@ func prepare_member_argument(facts:const OperandFacts in F, members:const Concre
     return true
 }
 
+func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:const OperandFacts in F,
+    layouts:const AggregateFacts in L, members:const ConcreteMembers in L, interfaces:const ModuleInterfaces in I,
+    published:UInt64, plans:ObjectAggregateSites in P, at:UInt64, used:UInt64) -> bool
+    where {const owner S, const owner F, const owner L, const owner I, owner P} {
+    val declaration <- facts[at].action_declaration;
+    if (declaration == at) {
+        ref action = make ActionLocalSites { binding <- no_node(); initializer <- no_node() };
+        if (!inspect_action_local(nodes, revision, used, at, action)) return false;
+        (plans[at] <- make CaptureActionReceiver { input <- action.initializer }):void;
+        return true
+    };
+    if (declaration >= at || facts[declaration].identity >= members.product_count ||
+        facts[declaration].action_field >= members.field_count) return false;
+    const ref product = members.products[facts[declaration].identity];
+    const ref field = members.fields[facts[declaration].action_field];
+    if (product.backed.size32 == 0:UInt64 || product.backed.size64 == 0:UInt64) return false;
+    ref target = make BackedLayout {
+        size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+        size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
+    };
+    val bytes <- 0:UInt64;
+    if (facts[at].kind == source_product_loan()) {
+        const ref type = make DeclaredType {
+            kind <- record_type(); defining_module <- facts[at].identity_module; identity <- facts[at].identity
+        };
+        if (!read_record_layout(type, layouts, interfaces, published, target)) return false
+    } else {
+        bytes <- field.backed.size32;
+        if (bytes == 0:UInt64 || bytes != field.backed.size64) return false
+    };
+    (plans[at] <- make InvokeActionReceiver {
+        receiver <- declaration; owner_site <- facts[declaration].owner;
+        receiver32 <- product.backed.size32; receiver64 <- product.backed.size64;
+        offset32 <- field.backed.offset32; offset64 <- field.backed.offset64;
+        bytes <- bytes; result32 <- target.size32; result64 <- target.size64
+    }):void;
+    return true
+}
+
 export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt64,
     cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     facts:const OperandFacts in F, layouts:const AggregateFacts in L, views:const SuppliedViews in L, members:const ConcreteMembers in L,
@@ -1543,6 +1593,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     ref fitted = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
     ref fit_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref local_binding = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false
+    };
     ref fitted_fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref index = make IndexSites { target <- no_node(); index <- no_node() };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
@@ -1554,6 +1607,17 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val erase_stride <- 1:UInt64;
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
+        if (facts[at].action_declaration != no_node() &&
+            !prepare_action_receiver(nodes, revision, facts, layouts, members, interfaces, published, plans, at, used))
+            return at;
+        if (action_record_result(facts, at) &&
+            inspect_local_binding(nodes, revision, used, at, local_binding) && local_binding.mode == ReferenceLocal) {
+            argument_type.kind <- record_type();
+            argument_type.defining_module <- facts[at].identity_module;
+            argument_type.identity <- facts[at].identity;
+            if (!plan_record_loan(argument_type, layouts, interfaces, published, graph_target, plans, at, true))
+                return at
+        };
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, uses_c_record_storage(facts, at), facts[at].object_callee != no_node())) return at;
         if (facts[at].reference_index == at) {

@@ -10,13 +10,13 @@ using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" parameter_default_first;
 using "./../syntax/ParserStorage.cod" ExprPayload {
     NameReference, IntegerLiteral, TypedIntegerLiteral, CheckedTypeAssertion, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult,
-    DeferredClauses, LocalCallableSlot, CallableDefinition, ReceiverCallableHeader, RaiseWithCause,
+    DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause,
     RethrowWithCause, NamedArgument, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction,
     BorrowHandleConstruction, HereFormal, HereInvocation, HereSupply, RegionDefinition, OwningRegionBinding, RegionConstruction, OwningRegionResult,
     ProcedureSymbol, ScopedProcedureDefinition, ProcedureActivation, SymbolicInvocation, ValueSymbol,
     Publication, Call, EmptyCall,
     BareReferenceBinding, ReferenceBindingGroup, InitializeReservation, BoundedErasure, PredicateAssertion, ReferenceIdentity,
-    ReturningCondition, AppliedType, ActionType, ActionBinding, InvocationEffects,
+    ReturningCondition, AppliedType, ActionBinding, InvocationEffects,
     ValuePlaceAlias,
 };
 using "./../syntax/ParserStorage.cod" ConstructionSyntax {
@@ -375,10 +375,8 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     0:UInt8
                 };
                 (LocalCallableSlot) -> { 41:UInt8 };
-                ActionType -> unsupported_action_signature();
-                ActionBinding -> unsupported_action_signature();
+                ActionBinding -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 InvocationEffects -> unsupported_action_signature();
-                ReceiverCallableHeader -> unsupported_action_signature();
                 ValuePlaceAlias -> 190:UInt8;
                 (RaiseWithCause) -> { 42:UInt8 };
                 (NamedThrow) -> { constructing_throw_profile(nodes, revision, used, at) };

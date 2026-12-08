@@ -3121,6 +3121,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     ref member_products = make Products(member_capacity, make Product {
         specialization <- no_node();
+        first_receiver_method <- no_node();
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
         complete <- false; bits <- true; constructor <- no_node(); initializer_problem <- 157:UInt8;
         initializer_first <- no_node(); initializer_past <- no_node();
@@ -4351,6 +4352,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             active <- no_node(); module_selection <- no_node(); module_kind <- 0:UInt8; module_scalar <- 0:UInt8; module_shape <- 0:UInt8;
             local_symbol_conflict <- no_node();
             next <- no_node(); next_method <- no_node(); next_specialization <- no_node();
+            first_receiver_method <- no_node(); receiver_specialization <- no_node();
             first_promise <- no_node(); next_promise <- no_node(); recipe_callee <- false;
             imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;
@@ -4394,7 +4396,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             imported_arithmetic <- (no_node()):InterfaceRow;
             arithmetic_left_kind <- 0:UInt8; arithmetic_right_kind <- 0:UInt8; arithmetic_argument_kind <- 0:UInt8;
             generic_operand <- NoGenericOperand; may_use_incoming_policy <- true; generic_array_read <- NoArrayRead;
-            allocation_owner <- no_node(); product_constructor <- no_node(); constructor_field <- no_node(); here_owner <- no_node();
+            allocation_owner <- no_node(); product_constructor <- no_node(); constructor_field <- no_node(); action_field <- no_node(); action_declaration <- no_node(); here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0:UInt8; lexical_record_view <- false; lexical_record_argument <- false;
             operation_checks <- 0:UInt64;

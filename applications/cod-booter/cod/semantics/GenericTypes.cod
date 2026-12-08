@@ -87,6 +87,7 @@ export data Product {
     module:UInt64,
     declaration:UInt64,
     specialization:UInt64,
+    first_receiver_method:UInt64,
     arguments:UInt64,
     arity:UInt64,
     complete:bool,

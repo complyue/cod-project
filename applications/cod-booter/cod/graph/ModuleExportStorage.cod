@@ -103,6 +103,7 @@ export func shallow_array_spare_interface() -> UInt8 { return 54:UInt8 }
 export func symbol_need_interface() -> UInt8 { return 55:UInt8 }
 export func generic_abstract_interface() -> UInt8 { return 56:UInt8 }
 export func startup_procedure_interface() -> UInt8 { return 57:UInt8 }
+export func receiver_call_interface() -> UInt8 { return 58:UInt8 }
 
 export data CallableUseProof =
     UnselectedCallable {} |
@@ -209,7 +210,7 @@ export data InterfacePayload =
     ConstructorField { field_kind:UInt8, field_module:UInt64, field_identity:UInt64, mode:FormalMode, readonly:bool, } |
     GenericProduct {
         parameters:UInt64, required:UInt64, defaults:UInt64, constructor:UInt64, placement_member:UInt64,
-        parent_terms:UInt64, first_specialization:UInt64,
+        parent_terms:UInt64, first_specialization:UInt64, first_receiver_method:UInt64,
     } |
     ProductSpecialization { parameters:UInt64, next:UInt64, } |
     GenericArray { parameters:UInt64, required:UInt64, defaults:UInt64, } |
@@ -225,6 +226,10 @@ export data InterfacePayload =
         parameters:UInt64, constructor_of:UInt64, function_form:bool, field_initialization:bool,
         method_exit:GenericMethodExit, source_bytes:UInt64, dependency_sites:UInt64, next_method:UInt64, first_promise:UInt64,
     } |
+    ReceiverCallMethod {
+        parameters:UInt64, readonly:bool, field:UInt64, next_method:UInt64,
+    } |
+    RecipeReceiver { owner_role:UInt64, } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
     RecipeBodyHereCall { formal:UInt64, arguments:UInt64, } |
     RecipeBodyOfferField {

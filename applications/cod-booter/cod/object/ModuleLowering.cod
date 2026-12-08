@@ -67,7 +67,7 @@ using "./AggregateObjectPlan.cod" {
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, ArithmeticCopies, SnapshotProductArgument, SnapshotProductLocal,
-        ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference, ProjectStoredAbstract, ProjectTextField,
+        ConstructReferenceRecord, CaptureActionReceiver, InvokeActionReceiver, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference, ProjectStoredAbstract, ProjectTextField,
         InitializeStoredReference, InitializeTextPlace, InitializeBitsField, ReceiveCaseFields, ReceiveBitsField, ReceiveTextField, LexicalSumTag,
         ProjectBitsField, ProjectRecordField, ConstructArray, ConstructReferenceArray, IndexReferenceArray, BindReferenceArraySlot, IndexArray, IndexValuePack, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericRecordFieldLayout, GenericRecordLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementRead, GenericElementWrite, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
@@ -4743,6 +4743,7 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
     if (returned_generic_pointer(nodes, facts, state, binding) &&
         (at >= state.here.size || !state.here[at].captured_slot)) return 1:UInt64;
     if (binding.mode != ReferenceLocal || facts[at].reception != borrowed_ref()) return 0:UInt64;
+    if (retained_record_loan(state, at)) return 1:UInt64;
     val lexical <- lexical_record_site(state, at);
     if (lexical != no_node()) {
         return case state.aggregates[lexical] of {
@@ -8802,6 +8803,38 @@ func lexical_scope_width(nodes:const ExprNodes in N, plan:const NativePlan in P,
     return width
 }
 
+func capture_action_receiver(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, input:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val controller <- region_controller(state, facts[at].owner);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    command(code, plan, region_locator(), slot(at), controller, slot(input), 0:UInt64)
+}
+
+func invoke_action_receiver(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, receiver:UInt64, owner_site:UInt64, receiver32:UInt64, receiver64:UInt64,
+    offset32:UInt64, offset64:UInt64, bytes:UInt64, result32:UInt64, result64:UInt64) -> void
+    where {owner C, owner P, owner R} {
+    val controller <- region_controller(state, owner_site);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val width <- new_slot(plan);
+    val extent <- new_slot(plan);
+    val record <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    choose_graph_word(code, plan, state, extent, width, receiver32, receiver64);
+    command(code, plan, region_address(), record, controller, slot(receiver), extent);
+    graph_field_address(code, plan, state, slot(at), record, width, offset32, offset64);
+    if (bytes == 0:UInt64) {
+        access_graph_reference(code, plan, state, slot(at), no_node(), controller, width, result32, result64, false)
+    } else {
+        transfer_record_scalar(code, plan, state, slot(at), slot(at), controller, bytes, false)
+    }
+}
+
 func lower_member_argument(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, operand:UInt64,
@@ -10503,6 +10536,16 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             ConstructMember { val member <-, } -> {
                 lower_member(code, plan, state, slot(at), member, facts[at].allocation_owner,
                     syntax_first(nodes, state.syntax_used, at));
+                return
+            };
+            CaptureActionReceiver { val input <-, } -> {
+                capture_action_receiver(nodes, names, links, interfaces, facts, sites, code, plan, state, at, input);
+                return
+            };
+            InvokeActionReceiver { val receiver <-, val owner_site <-, val receiver32 <-, val receiver64 <-,
+                val offset32 <-, val offset64 <-, val bytes <-, val result32 <-, val result64 <-, } -> {
+                invoke_action_receiver(code, plan, state, at, receiver, owner_site, receiver32, receiver64,
+                    offset32, offset64, bytes, result32, result64);
                 return
             };
             ConstructMemberFromArgument { val operand <-, val offset <-, val offset32 <-, val offset64 <-,

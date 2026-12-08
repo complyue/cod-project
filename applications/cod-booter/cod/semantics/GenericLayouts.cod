@@ -346,7 +346,7 @@ func fill_product(names:const NameBindings in B, work:const NameWork in J, schem
     val first_specialization <- no_node();
     case rows[header:InterfaceRow].payload of {
         GenericProduct { val parameters <-, val defaults <-, val constructor <-, val placement_member <-, val parent_terms <-,
-            val specialization <- first_specialization, } -> {
+            val specialization <- first_specialization, val first_receiver_method <-, } -> {
             if (parameters != arity || parameters > rows[header:InterfaceRow].entry_count ||
                 defaults > rows[header:InterfaceRow].entry_count - arity) return false;
             root_member <- placement_member;
@@ -354,6 +354,7 @@ func fill_product(names:const NameBindings in B, work:const NameWork in J, schem
             if (parent_terms > past - defaults_past) return false;
             field_past <- past - parent_terms;
             first_specialization <- specialization;
+            members.products[product].first_receiver_method <- first_receiver_method;
             (members.products[product].constructor <- constructor):void
         };
         _ -> { return false }
