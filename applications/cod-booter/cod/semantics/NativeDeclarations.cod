@@ -7277,6 +7277,8 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
     val value <- no_node();
     val retained <- false;
     val has_intrinsic <- false;
+    val source_scalar_call <- object_header == no_node() && function_form && roles == 0:UInt64;
+    val value_parameter <- false;
     val requires_body <- !function_form && object_header == no_node();
     for (position in 0:UInt64 .. arity) {
         row <- head + 1:UInt64 + position;
@@ -7289,7 +7291,9 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
         kind <- contracts[row:InterfaceRow].value_kind;
         if (intrinsic_handle_loan(contracts[row:InterfaceRow])) { (has_intrinsic <- true):void };
         retained <- marker != no_node() && parent == no_node() && checked_retained_handle_row(contracts[row:InterfaceRow]);
-        if (!retained && !checked_native_value_row(contracts[row:InterfaceRow]) &&
+        value_parameter <- checked_native_value_row(contracts[row:InterfaceRow]);
+        source_scalar_call <- source_scalar_call && value_parameter;
+        if (!retained && !value_parameter &&
             !checked_native_loan_row(contracts[row:InterfaceRow], roles)) {
             reject_declaration(report, entry.item, invalid_native_parameter());
             return false
@@ -7342,7 +7346,7 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
             scope_module, contracts[row:InterfaceRow], object_width);
         (argument <- work[argument].next):void
     };
-    if (roles == 0:UInt64 && object_header == no_node() && !has_intrinsic) {
+    if (roles == 0:UInt64 && object_header == no_node() && !has_intrinsic && !source_scalar_call) {
         reject_declaration(report, at, invalid_native_parameter());
         return false
     };
@@ -7367,9 +7371,9 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
         revision <- revision; activation <- enclosing_callable(nodes, names, names[at].scope);
         arity <- arity; first <- first; object_header <- object_header;
         object_result <- if (object_header == no_node()) { 0:UInt8 } else { (contracts[head:InterfaceRow].result_kind) };
-        requires_body <- requires_body; function_form <- function_form;
-        scalars_only <- roles == 0:UInt64 && contracts[head:InterfaceRow].defining_module == scope_module &&
-            fixed_scalar_native_signature(function_form, contracts[head:InterfaceRow].result_kind);
+        requires_body <- requires_body || source_scalar_call; function_form <- function_form;
+        scalars_only <- source_scalar_call || (roles == 0:UInt64 && contracts[head:InterfaceRow].defining_module == scope_module &&
+            fixed_scalar_native_signature(function_form, contracts[head:InterfaceRow].result_kind));
     };
     return true
 }
@@ -7749,6 +7753,10 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                                            interface_count, head, at, argument, used, revision, no_node(), 0:UInt64, no_node(), no_node(), report);
     val first <- argument;
     val checked <- contracts[head:InterfaceRow].callable_kind == CheckedFunction;
+    val may_prepare_values <- checked && contracts[head:InterfaceRow].owner_count == 0:UInt64 &&
+        native_loan_scalar_result(contracts[head:InterfaceRow].result_kind);
+    ref imported_operand = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+    val actual <- no_node();
     for (row in head + 1:UInt64 .. head + 1:UInt64 + contracts[head:InterfaceRow].entry_count) {
         if (argument == no_node()) {
             if (!checked) return true;
@@ -7756,6 +7764,14 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             return false
         };
         if (checked) {
+            # A computed value can use the same ordered preparation as a loan.
+            if (may_prepare_values && checked_native_value_row(contracts[row:InterfaceRow]) &&
+                inspect_sequence_entry(nodes, revision, at, argument, imported_operand) == ArgumentSequence) {
+                actual <- ungrouped(nodes, revision, used, imported_operand.item);
+                if (actual < used && scalar_operand_kind(nodes, names, work, actual, used, revision) == 0:UInt8)
+                    return prepare_imported_native_loans(nodes, names, selected, contracts, work, views,
+                        interface_count, head, at, first, used, revision, no_node(), 0:UInt64, no_node(), no_node(), report)
+            };
             if (!check_native_operation_operand(nodes, names, selected, work, argument,
                 contracts[row:InterfaceRow], loan, used, revision, report))
                 return false;
