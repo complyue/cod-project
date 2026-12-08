@@ -1,6 +1,6 @@
 using "./../graph/ModuleExports.cod" { generic_product_export, placement_only_product_shape };
 using "./NameResolution.cod" { type_parameter_binding, applied_product_binding };
-using "./../NativeLLVM.cod" { llvm_decimal_bits, llvm_exact_integer_float, llvm_widen_binary32 };
+using "./../NativeLLVM.cod" llvm_decimal_bits;
 using "./../syntax/ParserStorage.cod" ExprPayload { DecimalLiteral };
 using "./NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
@@ -715,8 +715,7 @@ export func integer_literal_bits(magnitude:UInt64, negative:bool, kind:UInt8) ->
     return no_node() - (magnitude - 1:UInt64)
 }
 
-export func integer_fits_binary(magnitude:UInt64, width:UInt8) -> bool {
-    val exact_limit <- if (width == 32:UInt8) { 16777216:UInt64 } else { 9007199254740992:UInt64 };
+func fits_binary_significand(magnitude:UInt64, exact_limit:UInt64) -> bool {
     val significant <- magnitude;
     for (unused in 0:UInt64 .. 64:UInt64) {
         if (significant <= exact_limit) return true;
@@ -726,19 +725,19 @@ export func integer_fits_binary(magnitude:UInt64, width:UInt8) -> bool {
     return false
 }
 
+export func integer_fits_binary(magnitude:UInt64, width:UInt8) -> bool {
+    return if (width == 32:UInt8) { fits_binary_significand(magnitude, 16777216:UInt64) }
+        else { fits_binary_significand(magnitude, 9007199254740992:UInt64) }
+}
+
 # Whole-type conversions for already typed scalar elements of a static array.
 export func static_literal_accepts(actual:UInt8, expected:UInt8) -> bool {
-    return actual == expected ||
+    return if (actual == expected) { true } else {
         (actual == builtin_u8() && (expected == builtin_u32() || expected == builtin_u64() ||
             expected == builtin_i64() || expected == builtin_f32() || expected == builtin_f64())) ||
         (actual == builtin_u32() && (expected == builtin_u64() || expected == builtin_i64() || expected == builtin_f64())) ||
         (actual == builtin_f32() && expected == builtin_f64())
-}
-
-export func static_literal_widen_bits(actual:UInt8, expected:UInt8, bits:UInt64) -> UInt64 {
-    if (actual == expected || (expected != builtin_f32() && expected != builtin_f64())) return bits;
-    if (actual == builtin_f32()) return llvm_widen_binary32(bits:UInt32);
-    return llvm_exact_integer_float(bits, false, if (expected == builtin_f32()) { 32:UInt8 } else { 64:UInt8 })
+    }
 }
 
 # Complete typed numerals and enum uses before callable and operand checking.

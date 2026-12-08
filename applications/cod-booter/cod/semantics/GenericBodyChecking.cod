@@ -4,8 +4,8 @@ using "./../graph/ModuleExportStorage.cod" { ordinary_value_family_interface, in
     InterfacePayload { GenericCallable, RecipeBodyFamilyCall, RecipeBodyNestedCall, OrdinaryValueFamily } };
 using "./CaseSchemas.cod" published_erased_offer_field;
 using "./DeclarationTypes.cod" { brand_backing, positive_integer_fits, integer_literal_fits, integer_literal_bits,
-    integer_fits_binary, static_literal_accepts, static_literal_widen_bits };
-using "./../NativeLLVM.cod" llvm_exact_integer_float;
+    integer_fits_binary, static_literal_accepts };
+using "./../NativeLLVM.cod" { llvm_exact_integer_float, llvm_widen_binary32 };
 using "./NameResolution.cod" static_text_owner;
 using "./NativeDeclarations.cod" { completed_array_index, ArrayIndexDomain };
 using "./../graph/ModuleExportStorage.cod" InterfacePayload { RecipeBodyStaticArray, RecipeStaticArrayInteger, RecipeStaticArrayDecimal, RecipeStaticArrayScalar, RecipeStaticArrayText };
@@ -3608,7 +3608,10 @@ func static_array_scalar_bits(rows:const ModuleInterfaces in I, at:UInt64, eleme
         };
         RecipeStaticArrayScalar { val kind <-, val value <- bits, } -> {
             if (!static_literal_accepts(kind, element)) return false;
-            bits <- static_literal_widen_bits(kind, element, value);
+            bits <- if (kind == element || (element != builtin_f32() && element != builtin_f64())) { value } else {
+                if (kind == builtin_f32()) { llvm_widen_binary32(value:UInt32) }
+                else { llvm_exact_integer_float(value, false, width) }
+            };
             true
         };
         _ -> false
