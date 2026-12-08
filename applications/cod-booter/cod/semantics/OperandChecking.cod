@@ -1,3 +1,4 @@
+using "./../graph/ModuleExportStorage.cod" InterfacePayload { IncomingSymbolNeed };
 using "./NativeDeclarations.cod" attached_here_call;
 using "./GenericInterfaces.cod" { ManagedClaimLocation, find_managed_claim_location };
 using "./NameResolution.cod" fresh_policy_binding;
@@ -212,7 +213,7 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./../graph/ModuleExports.cod" { arithmetic_family_shape, named_value_family_shape };
 using "./../graph/ModuleExportStorage.cod" { named_value_family_interface, InterfacePayload { NamedValueMethod } };
 using "./NativeDeclarations.cod" SuppliedView {
-    BoundNamedValueCall, ImportedOrdinaryValueCall, StartupProcedureCall, NamedProcedureActivation, NamedProcedureCall
+    BoundNamedValueCall, ImportedOrdinaryValueCall, StartupProcedureCall, IncomingProcedureCall, NamedProcedureActivation, NamedProcedureCall
 };
 using "./../syntax/ParserStorage.cod" { procedure_activation_name, invocation_replays_capture };
 using "./NameResolution.cod" unsupported_scoped_procedure;
@@ -7817,7 +7818,7 @@ func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64
     val arity <- contracts[header:InterfaceRow].entry_count;
     val declared_result <- contracts[header:InterfaceRow].scalar_source_body ||
         (case contracts[header:InterfaceRow].payload of { CheckedNiladicProcedureSignature -> true; _ -> false });
-    val result <- if (declared_result) { declared_scalar(contracts[header:InterfaceRow].result_kind) }
+    val result <- if (declared_result) { declared_result_kind(contracts[header:InterfaceRow].result_kind) }
         else { (contracts[header:InterfaceRow].result_kind) };
     if (contracts[header:InterfaceRow].interface_kind != callable_binding() || contracts[header:InterfaceRow].value_kind != 0:UInt8 ||
         contracts[header:InterfaceRow].defining_module == 0:UInt64 || contracts[header:InterfaceRow].declaration == no_node() ||
@@ -9510,7 +9511,8 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !checked_source_call(contracts, interface_count, header_index, false) ||
             contracts[header].membership != FixedMethods || contracts[header].callable_kind != CheckedProcedure ||
-            contracts[header].entry_count != 0:UInt64 || contracts[header].result_kind != builtin_u64() ||
+            contracts[header].entry_count != 0:UInt64 ||
+            (contracts[header].result_kind != builtin_u64() && contracts[header].result_kind != builtin_void()) ||
             contracts[header].type_module != 0:UInt64 || contracts[header].type_identity != 0:UInt64 ||
             contracts[header].failure_identity != no_node() || contracts[header].failure_module != 0:UInt64 ||
             contracts[header].failure_checked != 0:UInt8)
@@ -9846,9 +9848,9 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
                 header_index + contracts[header].entry_count, interface_count))
             return operand_problem(report, at, unsupported_imported_call())
     };
-    val needs_scalar_supply <- header != (no_node()):InterfaceRow && contracts[header].scalar_needs_count != 0:UInt64;
+    val needs_symbol_supply <- header != (no_node()):InterfaceRow && contracts[header].symbol_needs_count != 0:UInt64;
     if (source_only && !obligation && !handles && !array_read && !source_here && !bottom && !borrowed_result &&
-        !aggregate_values && !needs_scalar_supply) return true;
+        !aggregate_values && !needs_symbol_supply) return true;
     if (header == (no_node()):InterfaceRow || contracts[header].interface_kind != callable_binding()) {
         if (obligation || !source_only) return operand_problem(report, at, unsupported_imported_call());
         return true
@@ -10022,7 +10024,7 @@ export func prepare_imported_calls(nodes:const ExprNodes in N, names:const NameB
             };
             invocation <- inspect_checked_invocation(nodes, links, revision, used, at, call);
             if (invocation == EffectfulInvocation && names[call.callee].kind == symbolic_selection()) {
-                prepare_selected_procedure_call(nodes, names, selected, links, supplied, at, call.callee, call.arguments)
+                prepare_selected_procedure_call(nodes, names, selected, links, supplied, at, used - 1:UInt64, call.callee, call.arguments)
             };
             if (invocation == OrdinaryInvocation &&
                 !prepare_imported_call(nodes, names, selected, links, contracts, interface_count,
@@ -10054,7 +10056,7 @@ func prepare_named_procedure_activation(nodes:const ExprNodes in N, names:const 
         return false;
     val family <- find_interface(contracts, count, selection.origin_module, selection.identity):UInt64;
     val method <- completed_procedure_method(contracts, count, family, selection.shape);
-    if (method >= count) return false;
+    if (method >= count || !scalar_procedure_captures(contracts, count, family)) return false;
     supplied[at] <- make NamedProcedureActivation {
         module <- selection.origin_module; identity <- selection.identity; family <- family; method <- method;
         shape <- selection.shape
@@ -10064,24 +10066,32 @@ func prepare_named_procedure_activation(nodes:const ExprNodes in N, names:const 
 
 func prepare_selected_procedure_call(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, links:const NameWork in L, supplied:SuppliedViews in H,
-    at:UInt64, callee:UInt64, arguments:UInt64)
+    at:UInt64, root:UInt64, callee:UInt64, arguments:UInt64)
     -> void where {const owner N, const owner B, const owner E, const owner L, owner H} {
     const ref selection = selected[names[callee].declaration:AstRow];
     if (selection.kind != symbol_export() || selection.origin_module == 0:UInt64 ||
         !procedure_symbol_shape(selection.shape)) return;
+    val caller <- enclosing_callable(nodes, names, names[at].scope);
     val cursor <- links[callee].effect_prefix;
-    for (unused in 0:UInt64 .. at) {
+    for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (cursor >= at) {
-            (supplied[at] <- make StartupProcedureCall {
-                module <- selection.origin_module; identity <- selection.identity; shape <- selection.shape;
-                name <- callee; arguments <- arguments
-            }):void;
+            if (caller == root) {
+                (supplied[at] <- make StartupProcedureCall {
+                    module <- selection.origin_module; identity <- selection.identity; shape <- selection.shape;
+                    name <- callee; arguments <- arguments
+                }):void
+            } else {
+                (supplied[at] <- make IncomingProcedureCall {
+                    module <- selection.origin_module; identity <- selection.identity; shape <- selection.shape;
+                    name <- callee; arguments <- arguments; replay <- invocation_replays_capture(nodes, at)
+                }):void
+            };
             return
         };
         case supplied[cursor] of {
             NamedProcedureActivation { val origin <- module, val target <- identity, val family <-, val shape <-, } |
                 origin == selection.origin_module && target == selection.identity &&
-                enclosing_callable(nodes, names, names[cursor].scope) == enclosing_callable(nodes, names, names[at].scope) -> {
+                enclosing_callable(nodes, names, names[cursor].scope) == caller -> {
                 (supplied[at] <- make NamedProcedureCall {
                     activation <- cursor; family <- family; shape <- shape; arguments <- arguments;
                     replay <- invocation_replays_capture(nodes, at)
@@ -10117,6 +10127,21 @@ export func completed_procedure_method(rows:const ModuleInterfaces in I, used:UI
     };
     if (method != past || selected == no_node() || !rows[selected:InterfaceRow].no_user_nominal_exit) return no_node();
     return selected
+}
+
+func scalar_procedure_captures(rows:const ModuleInterfaces in I, used:UInt64, family:UInt64)
+    -> bool where {const owner I} {
+    val count <- rows[family:InterfaceRow].symbol_needs_count;
+    if (count == 0:UInt64) return true;
+    val first <- rows[family:InterfaceRow].symbol_needs_first;
+    if (first >= used || count > used - first) return false;
+    for (at in first .. first + count) {
+        if (!(case rows[at:InterfaceRow].payload of {
+            IncomingSymbolNeed { val procedure_symbol <-, } -> !procedure_symbol;
+            _ -> false
+        })) return false
+    };
+    return true
 }
 
 func check_niladic_procedure_call(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -19980,6 +20005,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_niladic_procedure_call(nodes, names, facts, at, shape, actuals)
             };
             StartupProcedureCall { val shape <-, val actuals <- arguments, } -> {
+                return check_niladic_procedure_call(nodes, names, facts, at, shape, actuals)
+            };
+            IncomingProcedureCall { val shape <-, val actuals <- arguments, } -> {
                 return check_niladic_procedure_call(nodes, names, facts, at, shape, actuals)
             };
             ImportedOrdinaryValueCall { val first <-, val past <-, val written <- arguments, } -> {

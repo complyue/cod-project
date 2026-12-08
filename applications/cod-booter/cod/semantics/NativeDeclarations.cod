@@ -1385,7 +1385,7 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
-        scalar_needs_first <- 0:UInt64; scalar_needs_count <- 0:UInt64;
+        symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -2078,6 +2078,7 @@ export data SuppliedView =
     ImportedArrayLengthCall { first:UInt64, past:UInt64, argument:UInt64, input:UInt64, } |
     ImportedOrdinaryValueCall { family:UInt64, first:UInt64, past:UInt64, arguments:UInt64, } |
     StartupProcedureCall { module:UInt64, identity:UInt64, shape:UInt8, name:UInt64, arguments:UInt64, } |
+    IncomingProcedureCall { module:UInt64, identity:UInt64, shape:UInt8, name:UInt64, arguments:UInt64, replay:bool, } |
     NamedProcedureActivation { module:UInt64, identity:UInt64, family:UInt64, method:UInt64, shape:UInt8, } |
     NamedProcedureCall { activation:UInt64, family:UInt64, shape:UInt8, arguments:UInt64, replay:bool, } |
     ImportedSourceTextCall { family:UInt64, first:UInt64, past:UInt64, } |
@@ -5609,7 +5610,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
-        scalar_needs_first <- 0:UInt64; scalar_needs_count <- 0:UInt64;
+        symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -7650,7 +7651,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
             closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
-            scalar_needs_first <- 0:UInt64; scalar_needs_count <- 0:UInt64;
+            symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }
