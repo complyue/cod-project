@@ -307,6 +307,16 @@ func imported_borrowed_aggregate_header(names:const NameBindings in B, selected:
     return if (kind == record_type() || kind == sum_type()) { header } else { absent }
 }
 
+func local_slice_record(nodes:const ExprNodes in N, names:const NameBindings in B,
+    record:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
+    ref shape = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    return inspect_declaration(nodes, revision, used, record, shape) == NominalRecord &&
+        shape.parent_type < used && names[shape.parent_type].kind == slice_selector_type()
+}
+
 export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, aggregate:const AggregateFacts in A,
     interfaces:const ModuleInterfaces in I, published:UInt64, used:UInt64, revision:UInt64)
@@ -331,8 +341,12 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
         if (inspect_local_binding(nodes, revision, used, at, local) &&
             (local.mode == ValueLocal || local.mode == ReferenceLocal)) {
             requested <- value_product_initializer(nodes, names, selected, local.initializer, used, revision);
-            if (requested != no_node() && (local.mode == ValueLocal || names[requested].kind == ordinary_selection()))
-                return true;
+            if (requested != no_node()) {
+                if (local.mode == ValueLocal || names[requested].kind == ordinary_selection()) return true;
+                # A Slice operand may require a by-value snapshot even when
+                # the constructed record itself lives in a stable local place.
+                if (local_slice_record(nodes, names, names[requested].declaration, used, revision)) return true
+            };
             if (local.mode == ReferenceLocal &&
                 inspect_construction(nodes, revision, used, local.initializer, placed_record) == BracedConstruction &&
                 placed_record.requested < at && placed_record.placement < at &&
@@ -3039,12 +3053,7 @@ func describe_case_value_product(nodes:const ExprNodes in N, names:const NameBin
         type.kind != record_type()) return false;
     if (type.defining_module != 0:UInt64)
         return published_slice_product(interfaces, published, type.defining_module, type.identity);
-    ref shape = make DeclarationSites {
-        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
-        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
-    };
-    return inspect_declaration(nodes, revision, used, type.identity, shape) == NominalRecord &&
-        shape.parent_type < used && names[shape.parent_type].kind == slice_selector_type()
+    return local_slice_record(nodes, names, type.identity, used, revision)
 }
 
 func prepare_received_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,

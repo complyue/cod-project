@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" { CallTarget, CallTargets };
 using "./../semantics/NameResolution.cod" fresh_policy_binding;
 using "./../semantics/GenericBodyChecking.cod" GenericCallArgument;
 using "./../semantics/OperandChecking.cod" placed_word_loan;
@@ -386,6 +387,7 @@ data LoweringState {
     const ref scoped:const ScopedObjectSites,
     const ref captures:const ScopedCaptures,
     const ref inherited_claims:const GenericBodyOperations,
+    const ref call_targets:const CallTargets,
     inherited_claims_base:UInt64,
     module:UInt64,
     module_entry:bool,
@@ -2449,6 +2451,11 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
     prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first_argument,
         invocation_argument_order(nodes, links, state.syntax_used, at));
     if (!state.live || plan.diagnostic != 0:UInt8) return;
+    if (facts[at].first_call_target < facts[at].past_call_target) {
+        invoke_mirrored_targets(nodes, links, facts, code, plan, state, at, first_argument);
+        propagate_invocation_failure(code, plan, state, slot(at), no_node());
+        return
+    };
     val selector_argument <- facts[at].selector_dispatch_argument;
     if (selector_argument < at && facts[selector_argument].kind == matched_slice_field()) {
         invoke_slice_field_dispatch(links, facts, code, plan, state, at, selector_argument);
@@ -3433,6 +3440,54 @@ func test_mirrored_slice(facts:const OperandFacts in F, code:NativeCommands in C
     };
     val inclusion <- descriptor_load(code, plan, slot(subject), 2:UInt64);
     command(code, plan, branch_equal(), inclusion, if (pattern.stop_inclusive) { 1:UInt64 } else { 0:UInt64 }, matched, next)
+}
+
+func test_mirrored_formals(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, formals:UInt64, arguments:UInt64, next:UInt64)
+    -> void where {const owner N, const owner L, const owner F, owner C, owner P, owner R} {
+    ref pattern = make SliceCaseSites {
+        start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+    };
+    val formal <- formals;
+    val argument <- arguments;
+    val matched <- no_node();
+    for (unused in 0:UInt64 .. state.syntax_used) {
+        if (formal == no_node()) return;
+        if (facts[formal].mirrored_slice != no_node()) {
+            if (!inspect_slice_case(nodes, state.syntax_revision, state.syntax_used,
+                facts[formal].mirrored_slice, pattern)) {
+                plan.diagnostic <- invalid_native_module();
+                return
+            };
+            matched <- new_block(plan);
+            test_mirrored_slice(facts, code, plan, state, argument, pattern, matched, next);
+            position(code, plan, state, matched)
+        };
+        formal <- links[formal].next;
+        (argument <- links[argument].next):void
+    };
+    (plan.diagnostic <- invalid_native_module()):void
+}
+
+func invoke_mirrored_targets(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, call:UInt64, first:UInt64)
+    -> void where {const owner N, const owner L, const owner F, owner C, owner P, owner R} {
+    val joined <- new_block(plan);
+    val next <- no_node();
+    for (target in facts[call].first_call_target .. facts[call].past_call_target) {
+        next <- new_block(plan);
+        test_mirrored_formals(nodes, links, facts, code, plan, state,
+            state.call_targets[target].formals, first, next);
+        if (plan.diagnostic != 0:UInt8) return;
+        invoke_selector_method(links, code, plan, call, first, state.call_targets[target].method, state.syntax_used);
+        finish_block(code, plan, state, joined);
+        position(code, plan, state, next)
+    };
+    invoke_selector_method(links, code, plan, call, first, facts[call].call_definition, state.syntax_used);
+    finish_block(code, plan, state, joined);
+    position(code, plan, state, joined)
 }
 
 func receive_mirrored_slice_field(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
@@ -12784,7 +12839,7 @@ func lower_entry_procedure(code:NativeCommands in C, plan:NativePlan in P, state
 }
 
 export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
-                                links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+                                links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, call_targets:const CallTargets in F, sites:const CompletionSites in S,
                                 views:const SuppliedViews in V, cases:const ConstructorCaseFacts in V,
                                 layouts:const AggregateFacts in V, members:const ConcreteMembers in V, c_layouts:const ABIStorageRows in Q,
                                 constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
@@ -12952,7 +13007,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             return false
         }
     };
-    val ordinary_commands <- object_command_capacity(aggregates, facts, object_sites,
+    val ordinary_commands <- object_command_capacity(aggregates, facts, call_targets, links, object_sites,
         generic_first, operation_count, ordinary_capacity);
     if (dbmr.used > no_node() - ordinary_commands || dbmr.overhead > no_node() - ordinary_commands - dbmr.used) {
         plan.diagnostic <- native_command_capacity();
@@ -13045,7 +13100,12 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     ref default_specs = make EntryProcedureDefaults(procedure_defaults_used,
         make EntryProcedureDefault { module <- 0:UInt64; identity <- no_node(); method <- no_node() });
     for (at in 0:UInt64 .. procedure_defaults_used) { (default_specs[at] <- procedure_defaults[at]):void };
+    ref targets = make CallTargets(call_targets.size, make CallTarget {
+        site <- no_node(); method <- no_node(); formals <- no_node(); specificity <- 0:UInt64
+    });
+    for (at in 0:UInt64 .. call_targets.size) { (targets[at] <- call_targets[at]):void };
     const ref state = make LoweringState {
+        call_targets = targets;
         lexical_spans = lexical_spans;
         adapters = adapters;
         here = here;

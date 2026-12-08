@@ -4,7 +4,7 @@ using "./../syntax/ParserStorage.cod" { ExprNodes, no_node };
 using "./../semantics/NativeDeclarations.cod" SuppliedViews;
 using "./ModuleExportStorage.cod" ModuleInterfaces;
 using "./../semantics/NameResolution.cod" { NameBindings, NameWork };
-using "./../semantics/OperandChecking.cod" OperandFacts;
+using "./../semantics/OperandChecking.cod" { OperandFacts, CallTargets };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
 using "./../semantics/CompletionChecking.cod" CompletionSites;
@@ -24,7 +24,7 @@ using "./../object/InitializationReadiness.cod" InitializationResult;
 
 export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const NameBindings in Y,
                                    work:const NameWork in W, interfaces:const ModuleInterfaces in I, interface_count:UInt64,
-                                   facts:const OperandFacts in F, sites:const CompletionSites in K,
+                                   facts:const OperandFacts in F, call_targets:const CallTargets in F, sites:const CompletionSites in K,
                                    constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
                                    ref var commands:NativeCommands in C, ordinary_capacity:UInt64,
                                    views:const SuppliedViews in H, cases:const ConstructorCaseFacts in H,
@@ -54,7 +54,7 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
         plan.diagnostic <- native_unsupported();
         return false
     };
-    if (!lower_native_module(nodes, report.frontend.tree, bindings, work, interfaces, facts, sites, views,
+    if (!lower_native_module(nodes, report.frontend.tree, bindings, work, interfaces, facts, call_targets, sites, views,
         cases, layouts, members, c_layouts, constructions, fields, interface_count, local_types, type_prefix,
         module, report.first_scoped, bodies, operations, generic_count, operation_count, units,
         commands, ordinary_capacity, plan, base, entry, startup, initializers, initializer_used,
