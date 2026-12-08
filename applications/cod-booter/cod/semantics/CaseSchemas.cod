@@ -182,9 +182,15 @@ export data ConstructorCaseFact =
     ValueFieldInitializer {
         construction:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType, readonly:bool,
     } |
+    TextFieldInitializer {
+        construction:UInt64, field:UInt64, assignment:UInt64, destination:UInt64, operand:UInt64, readonly:bool,
+    } |
     StoredProductReference {
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType, target:DeclaredType,
         formal_owner:bool, nullable:bool, readonly:bool, fixed:bool,
+    } |
+    StoredTextField {
+        receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType, readonly:bool,
     } |
     StoredProductAlias { input:UInt64, formal:UInt64, } |
     RegionalRootBorrow { projection:UInt64, } |
@@ -716,10 +722,22 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
-    if (inspect_formal(nodes, revision, used, field, syntax) != OrdinaryFormal || (syntax.mode != ReferenceFormal && syntax.mode != PointerFormal) ||
+    if (inspect_formal(nodes, revision, used, field, syntax) != OrdinaryFormal ||
         inspect_binding(nodes, revision, used, syntax.binding, binding) != TypedBinding ||
         binding.owner_name != no_node() || binding.target_type >= used) return false;
     val marker <- binding.target_type;
+    if (regional && (syntax.mode == ValueFormal || syntax.mode == ExplicitValueFormal) &&
+        names[marker].kind == builtin_string()) {
+        array.target_kind <- builtin_string();
+        array.target_module <- 0:UInt64;
+        array.target_identity <- no_node();
+        array.raw_target <- false;
+        array.nullable <- false;
+        array.fixed <- binding.readonly || formal_binding_is_fixed(nodes, revision, used, field);
+        array.readonly <- true;
+        return true
+    };
+    if (syntax.mode != ReferenceFormal && syntax.mode != PointerFormal) return false;
     array.raw_target <- formal_raw_target(nodes, revision, used, field);
     val fixed <- formal_binding_is_fixed(nodes, revision, used, field);
     val module <- type_module(names, selected, marker, 0:UInt64);
@@ -2451,6 +2469,13 @@ func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt6
     owner_site:UInt64, field:UInt64, record:const DeclaredType in T, array:const StoredReferenceType in A,
     readonly:bool, formal_owner:bool) -> void
     where {owner F, const owner T, const owner A} {
+    if (array.target_kind == builtin_string()) {
+        facts[site] <- make StoredTextField {
+            receiver <- receiver; owner_site <- owner_site; field <- field; record <- record;
+            readonly <- readonly || array.fixed
+        };
+        return
+    };
     if (array.raw_target && array.nullable) {
         facts[site] <- make StoredExtentField {
             receiver <- receiver; owner_site <- owner_site; field <- field; record <- record;
@@ -4227,46 +4252,56 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                 target <- target; readonly <- array.readonly; nullable <- array.nullable; raw_target <- array.raw_target
             }):void
         } else {
-            if (names[entry.item].kind != 0:UInt8)
-                return case_problem(report, assignment.destination, unsupported_bits_construction());
-            if (imported) {
-                mode <- interfaces[field:InterfaceRow].field_mode;
-                kind <- interfaces[field:InterfaceRow].value_kind;
-                if ((mode != ValueFormal && mode != ExplicitValueFormal) ||
-                    interfaces[field:InterfaceRow].target_readonly > 1:UInt8)
-                    return case_problem(report, assignment.destination, unsupported_bits_construction());
-                target.kind <- kind;
-                target.defining_module <- interfaces[field:InterfaceRow].type_module;
-                target.identity <- interfaces[field:InterfaceRow].type_identity;
-                readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8;
-                if (kind == record_type()) {
-                    inline_head <- (find_interface(interfaces, published, target.defining_module, target.identity)):UInt64;
-                    if (owner_site == names[at].scope || inline_head == no_node() ||
-                        interfaces[inline_head:InterfaceRow].declared_c ||
-                        !case_bits_type(target, aggregate, interfaces, published))
-                        return case_problem(report, assignment.destination, unsupported_bits_construction());
-                    if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
-                        assignment.input, entry.item, target, used, revision, report)) return false
-                } else {
-                    if (!native_scalar(kind) && kind != enum_type() && !brand_type(kind))
-                        return case_problem(report, assignment.destination, unsupported_bits_construction())
-                }
+            if (!imported && (regional || owner_formal) &&
+                read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,
+                    field, true, array, used, revision) && array.target_kind == builtin_string()) {
+                (facts[item] <- make TextFieldInitializer {
+                    construction <- at; field <- field; assignment <- entry.item; destination <- assignment.destination;
+                    operand <- assignment.input; readonly <- array.fixed
+                }):void
             } else {
-                if (!read_workspace_scalar_field(nodes, names, selected, field, used, revision, target, readonly)) {
-                    if (owner_site == names[at].scope ||
-                        !read_inline_field_type(nodes, names, selected, field, used, revision, target, readonly) ||
-                        target.kind != record_type() || target.defining_module != 0:UInt64 ||
-                        target.identity >= aggregate.size || aggregate[target.identity].declared_c ||
-                        !case_bits_type(target, aggregate, interfaces, published))
+                if (imported) {
+                    mode <- interfaces[field:InterfaceRow].field_mode;
+                    kind <- interfaces[field:InterfaceRow].value_kind;
+                    if ((mode != ValueFormal && mode != ExplicitValueFormal) ||
+                        interfaces[field:InterfaceRow].target_readonly > 1:UInt8)
                         return case_problem(report, assignment.destination, unsupported_bits_construction());
-                    if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
-                        assignment.input, entry.item, target, used, revision, report)) return false
-                }
-            };
-            (facts[item] <- make ValueFieldInitializer {
-                construction <- at; field <- field; operand <- assignment.input;
-                value_type <- target; readonly <- readonly
-            }):void
+                    target.kind <- kind;
+                    target.defining_module <- interfaces[field:InterfaceRow].type_module;
+                    target.identity <- interfaces[field:InterfaceRow].type_identity;
+                    readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8;
+                    if (kind == record_type()) {
+                        inline_head <- (find_interface(interfaces, published, target.defining_module, target.identity)):UInt64;
+                        if (owner_site == names[at].scope || inline_head == no_node() ||
+                            interfaces[inline_head:InterfaceRow].declared_c ||
+                            !case_bits_type(target, aggregate, interfaces, published))
+                            return case_problem(report, assignment.destination, unsupported_bits_construction());
+                        if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
+                            assignment.input, entry.item, target, used, revision, report)) return false
+                    } else {
+                        if (!native_scalar(kind) && kind != enum_type() && !brand_type(kind))
+                            return case_problem(report, assignment.destination, unsupported_bits_construction())
+                    }
+                } else {
+                    if (!read_workspace_scalar_field(nodes, names, selected, field, used, revision, target, readonly)) {
+                        if (owner_site == names[at].scope ||
+                            !read_inline_field_type(nodes, names, selected, field, used, revision, target, readonly) ||
+                            target.kind != record_type() || target.defining_module != 0:UInt64 ||
+                            target.identity >= aggregate.size || aggregate[target.identity].declared_c ||
+                            !case_bits_type(target, aggregate, interfaces, published))
+                            return case_problem(report, assignment.destination, unsupported_bits_construction());
+                        if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
+                            assignment.input, entry.item, target, used, revision, report)) return false
+                    }
+                };
+                if (names[entry.item].kind != 0:UInt8 &&
+                    !native_scalar(target.kind) && target.kind != enum_type() && !brand_type(target.kind))
+                    return case_problem(report, assignment.destination, unsupported_bits_construction());
+                (facts[item] <- make ValueFieldInitializer {
+                    construction <- at; field <- field; operand <- assignment.input;
+                    value_type <- target; readonly <- readonly
+                }):void
+            }
         };
         if (item == tail) { (item <- no_node()):void } else {
             if (work[item].next <= item || work[item].next > tail)

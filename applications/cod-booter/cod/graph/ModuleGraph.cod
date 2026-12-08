@@ -184,7 +184,7 @@ using "./../semantics/DeclarationTypes.cod" {
 using "./ModuleWorkspace.cod" { plan_module_source, plan_module_workspace, SourceScratchPlan, ModuleWorkspacePlan };
 using "./../semantics/OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
 using "./../semantics/OperandChecking.cod" {
-    OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
+    OperandFact, OperandFacts, complete_operand_owner_views, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
     OmittedVoidNeeds, OmittedVoidNeed, apply_omitted_void_uses, unproved_result_contract, void_result,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, append_shallow_spare_interface, arithmetic_interface_capacity, append_arithmetic_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_source_value_families, unproved_text_receiver, scalar_kind, local_place,
@@ -1752,7 +1752,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         };
         if (text.size != 0:UInt64 || ambient_handles) {
             ref operands = make OperandCheckResult {
-                actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
+                actor_use <- false; managed_scopes <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
                 first_slice_field_call <- no_node()
             };
             checked <- check_scoped_effect_requirements(nodes, names, work, views, interfaces, facts, demand,
@@ -2203,7 +2203,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                 };
                 if (!check_exception_construction(source, nodes, names, work, selected, aggregate_facts,
                     spellings, spelling_used, interfaces, interface_count,
-                    facts, plans, at, module, used, revision, construction)) {
+                    facts, owners, plans, at, module, used, revision, construction)) {
                     if (recovery.size == 0:UInt64) {
                         if (executable) {
                             binding_diagnostic(nodes, result, module_operands_failed(), construction.diagnostic, construction.node);
@@ -2229,6 +2229,11 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                 }
             }
         }
+    };
+    if (operands_ready && !complete_operand_owner_views(nodes, result.frontend.tree, names, work, views, cases,
+        facts, owners, operands)) {
+        binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
+        return false
     };
     ref completion = make CompletionCheckResult { diagnostic <- 0:UInt8; node <- no_node() };
     ref prefixes = make DrainPrefixes(if (result.has_deferred_catch) { used } else { 0:UInt64 },
@@ -2944,7 +2949,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val array_slot_work <- if (native) { no_node() } else { first_array_slot_work(views, used) };
     ref required = make UInt64 { no_node() };
     ref operands = make OperandCheckResult {
-        actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
+        actor_use <- false; managed_scopes <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
         first_slice_field_call <- no_node()
     };
     if (!prepare_imported_calls(nodes, names, selected, work, published_interfaces, interface_count,

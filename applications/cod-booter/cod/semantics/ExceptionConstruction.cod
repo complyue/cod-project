@@ -17,7 +17,7 @@ using "./ExceptionPayload.cod" { PayloadField, PayloadFields, PayloadSchema, fin
     read_payload_schema,
                                select_payload_field, unknown_exception_field };
 using "./OperandChecking.cod" {
-    OperandFacts, check_exception_scalar_initializer, check_exception_text_initializer, unproved_operand, nullable_ptr, never_result,
+    OperandFacts, CallOwners, check_exception_scalar_initializer, check_exception_text_initializer, unproved_operand, nullable_ptr, never_result,
 };
 
 export data ExceptionConstructionResult { diagnostic:UInt8, node:UInt64, }
@@ -37,14 +37,14 @@ func reject(result:ExceptionConstructionResult in R, at:UInt64,
 
 func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B,
-                          work:const NameWork in W, arguments:OperandFacts in A,
+                          work:const NameWork in W, arguments:OperandFacts in A, owners:CallOwners in O,
                               field_names:const SourceBytes in P,
                           fields:const PayloadFields in F,
                               plans:ExceptionConstructionFacts in C,
                           type:const ExceptionType in T, site:UInt64, requested:UInt64, tail:UInt64, used:UInt64, revision:UInt64,
                               result:ExceptionConstructionResult in R)
     -> bool where {const owner S, const owner N, const owner B, const owner W, owner A,
-        const owner P,
+        const owner P, owner O,
                    const owner F, owner C, const owner T, owner R} {
     val item <- no_node();
     if (!first_sequence_entry(nodes, revision, site, tail, BlockSequence, item))
@@ -93,7 +93,7 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
             if (binds_local_storage(nodes, assignment.input))
                 return reject(result, assignment.input, unproved_operand());
             if (kind == builtin_string()) {
-                diagnostic <- check_exception_text_initializer(nodes, names, work, arguments, site,
+                diagnostic <- check_exception_text_initializer(nodes, names, work, arguments, owners, site,
                     entry.item, assignment.destination, input, used, revision);
                 if (diagnostic != 0:UInt8) return reject(result, entry.item, diagnostic)
             } else {
@@ -126,13 +126,13 @@ export proc check_exception_construction(source:const SourceBytes in S, nodes:co
                                                  aggregates:const AggregateFacts in G,
                                          spellings:const SourceBytes in P, spelling_used:UInt64,
                                          interfaces:const ModuleInterfaces in I, published:UInt64,
-                                         arguments:OperandFacts in A,
+                                         arguments:OperandFacts in A, owners:CallOwners in O,
                                              plans:ExceptionConstructionFacts in C, site:UInt64,
                                          module:UInt64, used:UInt64, revision:UInt64,
                                              result:ExceptionConstructionResult in R)
     -> bool where {const owner S, const owner N, const owner B, const owner W, const owner E,
         const owner G,
-                   const owner P, const owner I, owner A, owner C, owner R} {
+                   const owner P, const owner I, owner A, owner O, owner C, owner R} {
     ref syntax = make NamedThrowSites { requested <- no_node(); fields <- no_node(); cause <-
         no_node(); };
     ref type = make ExceptionType { defining_module <- 0:UInt64; declaration <- no_node(); checked <-
@@ -159,10 +159,10 @@ export proc check_exception_construction(source:const SourceBytes in S, nodes:co
         schema, fields))
         return reject(result, site, unsupported_constructed_exception());
     if (schema.imported_header == no_node())
-        return prepare_initializers(source, nodes, names, work, arguments, source, fields,
+        return prepare_initializers(source, nodes, names, work, arguments, owners, source, fields,
             plans,
                                     type, site, syntax.requested, syntax.fields, used, revision, result);
-    return prepare_initializers(source, nodes, names, work, arguments, spellings, fields,
+    return prepare_initializers(source, nodes, names, work, arguments, owners, spellings, fields,
         plans,
                                 type, site, syntax.requested, syntax.fields, used, revision, result)
 }

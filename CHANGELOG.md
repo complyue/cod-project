@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Keep copied manifest titles in their records
+
+<a id="k-manifest-title-string-fields-20261207"></a>
+**K-MANIFEST-TITLE-STRING-FIELDS-20261207.** The seed and checked booter copy imported titles into locally declared `String` fields through the selected transfer policy. Both linked title reports read the expected 11 bytes. At each regional pointer width, the report preserves an earlier `CString` and the neighboring edition through two real moves, including a same-owner copy. It retains the prior field on refused growth and reads all bytes of a new title after its shorter-lived source is released. The stable lexical field workload retains its before- and after-write failure behavior. The path-component exception still copies the complete spelling, including bytes after an embedded NUL. [Manifest fields](applications/cod-booter/docs/ModuleGraph.md#copying-manifest-titles-into-record-fields)
+
 ## 2026-12-07 — Diagnose whole-build defaults outside command entries
 
 <a id="h-entry-only-build-defaults-20261207"></a>

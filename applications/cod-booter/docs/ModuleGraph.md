@@ -1179,6 +1179,12 @@ An ordinary fixed readonly array formal can supply the element and index types o
 
 Local and imported ordinary overloads use the element constraints and the length of each literal to check candidate applicability. After selection, the chosen formal supplies the final member type. The imported manifest selects two methods with a second argument and reads from each method's branded axis. Equally applicable branded axes remain ambiguous under a written numeric default. The checked profile represents one concrete array member per literal site. Generic literal instantiations remain open. The ordinary vector index default is a separate collection change. [Static array literals](../../../design/CollectionsAndBuiltinContainers.md#static-array-literals) · [P-854](../../../design/DesignAuthorityRegistry.md#p-854)
 
+#### Copying manifest titles into record fields
+
+A manifest record with a direct `String` field can initialize and replace that field through its local `(<-)` policy. The source can be immutable text from an imported helper or another live owner. The policy's `init val var` formal receives the selected field place. Its explicit `make String(input) in D` creates a text object in the record's actual owner. A source kept only in a shorter lexical scope can end after the copy.
+
+In a RAM region the field holds one graph edge at the owner's 32- or 64-bit width. Argument preparation preserves the original field locator. The write resolves that locator against the current base after any movement during the copy. A String copied from the same region also resolves its source again after growth. An earlier `CString` still selects the previous text. If backing growth refuses the copy, the initialized field retains its previous binding. The linked manifest covers stable lexical storage and a locally declared RAM record at both widths. [Direct String field contract](../../../design/Utf8Strings.md#direct-string-fields)
+
 #### Querying concrete raw layouts
 
 A concrete typed-null raw request retains its target type and actual owner as checked facts. `layout_nbytes` and `layout_alignment` return independent `UInt64` values. A regional record or sum layout uses its defining type, including through renamed imports and re-exports, and the actual owner's pointer width. This works through a readonly owner role. A present indexed scalar raw place checks the written index and retains the selected location as a regional offset.
