@@ -1,7 +1,11 @@
 using "./NativeDeclarations.cod" attached_here_call;
 using "./GenericInterfaces.cod" { ManagedClaimLocation, find_managed_claim_location };
 using "./NameResolution.cod" fresh_policy_binding;
-using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_bool_word, interface_enum_word, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode };
+using "./../graph/ModuleExportStorage.cod" {
+    interface_u64_word as scalar_u64, interface_bool_word as scalar_bool, interface_enum_word,
+    interface_string_loan as string_kind, interface_independent_value as independent_value,
+    interface_reference_mode as borrowed_ref, interface_pointer_mode as nullable_ptr,
+};
 using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promise_call, match_promise_term,
     PromiseCheck { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner, PromiseWrongHere } };
 using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
@@ -944,14 +948,14 @@ export data ReturnRecovery {
 }
 
 export func void_result() -> UInt8 { return 1:UInt8; }
-export func scalar_u64() -> UInt8 { return interface_u64_word(); }
+export scalar_u64;
 export func exception_type() -> UInt8 { return 3:UInt8; }
 export func null_literal() -> UInt8 { return 4:UInt8; }
 export func never_result() -> UInt8 { return 5:UInt8; }
-export func scalar_bool() -> UInt8 { return interface_bool_word(); }
+export scalar_bool;
 func scalar_enum() -> UInt8 { return interface_enum_word(); }
 export func product_kind() -> UInt8 { return 8:UInt8; }
-export func string_kind() -> UInt8 { return interface_string_loan(); }
+export string_kind;
 func c_string_kind() -> UInt8 { return 10:UInt8; }
 export func scalar_u8() -> UInt8 { return 11:UInt8; }
 export func source_array_loan() -> UInt8 { return 12:UInt8 }
@@ -1062,10 +1066,10 @@ func widens_unsigned(actual:UInt8, expected:UInt8) -> bool {
     return rank != 0:UInt8 && rank < unsigned_rank(expected)
 }
 
-export func independent_value() -> UInt8 { return interface_independent_value() }
+export independent_value;
 export func local_place() -> UInt8 { return 2:UInt8; }
-export func borrowed_ref() -> UInt8 { return interface_reference_mode(); }
-export func nullable_ptr() -> UInt8 { return interface_pointer_mode(); }
+export borrowed_ref;
+export nullable_ptr;
 export func borrowed_reception(mode:UInt8) -> bool { return mode == borrowed_ref() || mode == nullable_ptr() }
 export func owning_exception() -> UInt8 { return 6:UInt8; }
 export func owning_region_argument() -> UInt8 { return 7:UInt8; }
