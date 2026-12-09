@@ -235,7 +235,9 @@ export data InterfacePayload =
     RecipeActionType { entries:UInt64, inputs:UInt64, receiver_role:UInt64, function_only:bool, } |
     RecipeActionSlot { mode:FormalMode, readonly:bool, owner_role:UInt64, } |
     RecipeActionException { defining_module:UInt64, identity:UInt64, checked:bool, } |
-    RecipeActionSymbol { defining_module:UInt64, identity:UInt64, procedure_symbol:bool, } |
+    RecipeActionSymbol {
+        defining_module:UInt64, identity:UInt64, procedure_symbol:bool, relative_export:UInt64,
+    } |
     RecipeActionEffectParameter { binder:UInt64, incoming:bool, } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
     RecipeBodyHereCall { formal:UInt64, arguments:UInt64, } |
@@ -325,7 +327,9 @@ export data InterfacePayload =
     RecipeHereOffer { mode:FormalMode, owner_role:UInt64, readonly:bool, } |
     RecipeResult { mode:RecipeResultMode, owner_role:UInt64, readonly:bool, } |
     RecipeBuiltin { kind:UInt8, mode:UInt8, } |
-    RecipeNominal { defining_module:UInt64, declaration:UInt64, mode:UInt8, } |
+    RecipeNominal {
+        defining_module:UInt64, declaration:UInt64, mode:UInt8, relative_export:UInt64,
+    } |
     RecipeTypeParameter { binder:UInt64, mode:UInt8, } |
     RecipeApplication { defining_module:UInt64, declaration:UInt64, arguments:UInt64, mode:UInt8, } |
     CheckedExceptionFields {} |

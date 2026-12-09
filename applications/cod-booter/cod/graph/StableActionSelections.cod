@@ -7,7 +7,7 @@ using "./ModuleExports.cod" print_export_identity;
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ValueFormal, ExplicitValueFormal } };
 using "./../semantics/NameResolution.cod" { record_type, brand_type, builtin_u64 };
 
-export func local_action_nominal(rows:const ModuleInterfaces in I, term:UInt64, module:UInt64, past:UInt64) -> UInt64
+func local_action_nominal(rows:const ModuleInterfaces in I, term:UInt64, module:UInt64, past:UInt64) -> UInt64
     where {const owner I} {
     if (term >= past) return no_node();
     return case rows[term:InterfaceRow].payload of {
@@ -33,7 +33,8 @@ export func is_action_print(rows:const ModuleInterfaces in I, term:UInt64) -> bo
 }
 
 export data LocalActionSelection {
-    receiver:UInt64, result:UInt64, needs_print:bool,
+    receiver:UInt64, result:UInt64, result_module:UInt64, result_export:UInt64,
+    effect_first:UInt64, effect_past:UInt64,
 }
 
 # Read the completed signature shared by stable tag publication and DBMR
@@ -49,9 +50,11 @@ export func read_local_action_selection(rows:const ModuleInterfaces in I,
         _ -> no_node()
     };
     val past <- method + 1:UInt64 + entries;
-    if (effects > 1:UInt64 || effects > entries ||
-        (effects == 1:UInt64 && !is_action_print(rows, past - 1:UInt64))) return false;
+    if (effects > entries) return false;
     val terms_past <- past - effects;
+    for (term in terms_past .. past) {
+        if (!(case rows[term:InterfaceRow].payload of { RecipeActionSymbol -> true; _ -> false })) return false;
+    };
     val receiver <- no_node();
     val result <- no_node();
     for (term in method + 1:UInt64 .. terms_past) {
@@ -65,14 +68,53 @@ export func read_local_action_selection(rows:const ModuleInterfaces in I,
         }
     };
     if (receiver == no_node() || result >= terms_past) return false;
-    val declaration <- local_action_nominal(rows, result, module, terms_past);
-    if (declaration == no_node() && !is_action_u64(rows, result)) return false;
+    case rows[result:InterfaceRow].payload of {
+        RecipeNominal { val defining_module <-, val declaration <-, val relative_export <-, val mode <-, }
+            | mode == 0:UInt8 -> {
+            selected.result <- declaration;
+            selected.result_module <- defining_module;
+            (selected.result_export <- relative_export):void
+        };
+        _ -> {
+            if (!is_action_u64(rows, result)) return false;
+            selected.result <- no_node();
+            selected.result_module <- 0:UInt64;
+            (selected.result_export <- no_node()):void
+        }
+    };
     selected.receiver <- receiver;
-    selected.result <- declaration;
-    selected.needs_print <- effects == 1:UInt64;
+    selected.effect_first <- terms_past;
+    selected.effect_past <- past;
     return true
 }
 
+
+func action_symbol_present(rows:const ModuleInterfaces in I,
+    first:UInt64, past:UInt64, module:UInt64, symbol_identity:UInt64, is_procedure:bool) -> bool where {const owner I} {
+    for (term in first .. past) {
+        if (case rows[term:InterfaceRow].payload of {
+            RecipeActionSymbol { val defining_module <-, val identity <-, val procedure_symbol <-, } ->
+                defining_module == module && identity == symbol_identity && procedure_symbol == is_procedure;
+            _ -> false
+        }) return true
+    };
+    return false
+}
+
+# The field owns the ceiling. A compatible concrete entry can need fewer
+# incoming symbols, including an already issued report that performs no filing.
+export func action_symbols_cover(contract:const ModuleInterfaces in I,
+    contract_first:UInt64, contract_past:UInt64, method:const ModuleInterfaces in M,
+    method_first:UInt64, method_past:UInt64) -> bool where {const owner I, const owner M} {
+    for (term in method_first .. method_past) {
+        if (!(case method[term:InterfaceRow].payload of {
+            RecipeActionSymbol { val defining_module <-, val identity <-, val procedure_symbol <-, } ->
+                action_symbol_present(contract, contract_first, contract_past, defining_module, identity, procedure_symbol);
+            _ -> false
+        })) return false
+    };
+    return true
+}
 
 # A zero term denotes UInt64. A positive term is one past the defining
 # row of the field's brand. The first receiver profile uses only these
