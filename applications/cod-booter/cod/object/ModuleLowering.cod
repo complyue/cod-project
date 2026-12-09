@@ -28,7 +28,10 @@ using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
 using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
 using "./../semantics/GenericLayouts.cod" { stored_action_tag_offset, stored_action_size };
-using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
+using "./DbmrObjectPlan.cod" {
+    DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations, prepare_dbmr_projection
+};
+using "./../graph/StableActionSelections.cod" PreparedProjectionActions;
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish, concrete_type_word };
 using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
 using "./../semantics/GenericBodyChecking.cod" GenericBodyOperation { ReturnGenericStaticArray, GenericStaticArrayElement, GenericStaticArrayText };
@@ -13845,6 +13848,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
                                 ref var code:NativeCommands in C, ordinary_capacity:UInt64, plan:NativePlan in P, base:UInt64, entry:bool,
                                 startup:bool, stable_dbmr:bool, initializers:const NativeInitializers in EC, initializer_used:UInt64,
                                 dbmr_schemas:const DbmrSchemaIds in EC, dbmr_schema_used:UInt64,
+                                projections:PreparedProjectionActions in C,
                                 procedure_defaults:const EntryProcedureDefaults in U, procedure_defaults_used:UInt64) -> bool
     where {const owner N, const owner T, const owner B, const owner SE, const owner L, const owner EC, const owner F, const owner S,
         const owner V, const owner E, const owner K, const owner Q, owner G, owner C, owner P, const owner U} {
@@ -13948,6 +13952,18 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         plan.diagnostic <- native_unsupported();
         return false
     };
+    if (projections.size != 0:UInt64 && aggregates.size != 0:UInt64) {
+        val limit <- if (projections.size < aggregates.size) { projections.size } else { aggregates.size };
+        for (at in 0:UInt64 .. limit) {
+            case aggregates[at] of {
+                InitializeStoredAction { val operand <-, val receiver32 <-, val bytes <-, } |
+                    receiver32 != 0:UInt64 && bytes == 8:UInt64 ->
+                    prepare_dbmr_projection(projections[at], base + at, interfaces, published, members, selected,
+                        facts[operand].identity, links[at].generic_action_method, facts[at].action_field);
+                _ -> {}
+            }
+        }
+    };
     val first_dbmr <- first_dbmr_operation(cases);
     ref schema_commands = make NativeCommands(0:UInt64,
         make NativeCommand { opcode <- 0:UInt8; a <- 0:UInt64; b <- 0:UInt64; c <- 0:UInt64; d <- 0:UInt64; });
@@ -13957,7 +13973,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         operations = dbmr_operations; pending = make DbmrSchemaIds(0:UInt64, no_node());
         used <- 0:UInt64; next_schema <- dbmr_schema_used; overhead <- 0:UInt64
     };
-    val dbmr_problem <- prepare_dbmr_operations(cases, interfaces, local_types, members, selected, published, type_prefix, module, stable_dbmr,
+    val dbmr_problem <- prepare_dbmr_operations(cases, interfaces, local_types, members, selected, projections, published, type_prefix, module, stable_dbmr,
         dbmr_schemas, first_dbmr, schema_commands, dbmr);
     if (dbmr_problem != no_node()) {
         plan.node <- dbmr_problem;

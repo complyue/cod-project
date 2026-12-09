@@ -16920,6 +16920,7 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
     val result_module <- 0:UInt64;
     val identity <- no_node();
     val result_readonly <- false;
+    val method <- no_node();
     if (nominal) {
         if (links[declaration].nominal_action_input != no_node())
             return unsupported_generic_type();
@@ -16938,6 +16939,7 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
         if (facts[input].kind == action_receiver_loan()) {
             if (declaration >= input || facts[declaration].kind != action_receiver_loan()) return unsupported_generic_type();
             field <- facts[declaration].action_field;
+            method <- links[declaration].generic_action_method;
             if (field >= members.field_count) return wrong_operand_type();
             if (members.fields[field].mode == ReferenceFormal) {
                 if (members.fields[field].target.type_kind != record_type()) return wrong_operand_type();
@@ -16955,7 +16957,8 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
                 infer_niladic_action(interfaces, published, members, member, readonly, false, inferred)
             };
             if (projection_issue != 0:UInt8) return projection_issue;
-            (field <- inferred.field):void
+            field <- inferred.field;
+            (method <- inferred.method):void
         };
         kind <- if (members.fields[field].mode == ReferenceFormal) { record_type() }
             else { declared_scalar(members.fields[field].target.type_kind) };
@@ -16975,6 +16978,7 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
         (links[initializer].nominal_action_local <- links[declaration].nominal_action_local):void
     };
     facts[initializer].action_field <- field;
+    links[initializer].generic_action_method <- method;
     return 0:UInt8
 }
 

@@ -23,7 +23,8 @@ using "./graph/ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
 using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     CallableObjectView { NoCallableObjectView },
-    ModuleExport, ModuleExports, ModuleInterfaceRow, ModuleInterfaces
+    ModuleExport, ModuleExports, ModuleInterfaceRow, ModuleInterfaces,
+    RelativeExport, RelativeExports, ImportedSelectionUse, ImportedSelectionUses,
 };
 using "./graph/ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
@@ -41,7 +42,7 @@ using "./graph" {
     compile_graph, complete_graph_profile, ModulePublications, ObjectPublications, GraphPurpose { Declarations, NativeObject, HostedRun, ProviderDeclarations }
 };
 using "./graph/ModuleGraph.cod" {
-    first_source_revision, prepare_command_read, read_command, VisitWorkspacePlan, VisitWorkspacePlans, RelativeExport, RelativeExports, ImportedSelectionUse, ImportedSelectionUses,
+    first_source_revision, prepare_command_read, read_command, VisitWorkspacePlan, VisitWorkspacePlans,
 };
 using "./graph/ModuleWorkspace.cod" { ModuleWorkspacePlan, SourceScratchPlan };
 using "./NativeSource.cod" { PathOwner, SourceRevision, SourceOpenException, PathStorageException };

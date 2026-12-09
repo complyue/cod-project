@@ -1,5 +1,5 @@
 using "./ModuleExportStorage.cod" {
-    ModuleInterfaces, InterfaceRow, find_interface, RecipeResultMode { ValueRecipe },
+    ModuleInterfaces, InterfaceRow, find_interface, BackedLayout, RecipeResultMode { ValueRecipe },
     AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord },
     InterfacePayload { ReceiverCallMethod, RecipeReceiver, RecipeResult, RecipeNominal, RecipeBuiltin, RecipeActionSymbol }
 };
@@ -36,6 +36,15 @@ export data RecordActionSelection {
     receiver:UInt64, result:UInt64, result_module:UInt64, result_export:UInt64,
     effect_first:UInt64, effect_past:UInt64,
 }
+
+# The completed placement of a fixed scalar projection. The family,
+# receiver method and field refer to the defining interface, in that order.
+export data PreparedProjectionAction {
+    entry:UInt64, member:UInt64, family:UInt64, method:UInt64, field:UInt64,
+    receiver_export:UInt64, result_module:UInt64, result:UInt64, result_export:UInt64,
+    layout:BackedLayout, projection:BackedLayout, readonly:bool, fixed:bool,
+}
+export array PreparedProjectionActions[UInt64]:PreparedProjectionAction;
 
 # Read the completed signature shared by stable tag publication and DBMR
 # admission. The two consumers still check their own layout and entry needs.

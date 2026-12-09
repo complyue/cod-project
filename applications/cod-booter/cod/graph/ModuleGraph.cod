@@ -1,8 +1,9 @@
 using "./../semantics/GenericTypes.cod" { ActionRecipeShape, read_action_recipe };
 using "./StableActionSelections.cod" {
-    RecordActionSelection, read_record_action_selection, is_action_print, action_receiver_record, action_receiver_field_type
+    RecordActionSelection, read_record_action_selection, is_action_print, action_receiver_record, action_receiver_field_type,
+    PreparedProjectionAction, PreparedProjectionActions
 };
-using "./../semantics/NameResolution.cod" { brand_type, numeric_brand_type };
+using "./../semantics/NameResolution.cod" { brand_type, numeric_brand_type, builtin_u64 };
 using "./ModuleExportStorage.cod" InterfacePayload { FixedValueField, RecipeActionSymbol };
 using "./ModuleExportStorage.cod" InterfaceCallableKind { CheckedFunction };
 using "./../object/NativeCommands.cod" {
@@ -43,7 +44,7 @@ using "./../semantics/NameResolution.cod" { named_value_export, BundledPathModul
 using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families, bind_recipe_family_uses };
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./../semantics/OperandChecking.cod" StaticFunctionValue { NoStaticFunctionValue };
-using "./ModuleExportStorage.cod" ExportRow;
+using "./ModuleExportStorage.cod" { ExportRow, RelativeExport, RelativeExports, ImportedSelectionUse, ImportedSelectionUses };
 using "./../Deque" { QueueStore, deque, push_back, pop_back };
 using "std:text-storage" { utf8_size, utf8_byte };
 using "./../NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
@@ -276,13 +277,6 @@ func builds_object(purpose:GraphPurpose) -> bool {
     return purpose == (NativeObject:GraphPurpose) || purpose == (HostedRun:GraphPurpose)
 }
 
-# The predecessor is the exact selected export, in the earlier committed
-# prefix. These edges describe the written route, not a package decision.
-export data RelativeExport {
-    receiving:UInt64, defining:UInt64,
-}
-export array RelativeExports[UInt64]:RelativeExport;
-
 export data ModulePublications {
     ref exports:ModuleExports,
     ref defaults:DefaultExportRefs,
@@ -294,12 +288,6 @@ export data ModulePublications {
     interface_used:UInt64,
     first_startup_procedure:UInt64,
 }
-
-export data ImportedSelectionUse {
-    caller:UInt64, entry:UInt64, module:UInt64, export_row:UInt64,
-    line:UInt64, column:UInt64, source_relative:bool,
-}
-export array ImportedSelectionUses[UInt64]:ImportedSelectionUse;
 
 export data ObjectPublications {
     ref commands:NativeCommands,
@@ -455,6 +443,19 @@ proc reserve_exports(published:ModulePublications in G, required:UInt64) -> void
     published.exports = next
 }
 
+func write_relative_export(edges:RelativeExports in G, at:UInt64, receiving:UInt64, defining:UInt64)
+    -> void where {const owner G} {
+    edges[at].receiving <- receiving;
+    edges[at].defining <- defining;
+    return
+}
+
+func copy_relative_exports(destination:RelativeExports in G, source:const RelativeExports in G, count:UInt64)
+    -> void where {const owner G} {
+    for (at in 0:UInt64 .. count) { (destination[at] <- source[at]):void };
+    return
+}
+
 proc retain_relative_exports(published:ModulePublications in G,
     staged:const ModuleExports in F, uses:const StagedExportUses in F,
     selections:const CheckedSelections in F, count:UInt64, module:UInt64) -> UInt64
@@ -477,11 +478,10 @@ proc retain_relative_exports(published:ModulePublications in G,
                     if (used == edges.size) {{
                         ref next = make RelativeExports(growth_capacity(edges.size, used + 1:UInt64),
                             make RelativeExport { receiving <- no_node(); defining <- no_node() }) in G;
-                        for (prior in 0:UInt64 .. used) { (next[prior] <- edges[prior]):void };
+                        copy_relative_exports(next, edges, used);
                         (edges = next):void
                     }};
-                    edges[used].receiving <- first + row;
-                    edges[used].defining <- predecessor;
+                    write_relative_export(edges, used, first + row, predecessor);
                     (used <- used + 1:UInt64):void
                 }
             }
@@ -1176,6 +1176,78 @@ proc prepare_local_action_selections(strings:StringTable in G, source:const Sour
                 return false;
             selections[entry - function_base].first <- span.first;
             (selections[entry - function_base].past <- span.past):void
+        }
+    };
+    return true
+}
+
+proc retain_projection_action(strings:StringTable in G, projection:const PreparedProjectionAction in P,
+    published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
+    project_identity_first:UInt64, project_identity_past:UInt64, span:StringSpan in T) -> bool
+    where {owner G, const owner P, owner T} {
+    const ref rows = published.interfaces;
+    const val family <- projection.family:InterfaceRow;
+    const val field <- projection.field:InterfaceRow;
+    const val result <- find_interface(rows, published.interface_used, projection.result_module, projection.result);
+    if (result == (no_node()):InterfaceRow || rows[result].element_kind != builtin_u64() ||
+        !brand_type(rows[result].interface_kind)) return false;
+    const val method <- projection.method:InterfaceRow;
+    const val family_module <- rows[family].defining_module;
+    if (project_export_definition(published, strings, index, project_first, project_past, projection.receiver_export) != family_module ||
+        project_export_definition(published, strings, index, project_first, project_past, projection.result_export) != projection.result_module)
+        return false;
+    ref receiver_path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    ref result_path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    if (!checked_module_key(index.visits, index.visits.length, strings.used, family_module, receiver_path) ||
+        !checked_module_key(index.visits, index.visits.length, strings.used, projection.result_module, result_path))
+        return false;
+    const ref bytes = strings.bytes;
+    val receiver_first <- project_definition_first(bytes, project_first, project_past, receiver_path.first, receiver_path.past);
+    val result_first <- project_definition_first(bytes, project_first, project_past, result_path.first, result_path.past);
+    if (receiver_first == no_node() || result_first == no_node()) return false;
+    val size <- add_span(115:UInt64, project_identity_first, project_identity_past, strings.used);
+    size <- add_span(size, receiver_first, receiver_path.past, strings.used);
+    size <- add_span(size, result_first, result_path.past, strings.used);
+    size <- add_span(size, rows[family].name_first, rows[family].name_past, strings.used);
+    size <- add_span(size, rows[method].name_first, rows[method].name_past, strings.used);
+    size <- add_span(size, rows[field].name_first, rows[field].name_past, strings.used);
+    size <- add_span(size, rows[result].name_first, rows[result].name_past, strings.used);
+    if (size == no_node()) return false;
+    ref key = make SourceBytes(size, 0:UInt8);
+    val written <- copy_span(bytes, project_identity_first, project_identity_past, key, 0:UInt64);
+    key[written] <- 2:UInt8; # Readonly function projecting a closed member's scalar.
+    key[written + 1:UInt64] <- rows[result].interface_kind;
+    key[written + 2:UInt64] <- (if (projection.readonly) { 1:UInt8 } else { 0:UInt8 }) +
+        (if (projection.fixed) { 2:UInt8 } else { 0:UInt8 });
+    written <- copy_identity_part(bytes, receiver_first, receiver_path.past, key, written + 3:UInt64);
+    written <- copy_identity_part(bytes, rows[family].name_first, rows[family].name_past, key, written);
+    written <- copy_identity_part(bytes, rows[method].name_first, rows[method].name_past, key, written);
+    written <- copy_identity_part(bytes, rows[field].name_first, rows[field].name_past, key, written);
+    written <- copy_identity_part(bytes, result_first, result_path.past, key, written);
+    written <- copy_identity_part(bytes, rows[result].name_first, rows[result].name_past, key, written);
+    written <- copy_identity_word(key, written, projection.layout.size32);
+    written <- copy_identity_word(key, written, projection.layout.align32);
+    written <- copy_identity_word(key, written, projection.layout.size64);
+    written <- copy_identity_word(key, written, projection.layout.align64);
+    written <- copy_identity_word(key, written, projection.projection.offset32);
+    written <- copy_identity_word(key, written, projection.projection.offset64);
+    written <- copy_identity_word(key, written, projection.projection.size32);
+    written <- copy_identity_word(key, written, projection.projection.size64);
+    return retain_spelling(strings, key, 0:UInt64, written, span)
+}
+
+proc retain_projection_actions(strings:StringTable in G, projections:const PreparedProjectionActions in P,
+    published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
+    project_identity_first:UInt64, project_identity_past:UInt64, selection_keys:NativeLiteralRanges in K) -> bool
+    where {owner G, const owner P, owner K} {
+    if (selection_keys.size == 0:UInt64) return true;
+    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    for (at in 0:UInt64 .. projections.size) {
+        if (projections[at].entry != no_node()) {
+            if (!retain_projection_action(strings, projections[at], published, index, project_first, project_past,
+                project_identity_first, project_identity_past, span)) return false;
+            selection_keys[at].first <- span.first;
+            (selection_keys[at].past <- span.past):void
         }
     };
     return true
@@ -2209,6 +2281,25 @@ func fixed_startup_profile(nodes:const ExprNodes in N, tree:const ParseResult in
     return true
 }
 
+func write_imported_selection(rows:ImportedSelectionUses in G, at:UInt64, caller:UInt64, entry:UInt64,
+    module:UInt64, export_row:UInt64, position:const SourcePosition in P, source_relative:bool)
+    -> void where {const owner G, const owner P} {
+    rows[at].caller <- caller;
+    rows[at].entry <- entry;
+    rows[at].module <- module;
+    rows[at].export_row <- export_row;
+    rows[at].line <- position.line;
+    rows[at].column <- position.column;
+    rows[at].source_relative <- source_relative;
+    return
+}
+
+func copy_imported_selections(destination:ImportedSelectionUses in G, source:const ImportedSelectionUses in G,
+    count:UInt64) -> void where {const owner G} {
+    for (at in 0:UInt64 .. count) { (destination[at] <- source[at]):void };
+    return
+}
+
 # Save the actual selected export at each entered ordinary call. The
 # final object proof must not infer that binding from the callee's unit.
 proc retain_imported_selection_uses(source:const SourceBytes in S, lines:const SourceLines in S,
@@ -2238,17 +2329,12 @@ proc retain_imported_selection_uses(source:const SourceBytes in S, lines:const S
                             caller <- no_node(); entry <- no_node(); module <- 0:UInt64; export_row <- no_node();
                             line <- 0:UInt64; column <- 0:UInt64; source_relative <- false
                         }) in G;
-                    for (prior in 0:UInt64 .. count) { (next[prior] <- rows[prior]):void };
+                    copy_imported_selections(next, rows, count);
                     (rows = next):void
                 }};
                 locate_source_position(source, lines, syntax_first(nodes, used, at), position);
-                rows[count].caller <- base + caller;
-                rows[count].entry <- entry;
-                rows[count].module <- module;
-                rows[count].export_row <- (selected[binder:AstRow].selection_row):UInt64;
-                rows[count].line <- position.line;
-                rows[count].column <- position.column;
-                rows[count].source_relative <- selected[binder:AstRow].source_relative;
+                write_imported_selection(rows, count, base + caller, entry, module,
+                    (selected[binder:AstRow].selection_row):UInt64, position, selected[binder:AstRow].source_relative);
                 (count <- count + 1:UInt64):void
             }}
         }
@@ -2268,6 +2354,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         progress:ModuleProgressRows in V, facts:OperandFacts in W, ref var call_targets:CallTargets in W,
                             owners:CallOwners in W,
                         sites:CompletionSites in W, ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
+                        projections:PreparedProjectionActions in W,
                         views:const SuppliedViews in H, routines:ScopedRoutineContracts in H, text:ScopedTextOutcomes in H,
                         policy_module:UInt64, policy_symbol:UInt64, ref var symbol_needs:SymbolRequirementRows in H, symbol_need_count:UInt64 in H,
                         ambient_handles:bool, procedure_defaults:const EntryProcedureDefaults in U, procedure_defaults_used:UInt64,
@@ -2429,7 +2516,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
         progress[0:UInt64].function_base, program, startup, progress[0:UInt64].stable_dbmr, initializers,
-        if (program) { initializer_used } else { 0:UInt64 }, dbmr_schemas, dbmr_schema_used,
+        if (program) { initializer_used } else { 0:UInt64 }, dbmr_schemas, dbmr_schema_used, projections,
         procedure_defaults, if (program) { procedure_defaults_used } else { 0:UInt64 })) {
         if (result.stage != 0:UInt8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
@@ -3648,6 +3735,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                        selected:SelectedExports in F, progress:ModuleProgressRows in F,
                        workspace:ModuleBindingWorkspace in W, bundled_path:BundledPathModule,
                        ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
+                       projections:PreparedProjectionActions in W,
                        ref var staged_interfaces:ModuleInterfaces in W,
                        ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
                        generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W,
@@ -4149,7 +4237,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
             work, published_interfaces, interface_count, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
             spellings, spelling_size,
-            progress, facts, call_targets, owners, sites, commands, ordinary_capacity,
+            progress, facts, call_targets, owners, sites, commands, ordinary_capacity, projections,
             views, routines, text, policy_module, policy_symbol, symbol_needs, symbol_need_count, ambient_handles,
             procedure_defaults, procedure_defaults_used, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count, published_arguments, published_fields,
@@ -4649,7 +4737,8 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
                    staged_uses:const StagedExportUses in F, checked_selections:const CheckedSelections in F,
                    staged_defaults:const StagedDefaultExports in F,
                    staged_interfaces:const ModuleInterfaces in F,
-                   staged_commands:const NativeCommands in F, generic_bodies:const GenericObjectBodies in F,
+                   staged_commands:const NativeCommands in F, projections:const PreparedProjectionActions in F,
+                   generic_bodies:const GenericObjectBodies in F,
                    generic_units:const NativeUnitRows in F, generic_operations:const GenericBodyOperations in F,
                    generic_arguments:const TypeKeys in F, generic:const GenericObjectCounts in F,
                    strings:StringTable in G, index:ModuleIndex in G,
@@ -4667,6 +4756,13 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val staged_count <- command_count;
     if (generic.count != 0:UInt64) { (staged_count <- generic_units[generic.count - 1:UInt64].command_past):void };
     const val qualify_local <- project_identity_first < project_identity_past;
+    val package_identity_past <- project_identity_first;
+    if (qualify_local) {
+        val relative <- project_definition_first(strings.bytes, project_first, project_past, key_first, key_past);
+        if (relative == no_node() || project_identity_past - project_identity_first < 8:UInt64 + (key_past - relative))
+            return ScratchFailed;
+        (package_identity_past <- project_identity_past - 8:UInt64 - (key_past - relative)):void
+    };
     const val function_base <- progress[0:UInt64].function_base;
     const ref selection_keys = make NativeLiteralRanges(
         if (qualify_local) { (progress[0:UInt64].functions) } else { 0:UInt64 },
@@ -4688,6 +4784,8 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val measured <- with_source(opened) (source, lines) => {
         if (!prepare_local_action_selections(table, source, staged_interfaces, interface_count, module, function_base,
                 publications, mapping, project_first, project_past, project_identity_first, project_identity_past, selection_keys) ||
+            !retain_projection_actions(table, projections, publications, mapping, project_first, project_past,
+                project_identity_first, package_identity_past, selection_keys) ||
             !check_publication(source, staged, staged_names, graph_used, staged_interfaces,
                                  module, named_count, interface_count, sizes[0:UInt64]) ||
             !measure_unit_material(staged_commands, command_count, staged_count, table.bytes, mapping.visits, visit_count, graph_used,
@@ -5226,6 +5324,17 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             count <- 0:UInt64; used <- 0:UInt64; field_used <- 0:UInt64; argument_used <- 0:UInt64; claim_calls <- 0:UInt64
         };
         const val binding_finding <- run[0:UInt64].retained;
+        ref projections = make PreparedProjectionActions(
+            if (progress[0:UInt64].stable_dbmr && builds_object(purpose)) { (parsed_tree.used) } else { 0:UInt64 },
+            make PreparedProjectionAction {
+                entry <- no_node(); member <- no_node(); family <- no_node(); method <- no_node(); field <- no_node();
+                receiver_export <- no_node(); result_module <- 0:UInt64; result <- no_node(); result_export <- no_node();
+                layout <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+                    size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
+                projection <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+                    size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
+                readonly <- false; fixed <- false
+            });
         if (matches_reuse_module(packages, graph_bytes, key_first, key_past)) {
             (packages.reuse_module_id <- (progress[0:UInt64].identity)):void
         };
@@ -5256,7 +5365,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         const ref graph_objects = objects;
         val bound <- with_source(opened) (source, lines) => {
             continue bind_graph_module(source, lines, diagnostic, nodes, selected, progress, binding_workspace, bundled_path,
-                staged_commands, command_allowance,
+                staged_commands, command_allowance, projections,
                 staged_interfaces, generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, checked_methods, method_count, published_arguments, published_fields,
                 builtin_spellings, builtins, graph_bytes, exports, spelling_size, export_count,
                 mapping.visits, visit_count, units, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
@@ -5301,7 +5410,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             if (!string_span(strings, identity, project_identity)) return ScratchFailed
         };
         return publish_visit(opened, progress, staged, export_names, export_uses, checked_selections, staged_defaults, staged_interfaces,
-            staged_commands, generic_bodies, generic_units, generic_operations, generic_arguments, generic_counts,
+            staged_commands, projections, generic_bodies, generic_units, generic_operations, generic_arguments, generic_counts,
             strings, index, published, objects, id, key_first, key_past, packages.project_first, packages.project_past,
             project_identity.first, project_identity.past,
             builds_object(purpose) && packages.repository_first < packages.repository_past)
@@ -5849,6 +5958,13 @@ data DbmrCaller {
 }
 array DbmrCallers[UInt64]:DbmrCaller;
 
+func write_dbmr_caller(edges:DbmrCallers in E, at:UInt64, scope:UInt64, next:UInt64)
+    -> void where {const owner E} {
+    edges[at].scope <- scope;
+    edges[at].next <- next;
+    return
+}
+
 proc report_dbmr_binding_limit(handle diagnostic:DiagnosticDestination in D, strings:const StringTable in G,
     index:const ModuleIndex in G, use:const ImportedSelectionUse in U, run:DiagnosticRuns in G)
     -> CompilerStatus where {owner D, const owner U, owner G} {
@@ -5937,8 +6053,7 @@ proc complete_dbmr_binding_uses(handle diagnostic:DiagnosticDestination in D, st
             } else { if (opcode == invoke_function()) {
                 target <- commands[at].a;
                 if (target >= incoming.size || scope >= durable.size) return ScratchFailed;
-                edges[written].scope <- scope;
-                edges[written].next <- incoming[target];
+                write_dbmr_caller(edges, written, scope, incoming[target]);
                 incoming[target] <- written;
                 (written <- written + 1:UInt64):void
             } else { if (opcode == dbmr_open() || opcode == dbmr_publish()) {
