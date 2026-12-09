@@ -1201,16 +1201,9 @@ func publish_interface_spelling(interfaces:const ModuleInterfaces in G, prefix:U
 proc publish_dbmr_literals(commands:NativeCommands in G, command_index:UInt64, interfaces:const ModuleInterfaces in G,
     interface_past:UInt64, visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     module:UInt64, key_first:UInt64, key_past:UInt64, literals:NativeLiteralRanges in G,
-    first:UInt64, at:UInt64, tagged:bool, project_identity_first:UInt64, project_identity_past:UInt64)
-    -> bool where {owner G} {
+    first:UInt64, at:UInt64) -> bool where {owner G} {
     val index <- at - first + 1:UInt64;
     if (commands[command_index].opcode == dbmr_definition()) {
-        if (tagged) {
-            literals[at].first <- project_identity_first;
-            literals[at].past <- project_identity_past;
-            commands[command_index].a <- index;
-            return true
-        };
         ref definition = make CanonicalKeyRange { first <- key_first; past <- key_past };
         if (commands[command_index].a != module && !published_module_key(visits, visit_count, key_used, commands[command_index].a, definition))
             return false;
@@ -1264,17 +1257,15 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
     val literal_index <- literal_first;
     val header <- no_node();
     val schema_literals <- 0:UInt64;
-    val tagged <- false;
+    val pending_project_name <- false;
     val selection <- no_node();
     for (i in 0:UInt64 .. count) {
         commands[command_first + i] <- staged[i];
         if (staged[i].opcode == concrete_type_word() &&
             !publish_concrete_type_word(commands, command_first + i, interfaces, interface_past, module)) return false;
-        # The staged root row is publication metadata. An entry-local
-        # recipe can name the command's defining package directly.
         if (staged[i].opcode == dbmr_schema()) {
-            tagged <- project_identity_first < project_identity_past && local_dbmr_recipe(staged, i, module);
-            (commands[command_first + i].d <- if (tagged) { 1:UInt64 } else { 0:UInt64 }):void
+            pending_project_name <- project_identity_first < project_identity_past && local_dbmr_recipe(staged, i, module);
+            (commands[command_first + i].d <- if (pending_project_name) { 2:UInt64 } else { 0:UInt64 }):void
         };
         selection <- if (selection_keys.size != 0:UInt64) {
             stable_action_literal(selection_keys, staged[i], function_base)
@@ -1287,8 +1278,8 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
             (commands[command_first + i].d <- literal_index - literal_first + 2:UInt64):void
         } else { if (schema_literals != 0:UInt64) {
             if (!publish_dbmr_literals(commands, command_first + i, interfaces, interface_past,
-                visits, visit_count, key_used, module, key_first, key_past, literals, literal_first, literal_index,
-                tagged, project_identity_first, project_identity_past)) return false;
+                visits, visit_count, key_used, module, key_first, key_past, literals, literal_first, literal_index))
+                return false;
             (literal_index <- literal_index + schema_literals):void
         } else { if (has_text_spelling(staged[i].opcode)) {
             if (!retain_spelling(strings, source, staged[i].b, staged[i].c, span)) return false;
@@ -5455,6 +5446,55 @@ proc complete_startup_procedures(handle diagnostic:DiagnosticDestination in D,
     return Complete
 }
 
+# The unit retains its ordinary definition literals through visit publication.
+# The object consumer replaces a pending project name only after traversal.
+proc complete_dbmr_unit_names(strings:StringTable in G, packages:const PackageInputs in G,
+    objects:ObjectPublications in G, unit:UInt64) -> bool where {owner G} {
+    const ref units = objects.units;
+    const ref commands = objects.commands;
+    const ref literals = objects.literals;
+    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    val cursor <- units[unit].command_first;
+    val limit <- units[unit].command_past;
+    val past <- 0:UInt64;
+    val literal <- 0:UInt64;
+    val project_identity <- no_string();
+    for (recipe in cursor .. limit) {
+        if (cursor == limit || commands[cursor].opcode != dbmr_schema()) return true;
+        if (commands[cursor].c >= limit - cursor) return false;
+        past <- cursor + 1:UInt64 + commands[cursor].c;
+        if (commands[cursor].d == 2:UInt64) {
+            if (span.first == span.past) {
+                project_identity <- retain_project_definition(strings, packages.project_first, packages.project_past,
+                    packages.repository_first, packages.repository_past, packages.stable_branch_first,
+                    packages.stable_branch_past, units[unit].name_first, units[unit].name_past);
+                if (!string_span(strings, project_identity, span)) return false
+            };
+            for (row in cursor + 1:UInt64 .. past) {
+                if (commands[row].opcode == dbmr_definition()) {
+                    literal <- commands[row].a;
+                    if (literal == 0:UInt64 || literal > units[unit].literal_past - units[unit].literal_first)
+                        return false;
+                    literal <- units[unit].literal_first + literal - 1:UInt64;
+                    literals[literal].first <- span.first;
+                    (literals[literal].past <- span.past):void
+                }
+            };
+            (commands[cursor].d <- 1:UInt64):void
+        };
+        (cursor <- past):void
+    };
+    return cursor == limit
+}
+
+proc complete_dbmr_definition_names(strings:StringTable in G, packages:const PackageInputs in G,
+    objects:ObjectPublications in G) -> bool where {owner G} {
+    for (unit in 0:UInt64 .. objects.unit_used) {
+        if (!complete_dbmr_unit_names(strings, packages, objects, unit)) return false
+    };
+    return true
+}
+
 export proc compile_graph(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
     handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose,
     no_bounds_checks:bool, lexical_ptr_bits:UInt64, builtin_spellings:const SourceBytes in B,
@@ -5490,7 +5530,11 @@ export proc compile_graph(handle opened:SourceRevision in S, handle canonical:Pa
         if (startup != Complete) return startup;
         val coverage <- complete_managed_coverage(diagnostic, objects.method_fields, objects.method_fields_used,
             published, strings, index, run);
-        if (coverage != Complete || purpose != (HostedRun:GraphPurpose) ||
+        if (coverage != Complete) return coverage;
+        if (builds_object(purpose) && packages.repository_first < packages.repository_past &&
+            !complete_dbmr_definition_names(strings, packages, objects))
+            return ScratchFailed;
+        if (purpose != (HostedRun:GraphPurpose) ||
             objects.host_launch_paths / 32:UInt64 % 2:UInt64 == 0:UInt64) return coverage;
         return prepare_project_inputs(opened, canonical, diagnostic, key, strings, packages, objects, run, false)
     } catch (error:const SourceOpenException) {
