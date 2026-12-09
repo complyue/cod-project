@@ -13,7 +13,7 @@ Focus development, review and release criteria on correctness and performance. R
 | Decision | Who acts |
 | --- | --- |
 | Apply an agreed design to the next workload, fix a regression, choose a helper or fixture, verify compatibility, or publish. | Mainline decides and proceeds. Routine results stay in the development worklog. |
-| Make a major choice about program structure or algorithms, change contracted scope or acceptance, or address a guarantee the design cannot meet. | Bring the choice, consequences and alternatives to the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) **before implementing it**, even if language behavior stays the same. |
+| Make a major choice about program structure or algorithms, change contracted scope or acceptance, or address a guarantee the design cannot meet. | Bring the choice, consequences and alternatives to the [CoD design mainline](codex://threads/01a255be-d650-79f1-8326-1b36d6526d7b) **before implementing it**, even if language behavior stays the same. |
 | Change a language contract or project principle, narrow a user-set rule, or resolve a trade-off beyond delegated authority. | Design brings the choice to the project user promptly and obtains an explicit decision. |
 
 For example, forwarding another borrowed input through an established callback belongs to mainline. Changing which compiler phase owns capture information warrants design review. One review covers the choice through delivery. Report material milestones and blockers as they arise. A progress report requires no acknowledgment to continue. [Responsibilities and examples](design/ImplementationArchitecture.md#design-review-and-delivery-responsibilities)
