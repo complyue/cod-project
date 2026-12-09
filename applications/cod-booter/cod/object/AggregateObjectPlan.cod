@@ -1,6 +1,6 @@
 using "./../semantics/NameResolution.cod" action_signature_type;
 using "./../syntax/ParserStorage.cod" {
-    ActionLocalSites, inspect_action_local, LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal },
+    ReceiverLocalSites, inspect_receiver_local, LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal },
 };
 using "./../semantics/OperandChecking.cod" action_record_result;
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFact { FreshRegionalRoot };
@@ -1561,8 +1561,8 @@ func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:
     where {const owner S, const owner F, const owner W, const owner L, const owner I, owner P} {
     val declaration <- facts[at].action_declaration;
     if (declaration == at) {
-        ref action = make ActionLocalSites { binding <- no_node(); initializer <- no_node() };
-        if (!inspect_action_local(nodes, revision, used, at, action)) return false;
+        ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node() };
+        if (!inspect_receiver_local(nodes, revision, used, at, action)) return false;
         if (facts[at].kind == stored_action_loan()) {
             (plans[at] <- make BindActionView { input <- action.initializer }):void
         } else {

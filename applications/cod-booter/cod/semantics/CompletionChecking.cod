@@ -82,7 +82,7 @@ using "./../syntax/ParserStorage.cod" {
     module_startup_catches, block_tail, is_scope_block, is_lexical_callable_definition,
     inspect_conditional, ConditionalSites, inspect_defer, DeferSites, inspect_binary, BinarySites,
     IndexSites, inspect_index_selection,
-    inspect_local_binding, LocalBindingSites, inspect_action_local, ActionLocalSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
+    inspect_local_binding, LocalBindingSites, inspect_receiver_local, ReceiverLocalSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
     published_syntax_id, completion_syntax, completion_operand, name_syntax, ungrouped, boolean_literal,
 };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
@@ -633,8 +633,8 @@ func completion_binding_initializer(nodes:const ExprNodes in N, revision:UInt64,
     };
     if (inspect_local_binding(nodes, revision, used, at, binding) && binding.mode != ExceptionLocal)
         return binding.initializer;
-    ref action = make ActionLocalSites { binding <- no_node(); initializer <- no_node() };
-    return if (inspect_action_local(nodes, revision, used, at, action)) { (action.initializer) } else { no_node() }
+    ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node() };
+    return if (inspect_receiver_local(nodes, revision, used, at, action)) { (action.initializer) } else { no_node() }
 }
 
 func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,

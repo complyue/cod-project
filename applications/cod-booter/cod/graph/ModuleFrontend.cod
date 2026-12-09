@@ -16,7 +16,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     ProcedureSymbol, ScopedProcedureDefinition, ProcedureActivation, SymbolicInvocation, ValueSymbol,
     Publication, Call, EmptyCall,
     BareReferenceBinding, ReferenceBindingGroup, InitializeReservation, BoundedErasure, PredicateAssertion, ReferenceIdentity,
-    ReturningCondition, AppliedType, ActionBinding, InvocationEffects,
+    ReturningCondition, AppliedType, ReceiverCallableBinding, InvocationEffects,
     ValuePlaceAlias,
 };
 using "./../syntax/ParserStorage.cod" ConstructionSyntax {
@@ -379,7 +379,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     (result.requires_operand_checks <- true):void;
                     0:UInt8
                 };
-                ActionBinding -> {
+                ReceiverCallableBinding -> {
                     result.has_scalar_symbols <- true;
                     (result.requires_operand_checks <- true):void;
                     0:UInt8

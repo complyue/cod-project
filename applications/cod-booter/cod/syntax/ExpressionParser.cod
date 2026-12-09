@@ -13,6 +13,7 @@ using "./ParserInput.cod" {
     recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports, starts_postpon,
     indexed_operator_close, parse_resource_name, action_operator_at, parenthesized_action_operator, range_delimiter, ellipsis_at,
     starts_mirrored_slice_pattern, parse_mirrored_slice_pattern, unsupported_case_pattern, parse_action_binding,
+    parse_functor_binding,
 };
 using "./CallableSyntax.cod" {
     ParameterPrefix, parse_parameter_prefix, finish_parameter, parameter_delimiter, parse_mirrored_formal,
@@ -48,7 +49,7 @@ using "./ParserStorage.cod" ExprPayload {
     RaisePending, RaiseValue, RaiseWithCause, RethrowWithCause, CatchBinding, CatchHandler, CatchClause,
     FinallyClause, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses, LocalBinding,
     BareReferenceBinding, ReferenceGroupItem, ReferenceBindingGroup, InitializeReservation, PredicateAssertion,
-    LocalCallableSlot, ActionBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
+    LocalCallableSlot, ReceiverCallableBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction, RegionConstructionBinder, RegionOption,
     NullLiteral, Conditional, ReturningCondition, FieldSelection, IndexSelection, BracketSelection, StaticArrayLiteral,
     CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, DiscardedExpression,
@@ -269,7 +270,7 @@ func follows_completed_statement(source:const SourceBytes in S, tokens:const Tok
             LocalBinding -> true;
             LocalCallableSlot -> true;
             OwningRegionBinding -> true;
-            ActionBinding -> true;
+            ReceiverCallableBinding -> true;
             ValuePlaceAlias -> true;
             BindSymbolEffect -> true;
             InstallSymbolEffect -> true;
@@ -385,11 +386,12 @@ func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
         val next_statement <- delimiter != SEMICOLON && delimiter != RIGHT_BRACE &&
             mode == (OrdinaryBlockItem:BlockItemMode) &&
             follows_completed_statement(source, tokens, nodes, expression, separator, past);
-        val next_action <- mode == (OrdinaryBlockItem:BlockItemMode) && action_local_head(source, tokens, separator, past);
+        val next_receiver <- mode == (OrdinaryBlockItem:BlockItemMode) &&
+            (action_local_head(source, tokens, separator, past) || functor_local_head(source, tokens, separator, past));
         val next_field <- mode == (ConstructorInitializerItem:BlockItemMode) &&
             initializer_label(source, tokens, separator, past) != no_node();
         if (delimiter != SEMICOLON && delimiter != RIGHT_BRACE && !next_arm && !next_statement &&
-            !next_action && !next_field && postpon_close == no_node() &&
+            !next_receiver && !next_field && postpon_close == no_node() &&
             !braced_reference_group(nodes, result.revision, result.used, expression) &&
             !(mode == (OrdinaryBlockItem:BlockItemMode) &&
               follows_braced_if(source, tokens, nodes, start, separator, past, expression)) &&
@@ -1281,9 +1283,15 @@ func parse_exception_local(source:const SourceBytes in S, tokens:const Tokens in
     append_local_binding(nodes, result, first, binding, initializer, tokens[assignment].first, ExceptionLocal, false);
 }
 
+func functor_local_head(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64) -> bool
+    where {const owner S, const owner T} {
+    return at + 1:UInt64 < past && func_word(source, tokens[at]) && val_word(source, tokens[at + 1:UInt64])
+}
+
 export func callable_local_head(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64) -> bool
     where {const owner S, const owner T} {
     if (at >= past) return false;
+    if (functor_local_head(source, tokens, at, past)) return true;
     val mode <- if (const_word(source, tokens[at])) { at + 1:UInt64 } else { at };
     if (mode + 2:UInt64 >= past || tokens[mode + 1:UInt64].kind != identifier() ||
         (!func_word(source, tokens[mode]) && !proc_word(source, tokens[mode]))) return false;
@@ -1346,13 +1354,19 @@ func action_local_head(source:const SourceBytes in S, tokens:const Tokens in T, 
     return mark == COLON || mark == EQUAL
 }
 
-func parse_action_local(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
-    result:ParseResult in R, past:UInt64) -> void where {const owner S, const owner T, owner A, owner R} {
+func parse_receiver_local(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
+    result:ParseResult in R, past:UInt64, function_only:bool) -> void
+    where {const owner S, const owner T, owner A, owner R} {
     val first <- tokens[result.next].first;
-    if (!parse_action_binding(source, tokens, nodes, result, past, false, false)) return;
+    if (function_only) {
+        result.next <- result.next + 2:UInt64;
+        if (!parse_functor_binding(source, tokens, nodes, result, past)) return
+    } else { if (!parse_action_binding(source, tokens, nodes, result, past, false, false)) return };
     val binding <- result.root;
     val assignment <- result.next;
-    if (punct_at(source, tokens, assignment, past) != EQUAL) {
+    val assigned <- if (function_only) { punct_pair_at(source, tokens, assignment, past, LESS_THAN, MINUS) }
+        else { punct_at(source, tokens, assignment, past) == EQUAL };
+    if (!assigned) {
         result.diagnostic <- expected_binding_operator();
         return
     };
@@ -1360,7 +1374,7 @@ func parse_action_local(source:const SourceBytes in S, tokens:const Tokens in T,
     parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
     if (result.diagnostic != 0:UInt8) return;
     val initializer <- result.root;
-    append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, initializer), make ActionBinding {
+    append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, initializer), make ReceiverCallableBinding {
         binding <- make NodeId { revision <- result.revision; index <- binding };
         initializer <- make NodeId { revision <- result.revision; index <- initializer };
         operator_at <- tokens[assignment].first
@@ -2544,7 +2558,11 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
     };
     if (make_word(source, tokens[at])) { parse_construction(source, tokens, nodes, result, past); return; } else {};
     if (action_local_head(source, tokens, at, past)) {
-        parse_action_local(source, tokens, nodes, result, past);
+        parse_receiver_local(source, tokens, nodes, result, past, false);
+        return
+    };
+    if (functor_local_head(source, tokens, at, past)) {
+        parse_receiver_local(source, tokens, nodes, result, past, true);
         return
     };
     if (callable_local_head(source, tokens, at, past)) { parse_callable_local(source, tokens, nodes, result, past); return; } else {};
