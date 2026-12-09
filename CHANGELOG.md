@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Retain typed audit records through a generic helper
+
+<a id="k-booter-generic-audit-entry-20261209"></a>
+**K-BOOTER-GENERIC-AUDIT-ENTRY-20261209.** The checked booter uses the same renamed imported helper for the freight and archive records. Its constructor preserves the operand brands and field values as it writes the caller’s desk. At both widths readers see 80 and 1080, and 171080 and 17 after a backing move. Direct, explicit and generic constructions agree. The braced, explicit and inferred generic-body controls link. Swapped brands in a fixed member fail in declaration, object and provider modes and preserve the prior object and C provider pair. The booter rebuilds and links its full source on an 8 MiB stack with seed-identical C providers. The self-built successor reproduces the audit, the maintained shipment and all 134 comparator observations. [Audit workload](applications/cod-booter/workloads/audit-entry-construction/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#constructors-with-scalar-operands)
+
 ## 2026-12-09 — Agree on business examples before compiling them
 
 <a id="h-mainline-workflow-20261209"></a>

@@ -1254,7 +1254,8 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
                     return false
             };
             TransferGenericValue { val type <-, } -> {
-                if (type.category == BitsNominal && type.type_kind != enum_type()) {
+                if (type.category == BitsNominal &&
+                    type.type_kind != enum_type() && type.type_kind != numeric_brand_type()) {
                     nominal.kind <- type.type_kind;
                     nominal.defining_module <- type.module;
                     nominal.identity <- type.identity;
