@@ -17513,13 +17513,15 @@ func check_bits_construction(nodes:const ExprNodes in N, facts:OperandFacts in F
                     diagnostic <- check_array_target(nodes, facts, operand, region_owner, target.defining_module,
                         target.identity, target_readonly, nullable);
                     if (diagnostic != 0:UInt8) return diagnostic
+                } else { if (target.kind == closed_product_binding()) {
+                    diagnostic <- check_required_record_target(nodes, facts, operand, region_owner, target, target_readonly);
+                    if (diagnostic != 0:UInt8) return diagnostic
                 } else {
-                    kind <- if (target.kind == closed_product_binding()) { generic_member_loan() } else { source_product_loan() };
-                    if (facts[operand].kind != kind || facts[operand].reception != borrowed_ref() ||
+                    if (facts[operand].kind != source_product_loan() || facts[operand].reception != borrowed_ref() ||
                         facts[operand].target_presence != present_target() || facts[operand].owner != region_owner ||
                         facts[operand].identity_module != target.defining_module || facts[operand].identity != target.identity)
                         return wrong_operand_type()
-                };
+                } };
                 (ready <- ready + 1:UInt64):void
             };
             RegionLocalInitializer { val acquisition <-, val declaration <-, } -> {
