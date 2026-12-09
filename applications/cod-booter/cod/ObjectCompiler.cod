@@ -41,7 +41,7 @@ using "./graph" {
     compile_graph, complete_graph_profile, ModulePublications, ObjectPublications, GraphPurpose { Declarations, NativeObject, HostedRun, ProviderDeclarations }
 };
 using "./graph/ModuleGraph.cod" {
-    first_source_revision, prepare_command_read, read_command, VisitWorkspacePlan, VisitWorkspacePlans,
+    first_source_revision, prepare_command_read, read_command, VisitWorkspacePlan, VisitWorkspacePlans, RelativeExport, RelativeExports, ImportedSelectionUse, ImportedSelectionUses,
 };
 using "./graph/ModuleWorkspace.cod" { ModuleWorkspacePlan, SourceScratchPlan };
 using "./NativeSource.cod" { PathOwner, SourceRevision, SourceOpenException, PathStorageException };
@@ -238,6 +238,10 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
                     bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
                 }
             });
+            relative_exports = make RelativeExports(0:UInt64, make RelativeExport {
+                receiving <- no_node(); defining <- no_node()
+            });
+            relative_export_used <- 0:UInt64;
             export_used <- 0:UInt64;
             default_used <- 0:UInt64;
             interface_used <- 0:UInt64;
@@ -253,6 +257,11 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
             literals = make NativeLiteralRanges(0:UInt64, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64; });
             dbmr_schemas = make DbmrSchemaIds(0:UInt64, no_node());
             dbmr_schema_used <- 0:UInt64;
+            imported_selections = make ImportedSelectionUses(0:UInt64, make ImportedSelectionUse {
+                caller <- no_node(); entry <- no_node(); module <- 0:UInt64; export_row <- no_node();
+                line <- 0:UInt64; column <- 0:UInt64; source_relative <- false
+            });
+            imported_selection_used <- 0:UInt64;
             initializers = make NativeInitializers(0:UInt64, make NativeInitializer {
                 ordinal <- no_node(); retained <- false; actor_outcomes <- false; command_only <- false;
                 fragments <- no_node(); frame_words <- 0:UInt64
