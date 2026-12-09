@@ -86,6 +86,7 @@ export data ObjectAggregateOperation =
     } |
     CaptureActionReceiver { input:UInt64, } |
     BindActionView { input:UInt64, } |
+    ForwardNamedReceiver { entry_site:UInt64, callee:UInt64, } |
     WriteFunctorSelection { input:UInt64, destination:UInt64, method:UInt64, local:bool, } |
     ReadStoredAction { receiver:UInt64, offset32:UInt64, offset64:UInt64, } |
     InvokeStoredAction { input:UInt64, argument:UInt64, result32:UInt64, result64:UInt64, } |
@@ -499,6 +500,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             CaptureActionReceiver -> { (commands <- add_commands(commands, 2:UInt64)):void };
             InvokeActionReceiver -> { (commands <- add_commands(commands, 48:UInt64)):void };
             BindActionView -> { (commands <- add_commands(commands, 2:UInt64)):void };
+            ForwardNamedReceiver -> { (commands <- add_commands(commands, 96:UInt64)):void };
             WriteFunctorSelection -> { (commands <- add_commands(commands, 24:UInt64)):void };
             ReadStoredAction -> { (commands <- add_commands(commands, 44:UInt64)):void };
             InvokeStoredAction -> { (commands <- add_commands(commands, 52:UInt64)):void };
@@ -1729,8 +1731,27 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val erase_stride <- 1:UInt64;
     val self <- no_node();
     val self_owner <- no_node();
+    val method <- (no_node()):InterfaceRow;
+    val entry <- no_node();
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
+        method <- facts[at].forwarding_method;
+        if (method != (no_node()):InterfaceRow) {
+            if (method >= published:InterfaceRow || interfaces[method].native_function == no_node()) return at;
+            # Imported plans use interface rows. A callable row has no aggregate copy layout.
+            entry <- used + method:UInt64;
+            if (entry >= plans.size) return at;
+            case plans[entry] of {
+                NoObjectAggregateOperation -> {
+                    (plans[entry] <- make ForwardNamedReceiver {
+                        entry_site <- at; callee <- interfaces[method].native_function
+                    }):void
+                };
+                ForwardNamedReceiver -> {};
+                _ -> { return at }
+            };
+            (plans[at] <- plans[entry]):void
+        };
         self <- links[at].receiver_parameter;
         if (self < at) {
             self_owner <- facts[self].owner;

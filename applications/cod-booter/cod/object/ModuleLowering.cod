@@ -71,7 +71,7 @@ using "./AggregateObjectPlan.cod" {
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, ArithmeticCopies, SnapshotProductArgument, SnapshotProductLocal,
-        ConstructReferenceRecord, CaptureActionReceiver, InvokeActionReceiver, BindActionView, WriteFunctorSelection,
+        ConstructReferenceRecord, CaptureActionReceiver, InvokeActionReceiver, BindActionView, ForwardNamedReceiver, WriteFunctorSelection,
         ReadStoredAction, InvokeStoredAction, InitializeStoredAction,
         ReceiveActionReceiver, InvokeNominalAction,
         ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference, ProjectStoredAbstract, ProjectTextField,
@@ -1266,6 +1266,26 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, argument:UInt64, actual:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
            owner C, owner P, owner R} {
+    val forwarder <- if (argument < state.aggregates.size) {
+        case state.aggregates[argument] of {
+            ForwardNamedReceiver { val entry_site <-, } -> entry_site;
+            _ -> no_node()
+        }
+    } else { no_node() };
+    if (forwarder != no_node()) {
+        val receiver_owner <- extent_region_controller(facts, code, plan, state, facts[argument].allocation_owner);
+        if (plan.diagnostic != 0:UInt8) return;
+        # The empty receiver occupies one byte under either graph width.
+        val receiver_size <- new_slot(plan);
+        emit(code, plan, word_constant(), receiver_size, 1:UInt64);
+        val receiver_locator <- reserve_regional_locator(code, plan, state, receiver_owner, receiver_size, 1:UInt64,
+            syntax_first(nodes, state.syntax_used, actual));
+        snapshot_action_selection(code, plan, slot(argument), receiver_locator, plan.function_base + forwarder);
+        if (facts[argument].owner_chain != no_node()) {
+            prepare_call_owner(nodes, facts, code, plan, state, argument)
+        };
+        return
+    };
     if (facts[argument].kind == matched_slice_field()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
         if (state.live) { emit(code, plan, copy_word(), slot(argument), slot(actual)) };
@@ -14213,6 +14233,24 @@ func lower_stored_action_entry(code:NativeCommands in C, plan:NativePlan in P, s
         if (plan.here_outcomes) { pending_target() } else { 0:UInt64 });
 }
 
+func lower_named_forwarder(code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, site:UInt64, callee:UInt64) -> void where {owner C, owner P, owner R} {
+    val entry <- new_block(plan);
+    val done <- new_block(plan);
+    reset_activation(state, site, done, done, returned_word(), no_node());
+    start_activation(code, plan, state, entry);
+    val input <- new_slot(plan);
+    # The first two parameters are the empty receiver locator and its owner.
+    emit(code, plan, receive_parameter(), input, 2:UInt64);
+    emit(code, plan, pass_argument(), input, 0:UInt64);
+    command(code, plan, invoke_function(), callee, returned_word(), call_category(), call_site());
+    propagate_invocation_failure(code, plan, state, returned_word(), no_node());
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done);
+    command(code, plan, return_outcome(), returned_word(), pending_category(), pending_site(),
+        if (plan.here_outcomes) { pending_target() } else { 0:UInt64 })
+}
+
 func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C,
@@ -14228,11 +14266,14 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
     for (at in 0:UInt64 .. tree.used) {
         plan.node <- at;
         if (!module_command_supported(names, facts, sites, state.exceptions, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
-        if (at < state.aggregates.size && (case state.aggregates[at] of {
-            InitializeStoredAction { val receiver32 <-, } -> receiver32 != 0:UInt64;
-            _ -> false
-        })) {
-            command(code, plan, declare_function(), base + at, 2:UInt64, 0:UInt64, 2:UInt64)
+        if (at < state.aggregates.size) {
+            case state.aggregates[at] of {
+                InitializeStoredAction { val receiver32 <-, } | receiver32 != 0:UInt64 ->
+                    command(code, plan, declare_function(), base + at, 2:UInt64, 0:UInt64, 2:UInt64);
+                ForwardNamedReceiver { val entry_site <-, } | entry_site == at ->
+                    command(code, plan, declare_function(), base + at, 3:UInt64, 0:UInt64, 2:UInt64);
+                _ -> {}
+            }
         };
         if (at < state.scoped.size) {
             case state.scoped[at].operation of {
@@ -14293,6 +14334,10 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
     for (at in 0:UInt64 .. tree.used) {
         if (at < state.aggregates.size) {
             case state.aggregates[at] of {
+                ForwardNamedReceiver { val entry_site <-, val callee <-, } | entry_site == at -> {
+                    plan.node <- at;
+                    lower_named_forwarder(code, plan, state, at, callee)
+                };
                 InitializeStoredAction { val receiver32 <-, val receiver64 <-, val projection32 <-, val projection64 <-,
                     val bytes <-, } | receiver32 != 0:UInt64 -> {
                     plan.node <- at;

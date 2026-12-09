@@ -542,6 +542,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: the selected method cannot supply the declared here parameter\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 253)
         fputs(": error: no linked claim for this allocation under the active Reuse scope\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 254)
+        fputs(": error: the selected callable family needs an own func or own proc declaration to construct a forwarding receiver\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 147)
         fputs(": error: assertion condition is provably false\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 20)

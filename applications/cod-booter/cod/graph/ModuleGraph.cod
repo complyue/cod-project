@@ -4540,7 +4540,8 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             imported_arithmetic <- (no_node()):InterfaceRow;
             arithmetic_left_kind <- 0:UInt8; arithmetic_right_kind <- 0:UInt8; arithmetic_argument_kind <- 0:UInt8;
             generic_operand <- NoGenericOperand; may_use_incoming_policy <- true; generic_array_read <- NoArrayRead;
-            allocation_owner <- no_node(); product_constructor <- no_node(); constructor_field <- no_node(); action_field <- no_node(); action_declaration <- no_node(); action_input <- no_node(); action_throwing <- no_node(); action_symbols <- no_node(); action_function_only <- false; here_owner <- no_node();
+            allocation_owner <- no_node(); product_constructor <- no_node(); constructor_field <- no_node(); action_field <- no_node(); action_declaration <- no_node(); action_input <- no_node(); action_throwing <- no_node(); action_symbols <- no_node(); action_function_only <- false;
+            forwarding_method <- (no_node()):InterfaceRow; here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0:UInt8; lexical_record_view <- false; lexical_record_argument <- false;
             operation_checks <- 0:UInt64; function_value <- make NoStaticFunctionValue {};
