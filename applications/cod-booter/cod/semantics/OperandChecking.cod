@@ -1,3 +1,4 @@
+using "./GenericTypes.cod" type_argument_domain_choice;
 using "./NameResolution.cod" { action_signature_type, nominal_receiver_method_binding, implicit_receiver_binding };
 using "./GenericInterfaces.cod" action_member_recipe;
 using "./../syntax/ParserStorage.cod" { ReceiverLocalSites, ReceiverSignatureSites, inspect_receiver_local, inspect_receiver_signature };
@@ -17978,9 +17979,52 @@ func generic_prepared_type(facts:const OperandFacts in F, operand:UInt64, key:co
     return key.type_kind == record_type() && (kind == source_product_loan() || kind == independent_product_bits())
 }
 
+# Match the constructor's result to an already fixed member. The member's
+# ordered arguments and the constructor's own parameters are different tuples.
+func bind_fixed_constructor_types(rows:const ModuleInterfaces in I, published:UInt64,
+    members:const ConcreteMembers in M, first:UInt64, past:UInt64, result:UInt64, member:UInt64,
+    types:TypeKeys in T) -> UInt8 where {const owner I, const owner M, owner T} {
+    const ref product = members.products[member];
+    const ref target = make TypeKey {
+        category <- ConcreteProductType; type_kind <- closed_product_binding(); mode <- 0:UInt8;
+        module <- product.module; identity <- member
+    };
+    val matched <- match_promise_term(rows, first, past, result, members, target, types, true, false, 0:UInt64);
+    if (matched == no_node()) return wrong_operand_type();
+    if (matched == unrepresented_promise_term()) {
+        # The existing mode-qualified result profile uses the defining
+        # member's substitution. It still has to match the complete result.
+        if (types.size != product.arity) return unsupported_generic_type();
+        const ref scope = make ClosedTypeScope {
+            published <- published; parameters <- first; arguments <- product.arguments; arity <- product.arity
+        };
+        if (compare_closed_type(rows, past, members.products, members.arrays, members.arguments,
+            target, result, 0:UInt64, scope) == no_node()) return wrong_operand_type();
+        for (ordinal in 0:UInt64 .. types.size) {
+            (types[ordinal] <- members.arguments[product.arguments + ordinal]):void
+        }
+    };
+    val ordinal <- 0:UInt64;
+    val choice <- 0:UInt8;
+    for (row in first .. past) {
+        case rows[row:InterfaceRow].payload of {
+            RecipeParameter { val modes <-, val bits_required <-, } -> {
+                if (ordinal >= types.size || types[ordinal].category == UnknownType) return unsupported_generic_type();
+                choice <- type_argument_domain_choice(types[ordinal]);
+                if ((modes != 0:UInt8 && (modes / choice) % 2:UInt8 == 0:UInt8) ||
+                    (bits_required && !type_key_has_bits(members, types[ordinal]))) return wrong_operand_type();
+                (ordinal <- ordinal + 1:UInt64):void
+            };
+            RecipeUpperBound -> { return unsupported_generic_type() };
+            _ -> {}
+        }
+    };
+    return if (ordinal == types.size) { 0:UInt8 } else { unsupported_generic_type() }
+}
+
 func product_constructor_field(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     rows:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M,
-    head:UInt64, member:UInt64, current_module:UInt64, owner_site:UInt64, operand:UInt64, chosen:UInt64 in C)
+    head:UInt64, member:UInt64, current_module:UInt64, owner_site:UInt64, operand:UInt64, parameters:UInt64, chosen:UInt64 in C)
     -> UInt8 where {const owner N, const owner F, const owner I, const owner M, owner C} {
     const ref product = members.products[member];
     val first <- head + 1:UInt64;
@@ -17990,18 +18034,9 @@ func product_constructor_field(nodes:const ExprNodes in N, facts:const OperandFa
     val formal <- no_node();
     val initializer <- no_node();
     val formal_count <- 0:UInt64;
-    val ordinal <- 0:UInt64;
-    val bad_bound <- false;
     val additional_initializers <- false;
     for (row in first .. past) {
         case rows[row:InterfaceRow].payload of {
-            RecipeParameter { val bits_required <-, } -> {
-                if (ordinal >= product.arity) return unsupported_generic_type();
-                bad_bound <- bad_bound ||
-                    (bits_required && !type_key_has_bits(members, members.arguments[product.arguments + ordinal]));
-                (ordinal <- ordinal + 1:UInt64):void
-            };
-            RecipeUpperBound -> { return unsupported_generic_type() };
             RecipeHereFormal -> { return unsupported_generic_type() };
             RecipeResult { val mode <-, val owner <- owner_role, val readonly <-, } -> {
                 if (result != no_node() || mode != ReferenceRecipe || readonly || owner == no_node())
@@ -18022,20 +18057,18 @@ func product_constructor_field(nodes:const ExprNodes in N, facts:const OperandFa
             _ -> {}
         }
     };
-    if (formal_count != 1:UInt64 || bad_bound) return wrong_operand_type();
-    if (ordinal != product.arity || result == no_node() || formal + 1:UInt64 >= past)
-        return unsupported_generic_type();
+    if (formal_count != 1:UInt64) return wrong_operand_type();
+    if (result == no_node() || formal + 1:UInt64 >= past) return unsupported_generic_type();
+    ref substitution = make TypeKeys(parameters, make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    });
+    val applicability <- bind_fixed_constructor_types(rows, published, members, first, past, result, member, substitution);
+    if (applicability != 0:UInt8) return applicability;
     ref key = make TypeKey {
-        category <- ConcreteProductType; type_kind <- closed_product_binding(); mode <- 0:UInt8;
-        module <- product.module; identity <- member
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     };
-    const ref scope = make ClosedTypeScope {
-        published <- published; parameters <- first; arguments <- product.arguments; arity <- product.arity
-    };
-    if (compare_closed_type(rows, past, members.products, members.arrays, members.arguments,
-        key, result, 0:UInt64, scope) == no_node()) return wrong_operand_type();
-    if (!scalar_generic_term(rows, first, past, formal + 1:UInt64, members.arguments,
-            product.arguments, product.arity, key)) return unsupported_generic_type();
+    if (!scalar_generic_term(rows, first, past, formal + 1:UInt64, substitution, 0:UInt64, parameters, key))
+        return unsupported_generic_type();
     val binds_target <- false;
     val readonly <- false;
     case rows[formal:InterfaceRow].payload of {
@@ -18095,6 +18128,7 @@ func check_product_constructor(nodes:const ExprNodes in N, facts:OperandFacts in
     val failure <- wrong_operand_type();
     val head <- no_node();
     val issue <- 0:UInt8;
+    val parameters <- 0:UInt64;
     ref selected = make UInt64 { no_node() };
     for (unused in 0:UInt64 .. published) {
         if (definition == no_node()) {
@@ -18111,14 +18145,15 @@ func check_product_constructor(nodes:const ExprNodes in N, facts:OperandFacts in
         if (head >= published || rows[head:InterfaceRow].entry_count >= published - head)
             return unsupported_generic_type();
         case rows[head:InterfaceRow].payload of {
-            GenericCallable { val constructor_of <-, val function_form <-, val next_method <-, } -> {
+            GenericCallable { val constructor_of <-, val function_form <-, val next_method <-, val count <- parameters, } -> {
                 if (!function_form || constructor_of != product.declaration) return unsupported_generic_type();
+                parameters <- count;
                 (definition <- next_method):void
             };
             _ -> { return unsupported_generic_type() }
         };
         issue <- product_constructor_field(nodes, facts, rows, published, members, head, member,
-            current_module, owner_site, operand, selected);
+            current_module, owner_site, operand, parameters, selected);
         if (issue == 0:UInt8) {
             if (chosen != no_node()) return ambiguous_value_call();
             chosen <- rows[head:InterfaceRow].declaration;

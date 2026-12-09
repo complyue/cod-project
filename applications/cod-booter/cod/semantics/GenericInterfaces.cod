@@ -743,7 +743,8 @@ func append_field_initializer(source:const SourceBytes in S, nodes:const ExprNod
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     val statement <- ungrouped(nodes, writer.revision, writer.used, item);
-    val expression <- discarded_operand(nodes, writer, statement);
+    val discarded <- discarded_operand(nodes, writer, statement);
+    val expression <- if (discarded == no_node()) { statement } else { discarded };
     val operation <- inspect_assignment(nodes, writer.revision, writer.used, expression, assignment);
     if (operation != PlaceRebind && operation != PlaceTransfer) return false;
     val destination <- ungrouped(nodes, writer.revision, writer.used, assignment.destination);

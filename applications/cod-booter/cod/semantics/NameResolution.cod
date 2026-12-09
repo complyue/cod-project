@@ -1884,14 +1884,16 @@ export func bound_type_application(nodes:const ExprNodes in N, names:const NameB
     return true
 }
 
+enum TypeNamePurpose:UInt8 { OrdinaryTypeName, CaseTypeName, ConstructedTypeName, }
+
 func resolve_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                         work:const NameWork in W, state:NameState in R, name:UInt64) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
-    resolve_type_reference(source, nodes, bindings, work, state, name, false)
+    resolve_type_reference(source, nodes, bindings, work, state, name, OrdinaryTypeName:TypeNamePurpose)
 }
 
 func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-    work:const NameWork in W, state:NameState in R, name:UInt64, accepts_constructor:bool) -> void
+    work:const NameWork in W, state:NameState in R, name:UInt64, purpose:TypeNamePurpose) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
     if (written_callable_kind(nodes, name) != 0:UInt8) return;
     val template_scope <- generic_type_binding(bindings[state.scope_node].kind);
@@ -1926,7 +1928,7 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
     } else {};
     val found <- lookup(source, nodes, work, name, 0:UInt64, state.module_names);
     if (found == no_node()) {
-        if (accepts_constructor && work[name].selected_constructor) {
+        if (purpose == CaseTypeName:TypeNamePurpose && work[name].selected_constructor) {
             if (work[name].module_selection != no_node()) {
                 reject_name(state, name, expected_type_binding());
                 return
@@ -1939,7 +1941,10 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
                 select_on_lexical_miss(bindings, work, state, name, SelectedGenericType:ModuleNameUse, false)) {
                 bindings[name].kind <- closed_product_binding();
                 (state.has_closed_application <- true):void
-            } else { reject_name(state, name, missing_type_arguments()) };
+            } else { if (purpose != ConstructedTypeName:TypeNamePurpose || work[name].module_kind != generic_product_export() ||
+                !select_on_lexical_miss(bindings, work, state, name, SelectedGenericType:ModuleNameUse, false)) {
+                reject_name(state, name, missing_type_arguments())
+            } };
             return
         };
         if (select_on_lexical_miss(bindings, work, state, name, (SelectedType:ModuleNameUse), false)) {
@@ -1949,7 +1954,7 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
     };
     val declaration <- bindings[found].declaration;
     val kind <- bindings[found].kind;
-    if (accepts_constructor && kind == constructor_type()) {
+    if (purpose == CaseTypeName:TypeNamePurpose && kind == constructor_type()) {
         remember(bindings, name, declaration, kind);
         return
     };
@@ -1963,6 +1968,12 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
             work[declaration].module_shape == placement_only_product_shape())) {
         remember(bindings, name, declaration, closed_product_binding());
         state.has_closed_application <- true;
+        return
+    };
+    if (purpose == ConstructedTypeName:TypeNamePurpose &&
+        (kind == generic_product_binding() ||
+         (kind == ordinary_selection() && work[declaration].module_kind == generic_product_export()))) {
+        remember(bindings, name, declaration, kind);
         return
     };
     if (generic_type_binding(kind) ||
@@ -3615,11 +3626,17 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
     if (construction.queried_operand != no_node()) {
         resolve_expression(source, nodes, bindings, work, state, construction.queried_operand);
     } else {
-        resolve_type_name(source, nodes, bindings, work, state, requested);
+        val purpose <- if (shape == PositionalConstruction) { ConstructedTypeName:TypeNamePurpose }
+            else { OrdinaryTypeName:TypeNamePurpose };
+        resolve_type_reference(source, nodes, bindings, work, state, requested, purpose);
         if (state.diagnostic != 0:UInt8) return;
         val kind <- bindings[requested].kind;
         val definition <- bindings[requested].declaration;
         val applied <- product_application_binding(kind);
+        val awaiting_member <- purpose == ConstructedTypeName:TypeNamePurpose &&
+            (kind == generic_product_binding() ||
+             (kind == ordinary_selection() && work[definition].module_kind == generic_product_export()));
+        generic_constructor <- awaiting_member;
         if (applied) {
             if (shape == StorageReservation ||
                 (shape == BracedConstruction && bindings[definition].kind == generic_product_binding() &&
@@ -3631,7 +3648,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         };
         text_initializer <- kind == builtin_string();
         builder_initializer <- is_lexical_builder(nodes, bindings, requested, state.syntax_revision, state.syntax_used);
-        record_initializer <- applied ||
+        record_initializer <- applied || awaiting_member ||
             (kind == record_type() && !has_exception_parent(nodes, bindings, definition, state.syntax_revision, state.syntax_used)) ||
             (kind == ordinary_selection() && bindings[definition].imported_kind == record_export());
         if (requires_indexed_target) {
@@ -5021,7 +5038,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         reject_name(state, at, invalid_module_tree());
                         return
                     };
-                    resolve_type_reference(source, nodes, bindings, work, state, target.index, true);
+                    resolve_type_reference(source, nodes, bindings, work, state, target.index, CaseTypeName:TypeNamePurpose);
                     if (state.diagnostic == 0:UInt8) {
                         resolve_child_expression(source, nodes, bindings, work, state, at, operand)
                     };
@@ -6391,8 +6408,8 @@ func defines_product_factory(source:const SourceBytes in S, nodes:const ExprNode
     ref make_site = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node(); initializer <- no_node(); contents <- no_node()
     };
-    if (inspect_construction(nodes, revision, used, ungrouped(nodes, revision, used, value), make_site) != BracedConstruction)
-        return false;
+    val shape <- inspect_construction(nodes, revision, used, ungrouped(nodes, revision, used, value), make_site);
+    if (shape != BracedConstruction && shape != PositionalConstruction) return false;
     ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
     val constructed <- if (inspect_type_application(nodes, revision, used, make_site.requested, application)) {
         application.name
@@ -6974,14 +6991,17 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
             val method <- state.scope_node;
             if (names != (OrdinaryParameters:FormalNameRole) || method == no_node() ||
                 (bindings[method].kind != callable_binding() &&
-                 !(bindings[method].kind == generic_method_binding() && bindings[method].template_body))) {
+                 !((bindings[method].kind == generic_method_binding() ||
+                    bindings[method].kind == generic_constructor_binding()) && bindings[method].template_body))) {
                 reject_name(state, binding.annotation, 186:UInt8);
                 return
             };
             resolve_action_type(source, nodes, bindings, work, state, binding.annotation, owner_past);
             if (state.diagnostic == 0:UInt8) {
                 if (bindings[method].template_body) {
-                    (bindings[method].kind <- generic_method_binding()):void
+                    if (bindings[method].kind != generic_constructor_binding()) {
+                        (bindings[method].kind <- generic_method_binding()):void
+                    }
                 } else {
                     (bindings[binding.annotation].scope <- method):void
                 }
@@ -7399,7 +7419,7 @@ func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNod
     val revision <- state.syntax_revision;
     val used <- state.syntax_used;
     ref result = make UInt64 { no_node() };
-    if (state.generic_method != definition || !callable.function_form ||
+    if (state.generic_method != definition ||
         !find_signature_clause(nodes, revision, used, callable.signature, BorrowedResultClause, result) ||
         result == no_node()) {
         reject_name(state, definition, unsupported_generic_constructor());
