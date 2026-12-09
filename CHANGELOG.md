@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Retain typed booking and filing audit records
+
+<a id="k-booter-scalar-audit-entry-20261209"></a>
+**K-BOOTER-SCALAR-AUDIT-ENTRY-20261209.** The checked booter uses one imported constructor for AuditEntry[Quote, BookingOutcome] and AuditEntry[ReportId, ArchiveShelf]. Typed readers observe 80 and 1080, and 171080 and 17 after backing moves at both widths. Explicit and inferred member selection agree. A fixed member rejects swapped brands and preserves the prior object and C provider pair. Reservation refusal skips both operands. A later operand can move the backing and change the original quote while the record keeps 80. A quote failure skips the booking operand and preserves the original shipment ID. The booter rebuilds and links itself on an 8 MiB stack with seed-identical C providers. The successor repeats the audit, shipment and all 134 comparator observations. [Audit workload](applications/cod-booter/workloads/audit-entry-construction/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#constructors-with-scalar-operands)
+
 ## 2026-12-09 — Compile the shared shipment and archive
 
 <a id="k-booter-shared-shipment-20261209"></a>
