@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Compile the shared shipment and archive
+
+<a id="k-booter-shared-shipment-20261209"></a>
+**K-BOOTER-SHARED-SHIPMENT-20261209.** The booter compiles the maintained monad library and its returned and joined shipment. Both composition layouts run through explicit and inferred constructors. Same-owner action and functor fields retain the selected receiver through rebind and movement. Both widths observe report correction, saved and fresh filing, original quote failure, and independent runtime archive policies for shelves 17 and 99. Direct make skips operand evaluation on refusal. An ordinary factory prepares its operands before reserving. Supported constructor ties report concrete alternatives through renamed imports and preserve prior outputs. The checked compiler rebuilds and links itself on an 8 MiB stack with seed-identical C providers. The successor runs the maintained shipment and repeats all 134 comparator observations. [Compiler profile](applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser) · [Maintained source](https://github.com/e-wrks/cod-effects/pull/4)
+
 ## 2026-12-09 — Keep ordinary callable operators in the monad library
 
 <a id="h-monad-operator-placement-20261209"></a>
