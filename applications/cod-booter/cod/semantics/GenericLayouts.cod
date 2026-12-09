@@ -22,7 +22,7 @@ using "./GenericTypes.cod" {
     ConcreteMembers, Product, TypeKey, TypeKeys, MemberField, MemberInitializerWrite, same_type,
     TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType },
     matches_member_application, find_member_field, type_key_has_bits, intrinsic_array_declaration, array_recipe_past, array_recipe_body,
-    find_intrinsic_array_member, write_intrinsic_array_member, type_argument_ordinal,
+    find_intrinsic_array_member, write_intrinsic_array_member, type_argument_ordinal, action_effect_set,
 };
 
 array ConstructorChecks[UInt64]:bool;
@@ -442,7 +442,7 @@ func fill_product_fields(names:const NameBindings in B, work:const NameWork in J
         case rows[recipe:InterfaceRow].payload of {
             RecipeField { val written_mode <- mode, val readonly <-, val fixed <-, val raw_target <-, } -> {
                 if (!read_type(names, work, schemas, rows, local, imported, ranges, members, layouts, active_defaults,
-                    cursor, field_type, depth + 1:UInt64)) return false;
+                    cursor, field_type, depth + 1:UInt64) || action_effect_set(field_type.category)) return false;
                 mode <- if (written_mode != ValueFormal) { written_mode } else {
                     if (field_type.mode == 2:UInt8) { ReferenceFormal } else {
                         if (field_type.mode == 4:UInt8) { PointerFormal } else { ValueFormal }
@@ -559,7 +559,7 @@ func complete_array(names:const NameBindings in B, work:const NameWork in J, sch
         cursor, members.arrays[member].index, depth + 1:UInt64) ||
         !read_type(names, work, schemas, rows, local, imported, ranges, members, layouts, active_defaults,
             cursor, members.arrays[member].element, depth + 1:UInt64) ||
-        cursor.next != cursor.past) return no_node();
+        cursor.next != cursor.past || action_effect_set(members.arrays[member].element.category)) return no_node();
     val index <- members.arrays[member].index.type_kind;
     if (members.arrays[member].index.mode != 0:UInt8 ||
         (index != builtin_u64() && index != builtin_u32() && index != numeric_brand_type())) return no_node();
@@ -620,7 +620,8 @@ func complete_abstract_member(names:const NameBindings in B, work:const NameWork
 
 func complete_intrinsic_array(members:ConcreteMembers in M, layouts:Layouts in W, arguments:UInt64, arity:UInt64)
     -> UInt64 where {owner M, owner W} {
-    if (arity != 2:UInt64) return no_node();
+    if (arity != 2:UInt64 || action_effect_set(members.arguments[arguments].category) ||
+        action_effect_set(members.arguments[arguments + 1:UInt64].category)) return no_node();
     val retained <- find_intrinsic_array_member(members, layouts.array_count,
         members.arguments[arguments], members.arguments[arguments + 1:UInt64]);
     if (retained != no_node()) return retained;

@@ -3,11 +3,14 @@ using "./../syntax/ParserStorage.cod" { no_node, FormalMode, FormalMode { ValueF
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow, ModuleInterfaces, find_interface, generic_recipe_arity, closed_member_term_interface,
     InterfaceCallableKind { CheckedFunction }, RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
-    InterfacePayload { GenericArray, GenericProduct, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeUpperBound, CallablePromise },
+    InterfacePayload { RecipeActionException, RecipeActionSymbol, GenericArray, GenericProduct, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeUpperBound, CallablePromise },
 };
 
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
-export enum TypeCategory:UInt8 { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType, }
+export enum TypeCategory:UInt8 {
+    UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType,
+    CheckedExceptionSet, IncomingSymbolSet, ActionEffectMember,
+}
 export data TypeKey { category:TypeCategory, type_kind:UInt8, mode:UInt8, module:UInt64, identity:UInt64, }
 export array TypeKeys[UInt64]:TypeKey;
 
@@ -149,6 +152,7 @@ export data ConcreteMembers {
     array_count:UInt64,
     abstract_count:UInt64,
     argument_count:UInt64,
+    effect_sets:UInt64,
     product_count:UInt64,
     field_count:UInt64,
     initializer_count:UInt64,
@@ -178,6 +182,100 @@ export func retain_type_arguments(members:ConcreteMembers in M, types:const Type
     };
     members.argument_count <- first + types.size;
     return first
+}
+
+export func action_effect_set(kind:TypeCategory) -> bool {
+    return kind == (CheckedExceptionSet:TypeCategory) || kind == (IncomingSymbolSet:TypeCategory)
+}
+
+# Read canonical identities from a completed, closed action recipe. An atom's
+# declaration identifies it even when the source uses a different name.
+func action_effect_member(rows:const ModuleInterfaces in I, row:UInt64, kind:TypeCategory,
+    atom:TypeKey in T) -> bool where {const owner I, owner T} {
+    return case rows[row:InterfaceRow].payload of {
+        RecipeActionException { val defining_module <-, val identity <-, val checked <-, } | kind == (CheckedExceptionSet:TypeCategory) -> {
+            store_type_key(atom, (ActionEffectMember:TypeCategory), if (checked) { 1:UInt8 } else { 0:UInt8 },
+                0:UInt8, defining_module, identity);
+            true
+        };
+        RecipeActionSymbol { val defining_module <-, val identity <-, } | kind == (IncomingSymbolSet:TypeCategory) -> {
+            store_type_key(atom, (ActionEffectMember:TypeCategory), 0:UInt8, 0:UInt8, defining_module, identity);
+            true
+        };
+        _ -> false
+    }
+}
+
+func effect_member_before(left:const TypeKey in L, right:const TypeKey in R) -> bool
+    where {const owner L, const owner R} {
+    return left.module < right.module || (left.module == right.module && left.identity < right.identity)
+}
+
+func effect_insertion_index(ordered:const TypeKeys in T, count:UInt64, atom:const TypeKey in A)
+    -> UInt64 where {const owner T, const owner A} {
+    for (at in 0:UInt64 .. count) {
+        if (!effect_member_before(ordered[at], atom)) return at
+    };
+    return count
+}
+
+func find_action_effect_set(members:const ConcreteMembers in M, kind:TypeCategory,
+    ordered:const TypeKeys in T, count:UInt64) -> UInt64 where {const owner M, const owner T} {
+    val entry <- members.effect_sets;
+    val equal <- false;
+    for (unused in 0:UInt64 .. members.argument_count) {
+        if (entry == no_node()) return no_node();
+        if (members.arguments[entry].category == kind && members.arguments[entry].identity == count) {
+            equal <- true;
+            for (at in 0:UInt64 .. count) {
+                if (!same_type(members.arguments[entry + 1:UInt64 + at], ordered[at])) { (equal <- false):void }
+            };
+            if (equal) return entry
+        };
+        entry <- members.arguments[entry].module
+    };
+    return no_node()
+}
+
+# Private visit storage holds a header followed by its sorted members. Only
+# the header is linked. An argument term names the header in this visit;
+# the published method key encodes the kind, count and members explicitly.
+export func retain_action_effect_set(members:ConcreteMembers in M, rows:const ModuleInterfaces in I,
+    first:UInt64, past:UInt64, kind:TypeCategory) -> UInt64
+    where {owner M, const owner I} {
+    if (!action_effect_set(kind) || past < first || past > rows.size) return no_node();
+    ref atom = make TypeKey {
+        category <- (ActionEffectMember:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    ref ordered = make TypeKeys(past - first, atom);
+    val count <- 0:UInt64;
+    val index <- 0:UInt64;
+    val position <- 0:UInt64;
+    for (row in first .. past) {
+        if (action_effect_member(rows, row, kind, atom)) {
+            index <- effect_insertion_index(ordered, count, atom);
+            if (index == count || !same_type(ordered[index], atom)) {
+                position <- count;
+                for (unused in index .. count) {
+                    ordered[position] <- ordered[position - 1:UInt64];
+                    (position <- position - 1:UInt64):void
+                };
+                store_type_key(ordered[index], atom.category, atom.type_kind, atom.mode, atom.module, atom.identity);
+                (count <- count + 1:UInt64):void
+            }
+        }
+    };
+    val entry <- find_action_effect_set(members, kind, ordered, count);
+    if (entry != no_node()) return entry;
+    entry <- members.argument_count;
+    if (entry >= members.arguments.size || count >= members.arguments.size - entry) return no_node();
+    store_type_key(members.arguments[entry], kind, 0:UInt8, 0:UInt8, members.effect_sets, count);
+    for (at in 0:UInt64 .. count) {
+        (members.arguments[entry + 1:UInt64 + at] <- ordered[at]):void
+    };
+    members.argument_count <- entry + 1:UInt64 + count;
+    members.effect_sets <- entry;
+    return entry
 }
 
 export func find_intrinsic_array_member(members:const ConcreteMembers in M, count:UInt64,
@@ -751,6 +849,20 @@ export func append_specialization_term(members:const ConcreteMembers in M, actua
     ref var keys:TypeKeys in K, next:UInt64 in N, depth:UInt64) -> bool
     where {const owner M, const owner A, owner K, owner N} {
     if (depth >= 128:UInt64) return false;
+    if (action_effect_set(actual.category)) {
+        val entry <- actual.identity;
+        if (entry >= members.argument_count || members.arguments[entry].category != actual.category) return false;
+        val count <- members.arguments[entry].identity;
+        if (count >= members.argument_count - entry) return false;
+        const ref set_term = make TypeKey {
+            category <- actual.category; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- count
+        };
+        if (!append_specialization_word(keys, next, set_term)) return false;
+        for (member in entry + 1:UInt64 .. entry + 1:UInt64 + count) {
+            if (!append_specialization_word(keys, next, members.arguments[member])) return false
+        };
+        return true
+    };
     if (actual.category == (ScalarType:TypeCategory) || actual.category == (BitsNominal:TypeCategory) ||
         actual.category == (NonBitsNominal:TypeCategory)) return append_specialization_word(keys, next, actual);
     ref application = make MemberApplication {

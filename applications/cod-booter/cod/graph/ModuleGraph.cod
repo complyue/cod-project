@@ -3283,7 +3283,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         request_imported_product_fields(published_interfaces, interface_count, selected, imported_fields_site, used, imported_fields)
     };
     ref members = make ConcreteMembers {
-        array_count <- 0:UInt64; abstract_count <- 0:UInt64; argument_count <- 0:UInt64;
+        array_count <- 0:UInt64; abstract_count <- 0:UInt64; argument_count <- 0:UInt64; effect_sets <- no_node();
         product_count <- 0:UInt64; field_count <- 0:UInt64; initializer_count <- 0:UInt64;
         products = member_products; arrays = array_members; abstractions = abstract_members;
         arguments = member_arguments; fields = member_fields; initializers = initializer_writes;
