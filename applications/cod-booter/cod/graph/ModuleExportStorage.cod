@@ -230,7 +230,7 @@ export data InterfacePayload =
         parameters:UInt64, readonly:bool, niladic:bool, field:UInt64, body_terms:UInt64, effects:UInt64, next_method:UInt64, source_bytes:UInt64,
     } |
     RecipeReceiver { owner_role:UInt64, } |
-    RecipeReceiverInvoke { fields:UInt64, unary:bool, } |
+    RecipeReceiverInvoke { fields:UInt64, unary:bool, invoke_result:bool, } |
     RecipeReceiverInvokeField { specialization:UInt64, } |
     RecipeActionType { entries:UInt64, inputs:UInt64, receiver_role:UInt64, } |
     RecipeActionSlot { mode:FormalMode, readonly:bool, owner_role:UInt64, } |

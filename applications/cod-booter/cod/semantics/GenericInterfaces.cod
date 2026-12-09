@@ -42,7 +42,7 @@ using "./../syntax/ParserStorage.cod" {
     AssignmentSyntax { OtherAssignmentSyntax, PlaceRebind, PlaceTransfer, FieldTransfer, FieldRebind }, NodeLink { NoLink, LinkTo }, AstSlot { Vacant, Occupied },
     ExprPayload { NullLiteral, DiscardedExpression, RaiseValue },
     CallableSites, inspect_callable, SignatureSites, inspect_signature, find_signature_clause, signature_formals,
-    SequenceSyntax { TypeSequence, FormalSequence, BlockSequence, ArgumentSequence, HereReceiverSequence }, BindingSyntax { TypedBinding, BareBinding },
+    SequenceSyntax { TypeSequence, FormalSequence, BlockSequence, ArgumentSequence, HereReceiverSequence }, BindingSyntax { TypedBinding, BareBinding, InvalidBindingSyntax },
     FormalSyntax { OrdinaryFormal, HereFormalSyntax }, FormalMode { ValueFormal, ReferenceFormal, PointerFormal },
     CallableSyntax { ModuleCallable, ModuleCallablePromise },
     SignatureSyntax { SignatureHead, TypeSignatureClause, OwnerSignatureClause, ValueResultClause, BorrowedResultClause,
@@ -2438,7 +2438,7 @@ func append_receiver_specialization_fields(source:const SourceBytes in S, nodes:
 
 func append_receiver_invocation_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
-    product:UInt64, field:UInt64, call:UInt64, unary:bool) -> bool
+    product:UInt64, field:UInt64, call:UInt64, unary:bool, invoke_result:bool) -> bool
     where {const owner S, const owner N, const owner L, owner I, owner W} {
     ref declaration = make GenericProductSites {
         name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
@@ -2447,7 +2447,7 @@ func append_receiver_invocation_fields(source:const SourceBytes in S, nodes:cons
     val header <- writer.next;
     val first <- syntax_first(nodes, writer.used, call);
     val past <- syntax_past(nodes, writer.used, call);
-    if (!append_recipe(interfaces, writer, call, first, past, make RecipeReceiverInvoke { fields <- 0:UInt64; unary <- unary }))
+    if (!append_recipe(interfaces, writer, call, first, past, make RecipeReceiverInvoke { fields <- 0:UInt64; unary <- unary; invoke_result <- invoke_result }))
         return false;
     val common <- find_named_field(source, nodes, work, declaration.fields, field, writer.revision, writer.used);
     if (common != no_node()) {
@@ -2455,8 +2455,38 @@ func append_receiver_invocation_fields(source:const SourceBytes in S, nodes:cons
     } else { if (!append_receiver_specialization_fields(source, nodes, work, interfaces, writer, product, field, declaration)) return false };
     val fields <- writer.next - header - 1:UInt64;
     if (fields == 0:UInt64) return false;
-    (interfaces[header:InterfaceRow].payload <- make RecipeReceiverInvoke { fields <- fields; unary <- unary }):void;
+    (interfaces[header:InterfaceRow].payload <- make RecipeReceiverInvoke { fields <- fields; unary <- unary; invoke_result <- invoke_result }):void;
     return true
+}
+
+# A checked niladic invocation can produce the action consumed on the
+# next statement. Record the bound local use, along with the selected field.
+func append_returned_action_invocation(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, work:const NameWork in L, interfaces:ModuleInterfaces in I,
+    writer:RecipeWriter in W, site:UInt64, declaration:UInt64, returned:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
+    ref action = make ActionLocalSites { binding <- no_node(); initializer <- no_node() };
+    ref binder = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref projection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    if (!inspect_action_local(nodes, writer.revision, writer.used, declaration, action) ||
+        inspect_binding(nodes, writer.revision, writer.used, action.binding, binder) == InvalidBindingSyntax ||
+        binder.annotation != no_node() ||
+        inspect_invocation(nodes, writer.revision, writer.used, returned, invocation) != OrdinaryInvocation ||
+        invocation.arguments != no_node() ||
+        names[ungrouped(nodes, writer.revision, writer.used, invocation.callee)].declaration != declaration)
+        return false;
+    val selection <- ungrouped(nodes, writer.revision, writer.used, action.initializer);
+    if (inspect_invocation(nodes, writer.revision, writer.used, selection, invocation) != OrdinaryInvocation ||
+        invocation.arguments != no_node() ||
+        !inspect_field_selection(nodes, writer.revision, writer.used, invocation.callee, projection)) return false;
+    val receiver <- ungrouped(nodes, writer.revision, writer.used, projection.receiver);
+    if (receiver >= writer.used || names[receiver].kind != implicit_receiver_binding() ||
+        names[receiver].declaration != site) return false;
+    return append_receiver_invocation_fields(source, nodes, work, interfaces, writer,
+        names[site].declaration, projection.field, selection, false, true)
 }
 
 # Record preparation order. An outer field is selected before its argument
@@ -2469,9 +2499,15 @@ func append_receiver_invocations(source:const SourceBytes in S, nodes:const Expr
     ref result = make UInt64 { no_node() };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (!block_tail(nodes, writer.revision, writer.used, body, tail) ||
-        inspect_sequence_entry(nodes, writer.revision, writer.used, tail, entry) != BlockSequence || entry.previous != no_node() ||
+        inspect_sequence_entry(nodes, writer.revision, writer.used, tail, entry) != BlockSequence ||
         completion_syntax(nodes, entry.item) != ReturnCompletion ||
         !completion_operand(nodes, writer.revision, writer.used, entry.item, result)) return false;
+    if (entry.previous != no_node()) {
+        if (inspect_sequence_entry(nodes, writer.revision, writer.used, entry.previous, entry) != BlockSequence ||
+            entry.previous != no_node()) return false;
+        return append_returned_action_invocation(source, nodes, names, work, interfaces, writer, site, entry.item,
+            ungrouped(nodes, writer.revision, writer.used, result))
+    };
     ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     ref projection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     ref named = make NamedArgumentSites { operand <- no_node(); label <- no_node() };
@@ -2488,7 +2524,7 @@ func append_receiver_invocations(source:const SourceBytes in S, nodes:const Expr
             names[receiver].declaration != site) return false;
         unary <- invocation.arguments != no_node();
         if (!append_receiver_invocation_fields(source, nodes, work, interfaces, writer,
-            names[site].declaration, projection.field, call, unary)) return false;
+            names[site].declaration, projection.field, call, unary, false)) return false;
         if (!unary) return true;
         if (inspect_sequence_entry(nodes, writer.revision, writer.used, invocation.arguments, entry) != ArgumentSequence ||
             entry.previous != no_node() || checked_ref_argument(nodes, invocation.arguments) ||

@@ -3,7 +3,7 @@ using "./../syntax/ParserStorage.cod" { no_node, FormalMode, FormalMode { ValueF
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow, ModuleInterfaces, find_interface, generic_recipe_arity, closed_member_term_interface,
     InterfaceCallableKind { CheckedFunction }, RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
-    InterfacePayload { RecipeActionException, RecipeActionSymbol, GenericArray, GenericProduct, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeUpperBound, CallablePromise },
+    InterfacePayload { RecipeActionType, RecipeActionException, RecipeActionSymbol, GenericArray, GenericProduct, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeUpperBound, CallablePromise },
 };
 
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
@@ -185,6 +185,48 @@ export func retain_type_arguments(members:ConcreteMembers in M, types:const Type
     return first
 }
 
+export func action_recipe_end(rows:const ModuleInterfaces in I, header:UInt64, limit:UInt64)
+    -> UInt64 where {const owner I} {
+    if (header >= limit) return no_node();
+    return case rows[header:InterfaceRow].payload of {
+        RecipeActionType { val entries <-, } | entries < limit - header -> header + 1:UInt64 + entries;
+        _ -> no_node()
+    }
+}
+
+export data ActionRecipeShape {
+    receiver:UInt64, slots:UInt64, result:UInt64, effects:UInt64, past:UInt64,
+}
+
+export func read_action_recipe(rows:const ModuleInterfaces in I, header:UInt64, limit:UInt64,
+    shape:ActionRecipeShape in S) -> bool where {const owner I, owner S} {
+    if (header >= limit) return false;
+    val past <- no_node();
+    val result <- no_node();
+    val effects <- no_node();
+    return case rows[header:InterfaceRow].payload of {
+        RecipeActionType { val entries <-, val inputs <-, val receiver_role <-, } -> {
+            # Admitted inputs are single type terms. A returned action
+            # occupies a nested range before the outer effect terms.
+            if (inputs > 1:UInt64 || entries >= limit - header ||
+                entries < (inputs + 1:UInt64) * 2:UInt64) return false;
+            past <- header + 1:UInt64 + entries;
+            result <- header + 2:UInt64 + inputs * 2:UInt64;
+            effects <- if (case rows[result:InterfaceRow].payload of { RecipeActionType -> true; _ -> false }) {
+                action_recipe_end(rows, result, past)
+            } else { result + 1:UInt64 };
+            if (effects == no_node()) return false;
+            shape.receiver <- receiver_role;
+            shape.slots <- inputs + 1:UInt64;
+            shape.result <- result;
+            shape.effects <- effects;
+            shape.past <- past;
+            true
+        };
+        _ -> false
+    }
+}
+
 export func action_effect_set(kind:TypeCategory) -> bool {
     return kind == (CheckedExceptionSet:TypeCategory) || kind == (IncomingSymbolSet:TypeCategory)
 }
@@ -239,6 +281,50 @@ func find_action_effect_set(members:const ConcreteMembers in M, kind:TypeCategor
     return no_node()
 }
 
+func insert_action_effect(ordered:TypeKeys in T, count:UInt64, atom:const TypeKey in A) -> bool
+    where {owner T, const owner A} {
+    val index <- effect_insertion_index(ordered, count, atom);
+    if (index < count && same_type(ordered[index], atom)) return false;
+    val position <- count;
+    for (unused in index .. count) {
+        ordered[position] <- ordered[position - 1:UInt64];
+        (position <- position - 1:UInt64):void
+    };
+    store_type_key(ordered[index], atom.category, atom.type_kind, atom.mode, atom.module, atom.identity);
+    return true
+}
+
+func retain_ordered_action_effects(members:ConcreteMembers in M, kind:TypeCategory,
+    ordered:const TypeKeys in T, count:UInt64) -> UInt64 where {owner M, const owner T} {
+    val existing <- find_action_effect_set(members, kind, ordered, count);
+    if (existing != no_node()) return existing;
+    val entry <- members.argument_count;
+    if (entry >= members.arguments.size || count >= members.arguments.size - entry) return no_node();
+    store_type_key(members.arguments[entry], kind, 0:UInt8, 0:UInt8, members.effect_sets, count);
+    for (at in 0:UInt64 .. count) {
+        (members.arguments[entry + 1:UInt64 + at] <- ordered[at]):void
+    };
+    members.argument_count <- entry + 1:UInt64 + count;
+    members.effect_sets <- entry;
+    return entry
+}
+
+# A selected method can supply an already closed union. Use the same
+# canonical set for its generic argument as for an explicitly written action.
+export func retain_action_effect_atoms(members:ConcreteMembers in M, kind:TypeCategory,
+    atoms:const TypeKeys in A, first:UInt64, past:UInt64) -> UInt64 where {owner M, const owner A} {
+    if (!action_effect_set(kind) || past < first || past > atoms.size) return no_node();
+    ref ordered = make TypeKeys(past - first, make TypeKey {
+        category <- (ActionEffectMember:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    });
+    val count <- 0:UInt64;
+    for (row in first .. past) {
+        if (atoms[row].category != (ActionEffectMember:TypeCategory)) return no_node();
+        if (insert_action_effect(ordered, count, atoms[row])) { (count <- count + 1:UInt64):void }
+    };
+    return retain_ordered_action_effects(members, kind, ordered, count)
+}
+
 # Private visit storage holds a header followed by its sorted members. Only
 # the header is linked. An argument term names the header in this visit;
 # the published method key encodes the kind, count and members explicitly.
@@ -251,33 +337,12 @@ export func retain_action_effect_set(members:ConcreteMembers in M, rows:const Mo
     };
     ref ordered = make TypeKeys(past - first, atom);
     val count <- 0:UInt64;
-    val index <- 0:UInt64;
-    val position <- 0:UInt64;
     for (row in first .. past) {
-        if (action_effect_member(rows, row, kind, atom)) {
-            index <- effect_insertion_index(ordered, count, atom);
-            if (index == count || !same_type(ordered[index], atom)) {
-                position <- count;
-                for (unused in index .. count) {
-                    ordered[position] <- ordered[position - 1:UInt64];
-                    (position <- position - 1:UInt64):void
-                };
-                store_type_key(ordered[index], atom.category, atom.type_kind, atom.mode, atom.module, atom.identity);
-                (count <- count + 1:UInt64):void
-            }
+        if (action_effect_member(rows, row, kind, atom) && insert_action_effect(ordered, count, atom)) {
+            (count <- count + 1:UInt64):void
         }
     };
-    val entry <- find_action_effect_set(members, kind, ordered, count);
-    if (entry != no_node()) return entry;
-    entry <- members.argument_count;
-    if (entry >= members.arguments.size || count >= members.arguments.size - entry) return no_node();
-    store_type_key(members.arguments[entry], kind, 0:UInt8, 0:UInt8, members.effect_sets, count);
-    for (at in 0:UInt64 .. count) {
-        (members.arguments[entry + 1:UInt64 + at] <- ordered[at]):void
-    };
-    members.argument_count <- entry + 1:UInt64 + count;
-    members.effect_sets <- entry;
-    return entry
+    return retain_ordered_action_effects(members, kind, ordered, count)
 }
 
 func find_closed_action(members:const ConcreteMembers in M, result:const TypeKey in T,
