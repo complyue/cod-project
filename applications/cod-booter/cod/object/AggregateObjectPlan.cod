@@ -1582,6 +1582,14 @@ func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:
         }):void;
         return true
     };
+    if (declaration < at && links[at].composed_action_method != no_node()) {
+        val entry <- facts[at].object_callee;
+        if (entry == no_node()) return false;
+        (plans[at] <- make InvokeNominalAction {
+            receiver <- declaration; argument <- no_node(); method <- entry; local <- false
+        }):void;
+        return true
+    };
     if (declaration < at && links[declaration].nominal_action_header != (no_node()):InterfaceRow) {
         ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
         ref first = make UInt64 { no_node() };

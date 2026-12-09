@@ -102,7 +102,7 @@ using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
     GenericObjectBodies, GenericBodyOperations, GenericManagedProduct, GenericBodyOperation { NoGenericOperation, InvokeGenericHere,
-        AllocateGenericProduct, CopyGenericRegionString, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, BindGenericAction, InvokeGenericLoanCall, InvokeGenericFamily, GenericFamilyArgument, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, CompareGenericWords, ComputeGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, CopyGenericRegionString, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, BindGenericAction, CaptureGenericReceiverAction, InvokeGenericReceiverAction, InvokeGenericLoanCall, InvokeGenericFamily, GenericFamilyArgument, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, CompareGenericWords, ComputeGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -8403,6 +8403,36 @@ func lower_generic_family_call(operations:const GenericBodyOperations in O, code
     propagate_invocation_failure(code, plan, state, target, no_node())
 }
 
+func capture_generic_receiver_action(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    base:UInt64, output:UInt64, offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    val controller <- base + 1:UInt64;
+    val width <- new_slot(plan);
+    val extent <- new_slot(plan);
+    val receiver <- new_slot(plan);
+    val field <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    choose_graph_word(code, plan, state, extent, width, extent32, extent64);
+    command(code, plan, region_address(), receiver, controller, base, extent);
+    graph_field_address(code, plan, state, field, receiver, width, offset32, offset64);
+    load_stored_action(code, plan, state, field, width, base + output)
+}
+
+func invoke_generic_receiver_action(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    base:UInt64, action_slot:UInt64, argument:UInt64, output:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    val selection <- base + action_slot;
+    val receiver <- descriptor_load(code, plan, selection, 0:UInt64);
+    val tag <- descriptor_load(code, plan, selection, 1:UInt64);
+    emit(code, plan, pass_argument(), receiver, 0:UInt64);
+    emit(code, plan, pass_argument(), base + 1:UInt64, 0:UInt64);
+    if (argument != no_node()) {
+        emit(code, plan, pass_argument(), base + argument, 0:UInt64)
+    };
+    command(code, plan, invoke_stored_action(), tag, base + output, call_category(), call_site());
+    propagate_invocation_failure(code, plan, state, base + output, no_node())
+}
+
 func lower_generic_operations(operations:const GenericBodyOperations in O,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
     first:UInt64, past:UInt64) -> void where {const owner O, owner C, owner P, owner R, const owner F} {
@@ -8559,6 +8589,11 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     descriptor_load(code, plan, frame.base + input, 0:UInt64),
                     descriptor_load(code, plan, frame.base + input, 1:UInt64))
             };
+            CaptureGenericReceiverAction { val output <-, val offset32 <-, val offset64 <-,
+                val extent32 <-, val extent64 <-, } ->
+                capture_generic_receiver_action(code, plan, state, frame.base, output, offset32, offset64, extent32, extent64);
+            InvokeGenericReceiverAction { val action_slot <-, val argument <-, val output <-, } ->
+                invoke_generic_receiver_action(code, plan, state, frame.base, action_slot, argument, output);
             TransferGenericValue { val destination <-, val input <-, val words <-, } -> {
                 recipe <- case state.aggregates[frame.copy_first + at] of {
                     GenericOperationCopy { val layout <-, } -> layout;
@@ -8951,16 +8986,21 @@ func read_stored_action(nodes:const ExprNodes in N, names:const NameBindings in 
     if (plan.diagnostic != 0:UInt8) return;
     val width <- new_slot(plan);
     val field <- new_slot(plan);
-    val selected <- new_slot(plan);
-    val tag <- new_slot(plan);
     command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
     graph_field_address(code, plan, state, field, slot(receiver), width, offset32, offset64);
+    load_stored_action(code, plan, state, field, width, slot(at))
+}
+
+func load_stored_action(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    field:UInt64, width:UInt64, destination:UInt64) -> void where {owner C, owner P, owner R} {
+    val selected <- new_slot(plan);
+    val tag <- new_slot(plan);
     access_graph_edge(code, plan, state, width, field, selected, false);
     graph_field_address(code, plan, state, tag, field, width, 4:UInt64, 8:UInt64);
     emit(code, plan, load_u32(), tag, tag);
-    emit(code, plan, allocate_words(), slot(at), 2:UInt64);
-    emit(code, plan, store_target(), slot(at), selected);
-    emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 1:UInt64), tag)
+    emit(code, plan, allocate_words(), destination, 2:UInt64);
+    emit(code, plan, store_target(), destination, selected);
+    emit(code, plan, store_target(), descriptor_word(code, plan, destination, 1:UInt64), tag)
 }
 
 func invoke_action_view(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,

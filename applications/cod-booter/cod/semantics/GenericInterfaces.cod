@@ -3,7 +3,7 @@ using "./../syntax/ParserStorage.cod" {
     InvocationEffectSites, inspect_invocation_effects, SignatureSyntax { InvocationEffectClause },
     SequenceSyntax { ActionInputSequence, ActionEffectSequence },
 };
-using "./NameResolution.cod" { action_signature_type, action_local_binding, owned_region_binding, symbolic_selection };
+using "./NameResolution.cod" { action_signature_type, action_local_binding, owned_region_binding, symbolic_selection, procedure_symbol_binding };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./NameResolution.cod" { bound_type_application, written_product_specialization };
 using "./NameResolution.cod" TypeAssertionSelection { ConstantEnumAssertion, ConstantNumericAssertion };
@@ -59,7 +59,7 @@ using "./NameResolution.cod" {
 };
 using "./ExceptionTypes.cod" { bounds_constructor_callee, first_bounds_argument };
 using "./GenericTypes.cod" intrinsic_array_declaration;
-using "./../graph/ModuleExports.cod" { SelectedExports, record_export, callable_export, generic_callable_export };
+using "./../graph/ModuleExports.cod" { SelectedExports, record_export, callable_export, generic_callable_export, procedure_symbol_shape, print_export_identity };
 using "./DeclarationTypes.cod" { type_module, type_identity, abstract_type_marker };
 using "./NativeDeclarations.cod" NativeDeclarationResult;
 using "./../graph/ModuleExportStorage.cod" {
@@ -202,12 +202,15 @@ func append_action_effect(nodes:const ExprNodes in N, names:const NameBindings i
     if (incoming) {
         val origin <- writer.module;
         val identity <- declaration;
+        val procedure_symbol <- kind == procedure_symbol_binding();
         if (kind == symbolic_selection()) {
             origin <- selected[declaration:AstRow].origin_module;
-            (identity <- selected[declaration:AstRow].identity):void
+            identity <- selected[declaration:AstRow].identity;
+            (procedure_symbol <- procedure_symbol_shape(selected[declaration:AstRow].shape) ||
+                (origin == 0:UInt64 && identity == print_export_identity())):void
         };
         return append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64,
-            make RecipeActionSymbol { defining_module <- origin; identity <- identity })
+            make RecipeActionSymbol { defining_module <- origin; identity <- identity; procedure_symbol <- procedure_symbol })
     };
     ref type = make ExceptionType { defining_module <- 0:UInt64; declaration <- no_node(); checked <- false };
     if (!resolve_exception_type(nodes, names, selected, site, writer.module, writer.used, writer.revision, type))
@@ -2550,7 +2553,7 @@ func stage_receiver_method(source:const SourceBytes in S, nodes:const ExprNodes 
         make ReceiverCallMethod { parameters <- count; readonly <- signature.readonly;
             niladic <- signature.parameter_tail == no_node(); field <- field;
             body_terms <- effect_first - body_first;
-            effects <- writer.next - effect_first; next_method <- work[site].next_method });
+            effects <- writer.next - effect_first; next_method <- work[site].next_method; source_bytes <- source.size });
     (interfaces[start:InterfaceRow].callable_kind <- if (callable.function_form) {
         CheckedFunction:InterfaceCallableKind
     } else { CheckedProcedure:InterfaceCallableKind }):void;

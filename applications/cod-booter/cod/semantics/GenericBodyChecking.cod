@@ -132,6 +132,10 @@ export data GenericBodyOperation =
     } |
     BindGenericPointer { destination:GenericPlace, input:GenericPlace, } |
     BindGenericAction { destination:GenericPlace, input:UInt64, } |
+    CaptureGenericReceiverAction {
+        output:UInt64, offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64,
+    } |
+    InvokeGenericReceiverAction { action_slot:UInt64, argument:UInt64, output:UInt64, } |
     InvokeGenericLoanCall {
         callee:UInt64, first:GenericPlace, second:GenericPlace, owner_formal:UInt64,
         first_locator:bool, second_locator:bool, pass_owner:bool,
@@ -583,8 +587,9 @@ func close_action_atom(rows:const ModuleInterfaces in I, arguments:const TypeKey
             store_type_key(key, ActionEffectMember, if (checked) { 1:UInt8 } else { 0:UInt8 }, 0:UInt8, defining_module, identity);
             return true
         };
-        RecipeActionSymbol { val defining_module <-, val identity <-, } -> {
-            store_type_key(key, ActionEffectMember, 2:UInt8, 0:UInt8, defining_module, identity);
+        RecipeActionSymbol { val defining_module <-, val identity <-, val procedure_symbol <-, } -> {
+            store_type_key(key, ActionEffectMember, 2:UInt8,
+                if (procedure_symbol) { 1:UInt8 } else { 0:UInt8 }, defining_module, identity);
             return true
         };
         _ -> { return false }
@@ -601,7 +606,7 @@ func close_action_atom(rows:const ModuleInterfaces in I, arguments:const TypeKey
 func same_action_requirement(left:const TypeKey in L, right:const TypeKey in R, kind:TypeCategory)
     -> bool where {const owner L, const owner R} {
     return left.module == right.module && left.identity == right.identity &&
-        (kind == IncomingSymbolSet || left.type_kind == right.type_kind)
+        (if (kind == IncomingSymbolSet) { left.mode == right.mode } else { left.type_kind == right.type_kind })
 }
 
 func valid_action_set(arguments:const TypeKeys in A, entry:UInt64, kind:TypeCategory) -> bool where {const owner A} {
@@ -663,6 +668,66 @@ func receiver_call_field(rows:const ModuleInterfaces in I, first:UInt64, past:UI
         }) return rows[row:InterfaceRow].declaration
     };
     return no_node()
+}
+
+export data ReceiverCallEffects { incoming:UInt64, failure_module:UInt64, failure:UInt64, checked:UInt8, }
+
+func record_receiver_effect(members:ConcreteMembers in M, atom:const TypeKey in A, incoming:bool,
+    next:UInt64 in N, effects:ReceiverCallEffects in E) -> bool
+    where {owner M, const owner A, owner N, owner E} {
+    if (!incoming) {
+        if (effects.failure != no_node() &&
+            (effects.failure != atom.identity || effects.failure_module != atom.module || effects.checked != atom.type_kind)) return false;
+        effects.failure <- atom.identity;
+        effects.failure_module <- atom.module;
+        (effects.checked <- atom.type_kind):void;
+        return true
+    };
+    for (site in effects.incoming + 1:UInt64 .. next) {
+        if (same_action_requirement(atom, members.arguments[site], IncomingSymbolSet)) return true
+    };
+    if (next >= members.arguments.size) return false;
+    store_type_key(members.arguments[next], ActionEffectMember, 0:UInt8, atom.mode, atom.module, atom.identity);
+    (next <- next + 1:UInt64):void;
+    return true
+}
+
+# Fold the selected signature independently of the field implementation.
+# The incoming range is visit-local and shared with ordinary symbol checking.
+export func prepare_receiver_call_effects(rows:const ModuleInterfaces in I, members:ConcreteMembers in M,
+    member:UInt64, first:UInt64, effect_first:UInt64, past:UInt64, effects:ReceiverCallEffects in E)
+    -> bool where {const owner I, owner M, owner E} {
+    const ref product = members.products[member];
+    const ref scope = make BoundBodyAction {
+        first <- first; past <- past; arguments <- product.arguments; arity <- product.arity; term <- effect_first
+    };
+    ref closed = make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+    effects.incoming <- members.argument_count;
+    ref next = make UInt64 { effects.incoming + 1:UInt64 };
+    val entry <- no_node();
+    val incoming <- false;
+    for (row in effect_first .. past) {
+        if (!close_action_atom(rows, members.arguments, scope, row, closed)) return false;
+        if (closed.category == ActionEffectMember) {
+            if (!record_receiver_effect(members, closed, closed.type_kind == 2:UInt8, next, effects)) return false
+        } else {
+            incoming <- closed.category == IncomingSymbolSet;
+            entry <- closed.identity;
+            if ((!incoming && closed.category != CheckedExceptionSet) ||
+                !valid_action_set(members.arguments, entry, closed.category)) return false;
+            for (item in entry + 1:UInt64 .. entry + 1:UInt64 + members.arguments[entry].identity) {
+                if (!record_receiver_effect(members, members.arguments[item], incoming, next, effects)) return false
+            }
+        }
+    };
+    if (next == effects.incoming + 1:UInt64) {
+        (effects.incoming <- no_node()):void;
+        return true
+    };
+    store_type_key(members.arguments[effects.incoming], IncomingSymbolSet, 0:UInt8, 0:UInt8, 0:UInt64,
+        next - effects.incoming - 1:UInt64);
+    (members.argument_count <- next):void;
+    return true
 }
 
 # A checked nested argument is the preceding call's result when running
@@ -4327,6 +4392,106 @@ export data GenericBodyPlan {
     emit_operations:bool,
     fitted_result:bool,
     has_here:bool,
+}
+
+func record_receiver_capture(operations:GenericBodyOperations in O, at:UInt64, output:UInt64,
+    product:const Product in P, field:const MemberField in F) -> bool
+    where {owner O, const owner P, const owner F} {
+    if (at >= operations.size || product.backed.size32 == 0:UInt64 || product.backed.size64 == 0:UInt64 ||
+        field.backed.size32 == 0:UInt64 || field.backed.size64 == 0:UInt64) return false;
+    (operations[at] <- make CaptureGenericReceiverAction {
+        output <- output; offset32 <- field.backed.offset32; offset64 <- field.backed.offset64;
+        extent32 <- product.backed.size32; extent64 <- product.backed.size64
+    }):void;
+    return true
+}
+
+func record_receiver_invocation(operations:GenericBodyOperations in O, at:UInt64, action_slot:UInt64,
+    argument:UInt64, output:UInt64) -> bool where {owner O} {
+    if (at >= operations.size) return false;
+    (operations[at] <- make InvokeGenericReceiverAction { action_slot <- action_slot; argument <- argument; output <- output }):void;
+    return true
+}
+
+# The binding already checked the method body. Close its selected physical
+# slots for this use and keep the established receiver/controller entry.
+export func plan_checked_receiver_body(rows:const ModuleInterfaces in I, published:UInt64,
+    members:const ConcreteMembers in M, member:UInt64, first:UInt64, past:UInt64,
+    operations:GenericBodyOperations in O, start:UInt64, plan:GenericBodyPlan in P) -> bool
+    where {const owner I, const owner M, owner O, owner P} {
+    if (member >= members.product_count || first >= past || past > published) return false;
+    const ref product = members.products[member];
+    ref scope = make BoundBodyAction {
+        first <- 0:UInt64; past <- 0:UInt64; arguments <- product.arguments; arity <- product.arity; term <- no_node()
+    };
+    val call <- first;
+    val next <- start;
+    val slot <- 2:UInt64;
+    val fields <- 0:UInt64;
+    val unary <- false;
+    val declaration <- no_node();
+    val field <- no_node();
+    val slots <- 0:UInt64;
+    val term <- no_node();
+    for (step in first .. past) {
+        if (call < past) {
+            case rows[call:InterfaceRow].payload of {
+                RecipeReceiverInvoke { val count <- fields, val has_argument <- unary, } -> {
+                    fields <- count;
+                    (unary <- has_argument):void
+                };
+                _ -> { return false }
+            };
+            if (fields == 0:UInt64 || fields >= past - call) return false;
+            declaration <- receiver_call_field(rows, call + 1:UInt64, call + 1:UInt64 + fields, product.specialization);
+            field <- find_member_field(members.fields, product.first_field, declaration);
+            if (field == no_node() ||
+                !action_field_scope(rows, published, product, members.fields[field].target.identity, scope)) return false;
+            slots <- if (unary) { 2:UInt64 } else { 1:UInt64 };
+            if (slots * 2:UInt64 >= scope.past - scope.term) return false;
+            for (index in 0:UInt64 .. slots) {
+                term <- scope.term + 1:UInt64 + index * 2:UInt64;
+                if (!(case rows[term:InterfaceRow].payload of {
+                    RecipeActionSlot { val mode <-, } -> mode == ValueFormal || mode == ExplicitValueFormal;
+                    _ -> false
+                })) return false
+            };
+            if (plan.emit_operations && !record_receiver_capture(operations, next, slot, product, members.fields[field]))
+                return false;
+            next <- next + 1:UInt64;
+            slot <- slot + 1:UInt64;
+            (call <- call + 1:UInt64 + fields):void
+        }
+    };
+    if (call != past || unary) return false;
+    val result <- slot;
+    val input <- no_node();
+    if (plan.emit_operations) {
+        for (step in 2:UInt64 .. result) {
+            slot <- slot - 1:UInt64;
+            if (!record_receiver_invocation(operations, next, slot, input, result)) return false;
+            input <- result;
+            (next <- next + 1:UInt64):void
+        };
+        if (next >= operations.size) return false;
+        operations[next] <- make ReturnGenericWord {
+            input <- make GenericWord { input <- result; extent_part <- NoExtentPart; literal <- no_node() }
+        };
+        (next <- next + 1:UInt64):void
+    } else { (next <- start):void };
+    plan.allocation <- no_node();
+    plan.may_use_incoming_policy <- false;
+    plan.array_read_completion <- NoArrayRead;
+    plan.first_operation <- start;
+    plan.past_operation <- next;
+    plan.formals <- 2:UInt64;
+    plan.slots <- result + 1:UInt64;
+    plan.placements <- 0:UInt64;
+    plan.fields_past <- next;
+    plan.storage_role <- no_node();
+    plan.fitted_result <- false;
+    (plan.has_here <- false):void;
+    return true
 }
 
 export data GenericObjectBody {

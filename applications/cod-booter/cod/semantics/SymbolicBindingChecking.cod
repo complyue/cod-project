@@ -1,3 +1,4 @@
+using "./GenericTypes.cod" { TypeKeys, TypeCategory { IncomingSymbolSet } };
 using "./NameResolution.cod" DefaultArgumentBinding { DefaultCallTarget };
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, syntax_first, syntax_past, first_module_item, first_module_postpon,
@@ -559,14 +560,26 @@ func effect_call_definition(nodes:const ExprNodes in N, names:const NameBindings
 # Incoming symbol needs use the completed call relations and pass
 # through each selected local family once. Explicit installations satisfy
 # an edge before its caller receives any requirement.
+func action_requires_symbol(arguments:const TypeKeys in T, count:UInt64, first:UInt64,
+    module:UInt64, identity:UInt64, procedure_symbol:bool) -> bool where {const owner T} {
+    if (first >= count || arguments[first].category != (IncomingSymbolSet:TypeCategory)) return false;
+    val entries <- arguments[first].identity;
+    if (entries >= count - first) return false;
+    for (at in first + 1:UInt64 .. first + 1:UInt64 + entries) {
+        if (arguments[at].module == module && arguments[at].identity == identity &&
+            (arguments[at].mode != 0:UInt8) == procedure_symbol) return true
+    };
+    return false
+}
+
 func check_symbol_family(nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in W, views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I,
     count:UInt64, facts:const OperandFacts in D, sites:const CompletionSites in X,
     scopes:const ManagedScopes in S, roles:const ManagedOwnerUses in R,
-    policy_module:UInt64, policy_symbol:UInt64, procedure_symbol:bool, mode_families:SymbolFamilies in F, home:UInt64,
+    arguments:const TypeKeys in T, argument_count:UInt64, policy_module:UInt64, policy_symbol:UInt64, procedure_symbol:bool, mode_families:SymbolFamilies in F, home:UInt64,
     root:UInt64, revision:UInt64, entry:bool, command_default:bool, startup:UInt64 in O) -> UInt64
     where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner D,
-        const owner X, const owner S, const owner R, owner F, owner O} {
+        const owner X, const owner S, const owner R, const owner T, owner F, owner O} {
     if (policy_module == 0:UInt64) return no_node();
     val used <- root + 1:UInt64;
     ref need = make SymbolNeed {
@@ -593,6 +606,12 @@ func check_symbol_family(nodes:const ExprNodes in N, names:const NameBindings in
                 IncomingProcedureCall { val module <-, val identity <-, } ->
                     procedure_symbol && module == policy_module && identity == policy_symbol;
                 _ -> false
+            };
+            if (work[at].action_incoming < argument_count &&
+                invocation_reached(nodes, sites, at, used, revision) &&
+                action_requires_symbol(arguments, argument_count, work[at].action_incoming,
+                    policy_module, policy_symbol, procedure_symbol)) {
+                (direct <- true):void
             };
             header <- symbol_call_header(work, facts, views, at);
             definition <- effect_call_definition(nodes, names, views, facts, scopes, roles, at, root, revision);
@@ -734,10 +753,11 @@ func note_required_symbol(ref var symbols:SymbolRequirementRows in R, count:UInt
 # use is covered before it can add a symbol to the visible family.
 export func check_symbol_requirements(nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in W, views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I, count:UInt64,
-    facts:const OperandFacts in D, owners:const CallOwners in D, sites:const CompletionSites in X, ref var requirements:SymbolRequirementRows in R, requirement_count:UInt64 in R,
+    facts:const OperandFacts in D, owners:const CallOwners in D, sites:const CompletionSites in X,
+    arguments:const TypeKeys in T, argument_count:UInt64, ref var requirements:SymbolRequirementRows in R, requirement_count:UInt64 in R,
     root:UInt64, revision:UInt64, entry:bool, home:UInt64, policy_module:UInt64, policy_symbol:UInt64,
     missing_procedure:bool in P) -> UInt64
-    where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner D, const owner X, owner R, owner P} {
+    where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner D, const owner X, const owner T, owner R, owner P} {
     ref symbols = make SymbolRequirementRows(0:UInt64, make SymbolRequirement {
         family <- no_node(); module <- 0:UInt64; identity <- no_node(); procedure_symbol <- false; startup_use <- no_node()
     });
@@ -764,6 +784,16 @@ export func check_symbol_requirements(nodes:const ExprNodes in N, names:const Na
                     if (!note_required_symbol(symbols, symbol_count, module, identity, true)) return at
                 };
                 _ -> {}
+            };
+            first <- work[at].action_incoming;
+            if (first < argument_count && invocation_reached(nodes, sites, at, used, revision)) {
+                length <- arguments[first].identity;
+                if (arguments[first].category != (IncomingSymbolSet:TypeCategory) || length >= argument_count - first)
+                    return at;
+                for (item in first + 1:UInt64 .. first + 1:UInt64 + length) {
+                    if (!note_required_symbol(symbols, symbol_count, arguments[item].module,
+                        arguments[item].identity, arguments[item].mode != 0:UInt8)) return at
+                }
             };
             header <- symbol_call_header(work, facts, views, at);
             if (header < count && interfaces[header:InterfaceRow].symbol_needs_count != 0:UInt64 &&
@@ -803,7 +833,7 @@ export func check_symbol_requirements(nodes:const ExprNodes in N, names:const Na
         procedure_symbol <- symbols[i:SymbolRequirementId].procedure_symbol;
         startup <- no_node();
         problem <- check_symbol_family(nodes, names, work, views, interfaces, count, facts, sites, scopes, roles,
-            origin, identity, procedure_symbol, families, home, root, revision, entry,
+            arguments, argument_count, origin, identity, procedure_symbol, families, home, root, revision, entry,
             !procedure_symbol && origin == policy_module && identity == policy_symbol, startup);
         if (problem != no_node()) {
             missing_procedure <- procedure_symbol;
