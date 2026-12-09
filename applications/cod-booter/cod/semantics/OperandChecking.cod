@@ -9018,8 +9018,12 @@ func checked_parameterized_scalar_past(contracts:const ModuleInterfaces in I, pu
     if (arity >= published - header || !contracts[header:InterfaceRow].scalar_source_body ||
         contracts[header:InterfaceRow].interface_kind != callable_binding() || contracts[header:InterfaceRow].callable_kind != CheckedFunction ||
         contracts[header:InterfaceRow].membership != FixedMethods || contracts[header:InterfaceRow].native_function != no_node() ||
-        (result != builtin_u64() && result != builtin_u8() && result != builtin_bool()) ||
-        contracts[header:InterfaceRow].type_module != 0:UInt64 || contracts[header:InterfaceRow].type_identity != 0:UInt64 ||
+        (if (brand_type(result)) {
+            published_brand_backing(contracts, published, header:InterfaceRow, result) == 0:UInt8
+        } else {
+            (result != builtin_u64() && result != builtin_u8() && result != builtin_bool()) ||
+            contracts[header:InterfaceRow].type_module != 0:UInt64 || contracts[header:InterfaceRow].type_identity != 0:UInt64
+        }) ||
         contracts[header:InterfaceRow].target_readonly != 0:UInt8 || contracts[header:InterfaceRow].owner_count != 0:UInt64 ||
         contracts[header:InterfaceRow].owner_role != no_node() || contracts[header:InterfaceRow].has_here != 0:UInt8 ||
         contracts[header:InterfaceRow].failure_identity != no_node() || contracts[header:InterfaceRow].failure_module != 0:UInt64 ||

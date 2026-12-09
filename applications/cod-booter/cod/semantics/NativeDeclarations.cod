@@ -81,7 +81,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload { HereSupply, NamedArgument };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, BooleanLiteral, BindSymbolEffect, InstallSymbolEffect, ScopedProcedureDefinition, ArrayDefinition, NameReference,
-    ComparisonExpression, Conjunction, Disjunction, Negation, Conditional, ArithmeticExpression, CaseExpression
+    ComparisonExpression, Conjunction, Disjunction, Negation, Conditional, ArithmeticExpression, CaseExpression, CheckedTypeAssertion, Call
 };
 using "./../syntax/ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ImportResource, ReexportResource };
@@ -3547,7 +3547,7 @@ func prepare_scalar_predicate(nodes:const ExprNodes in N, names:const NameBindin
     }
 }
 
-func scalar_return_body(nodes:const ExprNodes in N, body:UInt64, used:UInt64, revision:UInt64)
+func scalar_return_body(nodes:const ExprNodes in N, body:UInt64, used:UInt64, revision:UInt64, branded:bool)
     -> bool where {const owner N} {
     val tail <- no_node();
     val result <- no_node();
@@ -3566,6 +3566,8 @@ func scalar_return_body(nodes:const ExprNodes in N, body:UInt64, used:UInt64, re
                 Conditional -> true;
                 ArithmeticExpression -> true;
                 CaseExpression -> true;
+                CheckedTypeAssertion -> branded;
+                Call -> branded;
                 _ -> false
             };
             Vacant -> false
@@ -3606,9 +3608,10 @@ func prepare_scalar_function(nodes:const ExprNodes in N, names:const NameBinding
     if (inspect_signature(nodes, revision, used, callable.signature, signature) != ValueResultClause ||
         signature.annotation >= used) return;
     val result_kind <- names[signature.annotation].kind;
-    if ((result_kind != builtin_u64() && result_kind != builtin_u8() && result_kind != builtin_bool()) ||
+    val branded <- selected_brand_kind(names, selected, signature.annotation) == numeric_brand_type();
+    if ((result_kind != builtin_u64() && result_kind != builtin_u8() && result_kind != builtin_bool() && !branded) ||
         inspect_signature(nodes, revision, used, signature.previous, signature) != SignatureHead ||
-        !scalar_return_body(nodes, callable.body, used, revision)) return;
+        !scalar_return_body(nodes, callable.body, used, revision, branded)) return;
     val formal <- no_node();
     val type <- no_node();
     val kind <- 0:UInt8;

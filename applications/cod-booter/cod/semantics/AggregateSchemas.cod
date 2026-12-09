@@ -369,16 +369,29 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
         }
     };
     if (storage != UnprovedAggregate && reference) {
-        storage <- NonBitsAggregate;
-        if (object_layout) { edge_graph_layout(receipt) };
-        val local_product_edge <- declarations[schema].kind == (ProductSchema:SchemaKind) &&
-            kind == record_type() && target < used && declarations[target].kind == (ProductSchema:SchemaKind);
-        # These product edges occupy a single word independently of the referent.
-        if (object_layout && formal.mode == ReferenceFormal &&
-            (declarations[schema].kind == (RegionSchema:SchemaKind) || local_product_edge ||
-             (binding.readonly && formal_binding_is_fixed(nodes, revision, used, field))) &&
-            (kind == record_type() || (kind == ordinary_selection() && target < selected.size &&
-                selected[target:AstRow].kind == record_export()))) { (receipt.words <- 1:UInt64):void };
+        if (object_layout) {
+            edge_graph_layout(receipt);
+            val imported_record <- kind == ordinary_selection() && target < selected.size &&
+                selected[target:AstRow].kind == record_export();
+            if (formal.mode == ReferenceFormal && (kind == record_type() || imported_record)) {
+                val local_product <- kind == record_type() && target < used &&
+                    declarations[target].kind == (ProductSchema:SchemaKind);
+                val imported_product <- false;
+                if (declarations[schema].kind == (ProductSchema:SchemaKind) && imported_record &&
+                    (storage == CoDBitsAggregate || storage == CLayoutBitsRecord)) {
+                    val head <- find_interface(interfaces, interface_used, selected[target:AstRow].origin_module,
+                        selected[target:AstRow].identity):UInt64;
+                    (imported_product <- head != no_node() && !interfaces[head:InterfaceRow].declared_c):void
+                };
+                # The private word slot is independent of the target's layout.
+                if (declarations[schema].kind == (RegionSchema:SchemaKind) ||
+                    (declarations[schema].kind == (ProductSchema:SchemaKind) && (local_product || imported_product)) ||
+                    (binding.readonly && formal_binding_is_fixed(nodes, revision, used, field))) {
+                    (receipt.words <- 1:UInt64):void
+                }
+            }
+        };
+        (storage <- NonBitsAggregate):void
     };
     if (object_layout && formal.mode == PointerFormal && kind == record_type() &&
         declarations[schema].kind == (ProductSchema:SchemaKind) && storage == NonBitsAggregate) {

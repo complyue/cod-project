@@ -778,7 +778,13 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
     };
     val local_record <- module == 0:UInt64 && names[marker].kind == record_type() &&
         identity < aggregate.size && !aggregate[identity].declared_c;
-    val storage <- if (local_record) { aggregate[identity].storage } else { UnprovedAggregate };
+    val head <- if (module == 0:UInt64) { no_node() }
+        else { (find_interface(interfaces, published, module, identity)):UInt64 };
+    val published_record <- regional && !array.nullable && !array.raw_target && head != no_node() &&
+        interfaces[head:InterfaceRow].interface_kind == record_type() && !interfaces[head:InterfaceRow].declared_c;
+    val storage <- (UnprovedAggregate:AggregateStorage);
+    if (local_record) { (storage <- aggregate[identity].storage):void }
+    else { if (published_record) { (storage <- interfaces[head:InterfaceRow].aggregate_storage):void } };
     val bits_record <- storage == CoDBitsAggregate || storage == CLayoutBitsRecord;
     val selection <- names[marker].declaration;
     val named_array <- names[marker].kind == array_type() ||
@@ -805,8 +811,7 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
         (array.readonly <- binding.readonly):void;
         return true
     };
-    if (module != 0:UInt64) {
-        val head <- (find_interface(interfaces, published, module, identity)):UInt64;
+    if (head != no_node()) {
         if (published_workspace_array(interfaces, published, head, array.index)) {
             remember_published_array(interfaces, published, head, binding.readonly, array);
             array.nullable <- syntax.mode == PointerFormal;
