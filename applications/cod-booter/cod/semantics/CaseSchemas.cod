@@ -1,4 +1,4 @@
-using "./NameResolution.cod" action_signature_type;
+using "./NameResolution.cod" { action_signature_type, implicit_receiver_binding, nominal_receiver_method_binding };
 using "./../graph/ModuleExportStorage.cod" published_slice_product;
 using "./NameResolution.cod" fresh_policy_binding;
 using "./NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
@@ -1035,6 +1035,17 @@ func remember_product_root_input(nodes:const ExprNodes in N, names:const NameBin
     (facts[role] <- make ProductRootInput { receiver <- receiver; compatible <- compatible }):void
 }
 
+func record_product_input(products:const Products in M, facts:ConstructorCaseFacts in F,
+    member:UInt64, definition:UInt64, formal:UInt64, owner_site:UInt64, readonly:bool) -> void
+    where {const owner M, owner F} {
+    (facts[formal] <- make ProductMemberFormal {
+        definition <- definition; member <- member; owner_site <- owner_site;
+        readonly <- readonly; words <- products[member].object_words;
+        size32 <- if (products[member].backed.align32 == 0:UInt64) { 0:UInt64 } else { (products[member].backed.size32) };
+        size64 <- if (products[member].backed.align64 == 0:UInt64) { 0:UInt64 } else { (products[member].backed.size64) }
+    }):void
+}
+
 func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in G, published:UInt64,
     aggregate:const AggregateFacts in A, views:const SuppliedViews in V, products:const Products in M,
@@ -1065,6 +1076,17 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
     val storage <- CLayoutBitsRecord;
     val prepared <- false;
     val pointer <- false;
+    val self <- work[definition].receiver_parameter;
+    if (self < used && inspect_type_annotation(nodes, revision, used, self, binding) &&
+        binding.owner_name < used && names[binding.owner_name].kind == owner_binding() &&
+        binding.target_type < views.size) {
+        case views[binding.target_type] of {
+            CompletedProductMember { val member <-, } ->
+                record_product_input(products, facts, member, definition, self,
+                    names[binding.owner_name].declaration, sites.readonly);
+            _ -> {}
+        }
+    };
     for (unused in 0:UInt64 .. used) {
         if (formal >= used) return;
         prepared <- inspect_formal(nodes, revision, used, formal, parameter) == OrdinaryFormal &&
@@ -1084,12 +1106,7 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
             case views[binding.target_type] of {
                 CompletedProductMember { val member <-, } -> {
                     owner_site <- names[binding.owner_name].declaration;
-                    facts[formal] <- make ProductMemberFormal {
-                        definition <- definition; member <- member; owner_site <- owner_site;
-                        readonly <- binding.readonly; words <- products[member].object_words;
-                        size32 <- if (products[member].backed.align32 == 0:UInt64) { 0:UInt64 } else { (products[member].backed.size32) };
-                        size64 <- if (products[member].backed.align64 == 0:UInt64) { 0:UInt64 } else { (products[member].backed.size64) }
-                    };
+                    record_product_input(products, facts, member, definition, formal, owner_site, binding.readonly);
                     remember_product_root_input(nodes, names, selected, products, facts, formal, owner_site, member, module, used, revision);
                     if (first == no_node()) { (first <- formal):void }
                 };
@@ -2666,9 +2683,11 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     if (!inspect_field_selection(nodes, revision, used, site, selection)) return true;
     val receiver <- selection.receiver;
-    val origin <- if (names[receiver].kind == formal_binding() || names[receiver].kind == local_binding()) {
+    val origin <- if (names[receiver].kind == implicit_receiver_binding()) {
+        (work[names[receiver].declaration].receiver_parameter)
+    } else { if (names[receiver].kind == formal_binding() || names[receiver].kind == local_binding()) {
         (names[receiver].declaration)
-    } else { receiver };
+    } else { receiver } };
     if (origin > receiver) return true;
     val member <- no_node();
     val owner_site <- no_node();
@@ -5502,7 +5521,7 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
             PreparedNativeOperand { val kind <-, } -> kind == record_type();
             _ -> false
         }) return true;
-        if (names[at].kind == dbmr_publish_binding() ||
+        if (names[at].kind == dbmr_publish_binding() || names[at].kind == nominal_receiver_method_binding() ||
             inspect_region_binding(nodes, revision, used, at, acquisition_site) ||
             (names[at].kind == owned_region_binding() && names[at].declaration == at) ||
             (names[at].kind == owner_binding() && names[at].declaration == at &&

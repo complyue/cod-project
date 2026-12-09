@@ -1703,17 +1703,26 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val erase_operand <- no_node();
     val erase_stride <- 1:UInt64;
     val self <- no_node();
+    val self_owner <- no_node();
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         self <- links[at].receiver_parameter;
         if (self < at) {
-            argument_type.kind <- record_type();
-            argument_type.defining_module <- facts[self].identity_module;
-            argument_type.identity <- facts[self].identity;
-            if (facts[self].owner_chain == no_node() ||
-                !read_record_layout(argument_type, layouts, interfaces, published, graph_target)) return at;
+            self_owner <- facts[self].owner;
+            if (self_owner >= used || facts[self_owner].owner_chain == no_node()) return at;
+            if (facts[self].kind == generic_member_loan()) {
+                if (facts[self].identity >= members.product_count) return at;
+                graph_target <- members.products[facts[self].identity].backed;
+                if (graph_target.size32 == 0:UInt64 || graph_target.size64 == 0:UInt64) return at;
+                (plans[self_owner] <- make ReceiveRegionParameter { place <- facts[self_owner].owner_chain }):void
+            } else {
+                argument_type.kind <- record_type();
+                argument_type.defining_module <- facts[self].identity_module;
+                argument_type.identity <- facts[self].identity;
+                if (!read_record_layout(argument_type, layouts, interfaces, published, graph_target)) return at
+            };
             (plans[self] <- make ReceiveActionReceiver {
-                controller_word <- facts[self].owner_chain; size32 <- graph_target.size32; size64 <- graph_target.size64
+                controller_word <- facts[self_owner].owner_chain; size32 <- graph_target.size32; size64 <- graph_target.size64
             }):void
         };
         if (facts[at].action_declaration != no_node() &&
@@ -2101,7 +2110,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             TextFieldInitializer -> {};
             ProductMemberFormal { val size32 <-, val size64 <-, } -> {
                 if (size32 == 0:UInt64 || size64 == 0:UInt64) return at;
-                (plans[at] <- make ReceiveBackedProduct { size32 <- size32; size64 <- size64 }):void
+                case plans[at] of {
+                    ReceiveActionReceiver -> {};
+                    _ -> { (plans[at] <- make ReceiveBackedProduct { size32 <- size32; size64 <- size64 }):void }
+                }
             };
             LexicalProductRoot { val offset <-, val words <-, } -> {
                 if (words < 2:UInt64 || words > 1152921504606846975:UInt64 || offset > words - 2:UInt64) return at;

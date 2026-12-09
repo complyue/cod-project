@@ -9079,19 +9079,23 @@ func invoke_nominal_action(nodes:const ExprNodes in N, names:const NameBindings 
             input <- slot(argument);
             (owner_view <- facts[argument].owner_chain):void
         } else {
-            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
+            lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
             (input <- slot(actual)):void
         };
         if (!state.live || plan.diagnostic != 0:UInt8) return
     };
     val controller <- extent_region_controller(facts, code, plan, state, facts[receiver].owner);
     if (plan.diagnostic != 0:UInt8) return;
+    val result_area <- if (facts[at].kind == stored_action_loan()) { new_slot(plan) } else { no_node() };
+    if (result_area != no_node()) { emit(code, plan, allocate_words(), result_area, 2:UInt64) };
     emit(code, plan, pass_argument(), slot(receiver), 0:UInt64);
     emit(code, plan, pass_argument(), controller, 0:UInt64);
     if (input != no_node()) { emit(code, plan, pass_argument(), input, 0:UInt64) };
     if (owner_view != no_node()) { emit(code, plan, pass_argument(), slot(owner_view), 0:UInt64) };
+    if (result_area != no_node()) { emit(code, plan, pass_argument(), result_area, 0:UInt64) };
     command(code, plan, invoke_function(), method, slot(at), call_category(), call_site());
-    propagate_invocation_failure(code, plan, state, slot(at), no_node())
+    propagate_invocation_failure(code, plan, state, slot(at), no_node());
+    if (result_area != no_node()) { emit(code, plan, copy_word(), slot(at), result_area) }
 }
 
 func deliver_action_view(code:NativeCommands in C, plan:NativePlan in P, destination:UInt64, selection:UInt64)
@@ -9734,7 +9738,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
             case state.aggregates[receiver] of {
                 ReceiveActionReceiver { val size32 <-, val size64 <-, } -> {
                     emit(code, plan, copy_word(), slot(at), slot(receiver));
-                    resolve_storage_range(facts, code, plan, state, receiver, slot(at), size32, size64);
+                    resolve_storage_range(facts, code, plan, state, facts[receiver].owner, slot(at), size32, size64);
                     return
                 };
                 _ -> {}

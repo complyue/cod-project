@@ -2137,6 +2137,7 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
     val failure_seen <- false;
     val stores_function <- false;
     val stores_action <- false;
+    val self <- links[definition].receiver_parameter;
     for (unused in 0:UInt64 .. used) {
         if (clause == no_node()) return;
         shape <- inspect_signature(nodes, revision, used, clause, signature);
@@ -2145,7 +2146,7 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
         if (stores_function) { set_result(facts, definition, function_value_result()) };
         stores_action <- shape == ValueResultClause && names[annotation].kind == action_signature_type();
         if (stores_action) {
-            if (!private_region_callable(nodes, names, links, definition, used, revision)) {
+            if (self >= used && !private_region_callable(nodes, names, links, definition, used, revision)) {
                 report.node <- annotation;
                 report.diagnostic <- unproved_result_contract();
                 return
@@ -2154,6 +2155,11 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
                 definition, annotation, used, revision);
             if (report.diagnostic != 0:UInt8) {
                 (report.node <- annotation):void;
+                return
+            };
+            if (self < used && facts[self].owner != facts[definition].owner) {
+                report.node <- annotation;
+                (report.diagnostic <- unproved_owner()):void;
                 return
             };
             require_owner(facts, facts[definition].owner, OwnerPlacement:OwnerRequirement);
@@ -2296,9 +2302,26 @@ func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, 
             (report.diagnostic <- unproved_result_contract()):void;
             return
         };
-        set_fact(facts, receiver, product_kind(), borrowed_ref(), receiver, names[definition].declaration, 0:UInt8);
+        case cases[receiver] of {
+            ProductMemberFormal { val bound <- definition, val member <-, val owner_site <-, val readonly <-, val words <-, } -> {
+                if (bound != definition || !readonly || owner_constraint_syntax(nodes, owner_site) != ReadonlyOwnerConstraint) {
+                    report.node <- receiver;
+                    (report.diagnostic <- unproved_owner()):void;
+                    return
+                };
+                set_fact(facts, receiver, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
+                facts[receiver].product_words <- words;
+                facts[receiver].selection <- receiver;
+                require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
+                require_regional_owner(facts, owner_site);
+                (report.regional_roles <- true):void
+            };
+            _ -> {
+                set_fact(facts, receiver, product_kind(), borrowed_ref(), receiver, names[definition].declaration, 0:UInt8);
+                if (!source_only) { require_owner(facts, receiver, OwnerPlacement:OwnerRequirement) }
+            }
+        };
         facts[receiver].target_readonly <- 1:UInt8;
-        if (!source_only) { require_owner(facts, receiver, (OwnerPlacement:OwnerRequirement)) };
         val failure <- links[definition].receiver_failure;
         if (failure < used) {
             report.diagnostic <- exception_annotation(nodes, names, selected, facts, failure, failure, module, used, revision);
@@ -16928,13 +16951,15 @@ func check_action_view_type(nodes:const ExprNodes in N, names:const NameBindings
         (owner_site >= site || region_placement_access(nodes, owner_site) == NotRegionHolder))) return unproved_owner();
     if (reference && (signature.result_owner >= used || names[signature.result_owner].declaration != owner_site))
         return unproved_owner();
+    val throwing <- facts[annotation].action_throwing;
+    val symbols <- facts[annotation].action_symbols;
     set_fact(facts, site, stored_action_loan(), borrowed_ref(), owner_site,
         if (reference || kind == numeric_brand_type()) { result.identity } else { 0:UInt64 }, 0:UInt8);
     facts[site].target_readonly <- if (reference && signature.readonly) { 1:UInt8 } else { 0:UInt8 };
     facts[site].scalar_backing <- kind;
     facts[site].identity_module <- result.defining_module;
-    facts[site].action_throwing <- facts[annotation].action_throwing;
-    facts[site].action_symbols <- facts[annotation].action_symbols;
+    facts[site].action_throwing <- throwing;
+    facts[site].action_symbols <- symbols;
     return 0:UInt8
 }
 
@@ -18036,7 +18061,8 @@ func action_scalar_term(rows:const ModuleInterfaces in I, term:UInt64, expected:
 }
 
 data NominalActionContract {
-    argument:UInt64, input_owner:UInt64, result:UInt64, effects_first:UInt64, past:UInt64, niladic:bool,
+    receiver_owner:UInt64, argument:UInt64, input_owner:UInt64, result:UInt64,
+    effects_first:UInt64, past:UInt64, niladic:bool,
 }
 
 func read_nominal_action(rows:const ModuleInterfaces in I, published:UInt64, header:UInt64, receiver:UInt64,
@@ -18058,8 +18084,9 @@ func read_nominal_action(rows:const ModuleInterfaces in I, published:UInt64, hea
     contract.effects_first <- past;
     val self_term <- no_node();
     val owner_clause <- no_node();
+    val nested_past <- 0:UInt64;
     for (row in header + 1:UInt64 .. past) {
-        case rows[row:InterfaceRow].payload of {
+        if (row >= nested_past) { case rows[row:InterfaceRow].payload of {
             RecipeFormal { val mode <-, val owner_role <-, val raw_target <-, val readonly <-, } -> {
                 if (raw_target || row + 1:UInt64 >= past || contract.argument != no_node()) return false;
                 if (mode == ReferenceFormal) {
@@ -18080,21 +18107,34 @@ func read_nominal_action(rows:const ModuleInterfaces in I, published:UInt64, hea
                 (contract.result <- row + 1:UInt64):void
             };
             RecipeReceiver { val owner_role <-, } -> {
-                if (owner_role != no_node() || row + 1:UInt64 >= past || self_term != no_node()) return false;
+                if (row + 1:UInt64 >= past || self_term != no_node()) return false;
+                contract.receiver_owner <- owner_role;
                 (self_term <- row + 1:UInt64):void
+            };
+            RecipeActionType -> {
+                if (row != contract.result) return false;
+                nested_past <- action_recipe_end(rows, row, past);
+                if (nested_past == no_node()) return false
+            };
+            RecipeApplication { val arguments <-, } -> {
+                if (row != self_term || arguments != 0:UInt64) return false
             };
             RecipeBuiltin -> {};
             RecipeNominal -> {};
             _ -> { return false }
-        }
+        } }
     };
     if (self_term >= past || contract.result >= past || (contract.argument == no_node()) != contract.niladic ||
-        owner_clause != contract.input_owner)
+        (contract.receiver_owner != no_node() && contract.input_owner != no_node()) ||
+        owner_clause != (if (contract.receiver_owner != no_node()) { (contract.receiver_owner) } else { (contract.input_owner) }))
         return false;
     val module <- rows[header:InterfaceRow].defining_module;
     return case rows[self_term:InterfaceRow].payload of {
         RecipeNominal { val defining_module <-, val declaration <-, } ->
-            defining_module == module && declaration == receiver;
+            contract.receiver_owner == no_node() && defining_module == module && declaration == receiver;
+        RecipeApplication { val defining_module <-, val declaration <-, val arguments <-, val mode <-, } ->
+            contract.receiver_owner != no_node() && defining_module == module && declaration == receiver &&
+                arguments == 0:UInt64 && mode == 0:UInt8;
         _ -> false
     }
 }
@@ -18208,17 +18248,49 @@ func check_nominal_action_effects(nodes:const ExprNodes in N, names:const NameBi
     return 0:UInt8
 }
 
+func bind_nested_action_result(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    links:NameWork in L, facts:OperandFacts in F, members:ConcreteMembers in M, rows:const ModuleInterfaces in I,
+    published:UInt64, module:UInt64, at:UInt64, definition:UInt64, owner_site:UInt64,
+    method:const NominalActionContract in C, signature:const ActionSignatureSites in A, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner E, owner L, owner F, owner M, const owner I, const owner C, const owner A} {
+    if (method.receiver_owner == no_node() || method.input_owner != no_node() || method.niladic ||
+        facts[definition].kind != stored_action_loan() || facts[definition].owner != method.receiver_owner ||
+        signature.throwing != no_node()) return unsupported_generic_type();
+    val header <- find_interface(rows, published, module, at):UInt64;
+    ref outer = make ActionRecipeShape { receiver <- no_node(); slots <- 0:UInt64; effects <- 0:UInt64; past <- 0:UInt64 };
+    if (!read_action_recipe(rows, header, published, outer) || outer.slots != 2:UInt64 ||
+        outer.receiver != owner_site) return unsupported_generic_type();
+    val annotation <- signature.result_type;
+    val inner <- header + 2:UInt64 * outer.slots;
+    if (!record_closed_niladic_effects(rows, outer.effects, inner, members, facts, annotation))
+        return unsupported_generic_type();
+    val issue <- check_action_view_type(nodes, names, selected, facts, annotation, annotation, used, revision);
+    if (issue != 0:UInt8) return issue;
+    if (facts[annotation].owner != owner_site) return owner_conflict(nodes, owner_site, facts[annotation].owner);
+    val contract_problem <- check_action_view_contract(facts, annotation, definition, members.arguments);
+    if (contract_problem != 0:UInt8) return contract_problem;
+    ref effects = make ClosedActionEffects { throwing <- no_node(); symbols <- no_node() };
+    if (!close_action_effects(rows, members, outer.effects, outer.past, effects)) return unsupported_generic_type();
+    facts[at].action_symbols <- effects.symbols;
+    links[at].nominal_action_result <- annotation;
+    return 0:UInt8
+}
+
 func bind_nominal_action(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     links:NameWork in L, facts:OperandFacts in F, rows:const ModuleInterfaces in I, published:UInt64,
+    members:ConcreteMembers in M,
     current_module:UInt64, at:UInt64, input:UInt64, owner:UInt64,
     signature:const ActionSignatureSites in A, used:UInt64, revision:UInt64, source_only:bool, local:bool) -> UInt8
-    where {const owner N, const owner B, const owner E, owner L, owner F, const owner I, const owner A} {
+    where {const owner N, const owner B, const owner E, owner L, owner F, const owner I, owner M, const owner A} {
     val home <- if (local) { current_module } else { (facts[input].identity_module) };
-    val receiver <- facts[input].identity;
+    val placed <- facts[input].kind == generic_member_loan();
+    if (placed && (!local || facts[input].identity >= members.product_count)) return 186:UInt8;
+    val receiver <- if (placed) { (members.products[facts[input].identity].declaration) } else { (facts[input].identity) };
     if (home == 0:UInt64 || signature.result_mode != ValueFormal) return 186:UInt8;
     val definition <- no_node();
     if (local) {
-        if (receiver >= used || names[receiver].kind != record_type()) return 186:UInt8;
+        if (receiver >= used ||
+            (names[receiver].kind != record_type() && !placed)) return 186:UInt8;
         (definition <- links[receiver].first_receiver_method):void
     } else {
         val record <- find_interface(rows, published, home, receiver);
@@ -18227,19 +18299,19 @@ func bind_nominal_action(nodes:const ExprNodes in N, names:const NameBindings in
     };
     val header <- find_interface(rows, published, home, definition);
     ref method = make NominalActionContract {
-        argument <- no_node(); input_owner <- no_node(); result <- no_node();
+        receiver_owner <- no_node(); argument <- no_node(); input_owner <- no_node(); result <- no_node();
         effects_first <- no_node(); past <- no_node(); niladic <- false
     };
     if (!read_nominal_action(rows, published, header:UInt64, receiver, method) ||
         (!source_only && !local && rows[header].native_function == no_node())) return 186:UInt8;
-    # The admitted local method has an ordinary checked body with an empty
-    # invocation contract. Its declaration supplies its own unit entry.
+    val nested <- names[signature.result_type].kind == action_signature_type();
     if (local && (rows[header].declaration >= used ||
         names[rows[header].declaration].kind != nominal_receiver_method_binding() ||
-        rows[header].callable_kind != CheckedFunction || method.effects_first != method.past)) return 186:UInt8;
+        (!nested && rows[header].callable_kind != CheckedFunction) || method.effects_first != method.past)) return 186:UInt8;
+    if (nested && (!local || !placed)) return 186:UInt8;
     ref result = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-    if (!describe_type(nodes, names, selected, signature.result_type, current_module, revision, used, result) ||
-        !action_scalar_term(rows, method.result, result)) return wrong_operand_type();
+    if (!nested && (!describe_type(nodes, names, selected, signature.result_type, current_module, revision, used, result) ||
+        !action_scalar_term(rows, method.result, result))) return wrong_operand_type();
     if (method.niladic != (signature.input_tail == no_node())) return wrong_argument_count();
     if (!method.niladic) {
         ref input_slot = make SequenceEntry { previous <- no_node(); item <- no_node() };
@@ -18262,12 +18334,18 @@ func bind_nominal_action(nodes:const ExprNodes in N, names:const NameBindings in
             if (slot.owner_name >= used || names[slot.owner_name].declaration != owner) return unproved_owner()
         }
     };
-    val problem <- check_nominal_action_effects(nodes, names, selected, links, rows, published, header:UInt64,
-        signature, method, current_module, at, used, revision);
-    if (problem != 0:UInt8) return problem;
     set_fact(facts, at, action_receiver_loan(), borrowed_ref(), owner, result.identity, 0:UInt8);
-    facts[at].scalar_backing <- declared_scalar(result.kind);
-    facts[at].identity_module <- if (result.defining_module == current_module) { 0:UInt64 } else { result.defining_module };
+    if (nested) {
+        val nested_problem <- bind_nested_action_result(nodes, names, selected, links, facts, members, rows, published,
+            current_module, at, definition, owner, method, signature, used, revision);
+        if (nested_problem != 0:UInt8) return nested_problem
+    } else {
+        val problem <- check_nominal_action_effects(nodes, names, selected, links, rows, published, header:UInt64,
+            signature, method, current_module, at, used, revision);
+        if (problem != 0:UInt8) return problem;
+        facts[at].scalar_backing <- declared_scalar(result.kind);
+        (facts[at].identity_module <- if (result.defining_module == current_module) { 0:UInt64 } else { result.defining_module }):void
+    };
     links[at].nominal_action_local <- local;
     links[at].nominal_action_procedure <- rows[header].callable_kind == CheckedProcedure;
     links[at].nominal_action_header <- header;
@@ -18320,14 +18398,20 @@ func check_action_binding(nodes:const ExprNodes in N, names:const NameBindings i
         (signature.result_mode == ReferenceFormal && names[signature.result_owner].declaration != owner)
     }))
         return unproved_owner();
-    if ((facts[input].kind == source_product_loan() || facts[input].kind == product_kind()) &&
+    val closed_receiver <- facts[input].kind == generic_member_loan() && facts[input].identity < members.product_count &&
+        members.products[facts[input].identity].module == module &&
+        members.products[facts[input].identity].arity == 0:UInt64 &&
+        members.products[facts[input].identity].first_receiver_method < used &&
+        names[members.products[facts[input].identity].first_receiver_method].kind == nominal_receiver_method_binding();
+    if ((facts[input].kind == source_product_loan() || facts[input].kind == product_kind() || closed_receiver) &&
         facts[input].reception == borrowed_ref() && facts[input].reservation == no_node()) {
-        val local <- facts[input].identity_module == 0:UInt64 || facts[input].identity_module == module;
+        if (inferred) return unsupported_generic_type();
+        val local <- closed_receiver || facts[input].identity_module == 0:UInt64 || facts[input].identity_module == module;
         val nominal_problem <- if (local) {
-            bind_nominal_action(nodes, names, selected, links, facts, local_interfaces, local_count, module,
+            bind_nominal_action(nodes, names, selected, links, facts, local_interfaces, local_count, members, module,
                 at, input, owner, signature, used, revision, source_only, true)
         } else {
-            bind_nominal_action(nodes, names, selected, links, facts, interfaces, published, module,
+            bind_nominal_action(nodes, names, selected, links, facts, interfaces, published, members, module,
                 at, input, owner, signature, used, revision, source_only, false)
         };
         if (nominal_problem != 0:UInt8 || signature.input_tail != no_node() ||
@@ -18421,8 +18505,15 @@ func check_nominal_action_call(nodes:const ExprNodes in N, names:const NameBindi
             if (problem != 0:UInt8) return problem
         }
     };
-    set_fact(facts, at, facts[declaration].scalar_backing, independent_value(), no_node(), facts[declaration].identity, 0:UInt8);
-    facts[at].identity_module <- facts[declaration].identity_module;
+    val nested <- links[declaration].nominal_action_result;
+    if (nested != no_node()) {
+        if (nested >= at || facts[nested].kind != stored_action_loan()) return invalid_operand_tree();
+        copy_fact(facts, at, nested);
+        (links[at].action_incoming <- facts[declaration].action_symbols):void
+    } else {
+        set_fact(facts, at, facts[declaration].scalar_backing, independent_value(), no_node(), facts[declaration].identity, 0:UInt8);
+        (facts[at].identity_module <- facts[declaration].identity_module):void
+    };
     facts[at].action_declaration <- declaration;
     if (links[declaration].nominal_action_local) {
         facts[at].call_definition <- rows[header].declaration;
@@ -19430,16 +19521,25 @@ data ActionRecipeShape {
 func read_action_recipe(rows:const ModuleInterfaces in I, header:UInt64, limit:UInt64,
     shape:ActionRecipeShape in S) -> bool where {const owner I, owner S} {
     if (header >= limit) return false;
+    val past <- no_node();
+    val result <- no_node();
+    val effects <- no_node();
     return case rows[header:InterfaceRow].payload of {
         RecipeActionType { val entries <-, val inputs <-, val receiver_role <-, } -> {
-            # Admitted local views have at most one argument. Each of these
-            # slots has one concrete or parameter type term.
+            # Admitted inputs are single type terms. A returned action
+            # occupies a nested range before the outer effect terms.
             if (inputs > 1:UInt64 || entries >= limit - header ||
                 entries < (inputs + 1:UInt64) * 2:UInt64) return false;
+            past <- header + 1:UInt64 + entries;
+            result <- header + 2:UInt64 + inputs * 2:UInt64;
+            effects <- if (case rows[result:InterfaceRow].payload of { RecipeActionType -> true; _ -> false }) {
+                action_recipe_end(rows, result, past)
+            } else { result + 1:UInt64 };
+            if (effects == no_node()) return false;
             shape.receiver <- receiver_role;
             shape.slots <- inputs + 1:UInt64;
-            shape.effects <- header + 1:UInt64 + shape.slots * 2:UInt64;
-            shape.past <- header + 1:UInt64 + entries;
+            shape.effects <- effects;
+            shape.past <- past;
             true
         };
         _ -> false
