@@ -205,7 +205,7 @@ export data ExprPayload =
     | ExceptionResult { previous:NodeId, type_name:NodeId, readonly:bool, }
     | OwningRegionResult { previous:NodeId, schema:NodeLink, readonly:bool, }
     | ThrowsClause { previous:NodeId, exception_type:NodeId, }
-    | CallableDefinition { header:NodeId, body:NodeId, function_form:bool, lexical:bool, group_header:NodeLink, }
+    | CallableDefinition { header:NodeId, body:NodeId, function_form:bool, lexical:bool, forwarding:bool, group_header:NodeLink, }
     | CallablePromise { header:NodeId, function_form:bool, }
     | GroupedModuleMethods { tail:NodeId, }
     | CProviderDeclaration { header:NodeId, function_form:bool, }
@@ -2216,6 +2216,16 @@ export func is_lexical_callable_definition(nodes:const ExprNodes in N, at:UInt64
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             CallableDefinition { val lexical <-, } -> lexical;
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
+export func forwarding_callable_definition(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            CallableDefinition { val forwarding <-, } -> forwarding;
             _ -> false
         };
         Vacant -> false

@@ -4,6 +4,7 @@ using "./../syntax/ParserStorage.cod" { ReceiverLocalSites, ReceiverSignatureSit
 using "./NameResolution.cod" action_local_binding;
 using "./NameResolution.cod" function_local_binding;
 using "./../syntax/ParserStorage.cod" { FunctionLocalSites, inspect_function_local };
+using "./../syntax/ParserStorage.cod" forwarding_callable_definition;
 using "./../graph/ModuleExports.cod" { compose_export, map_action_export };
 using "./../graph/ModuleExportStorage.cod" {
     receiver_call_interface, InterfacePayload { ReceiverCallMethod, RecipeReceiver, RecipeActionType,
@@ -12151,6 +12152,7 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
         if (next >= rows.size || arity >= rows.size - next) return start;
         header <- next:InterfaceRow;
         write_interface_header(rows[header], module, method, callable_binding(), kind, arity);
+        rows[header].forwarding <- forwarding_callable_definition(nodes, method);
         rows[header].callable_kind <- if (callable.function_form) {
             (CheckedFunction:InterfaceCallableKind)
         } else { (CheckedProcedure:InterfaceCallableKind) };
@@ -12451,6 +12453,7 @@ export func append_callable_interfaces(source:const SourceBytes in S, lines:cons
                     sum_type()
                 } else { if (product_loan_result(facts, at)) { record_type() } else { (facts[at].kind) } };
                 write_interface_header(contracts[count:InterfaceRow], module_id, at, callable_binding(), result, arity);
+                contracts[count:InterfaceRow].forwarding <- forwarding_callable_definition(nodes, at);
                 contracts[count:InterfaceRow].membership <- (FixedMethods:FamilyMembership);
                 if (result == scalar_enum() || result == sum_type() || result == record_type() ||
                     result == independent_product_bits() || brand_type(result)) {

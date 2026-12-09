@@ -10,6 +10,7 @@ using "./NameResolution.cod" TypeAssertionSelection { ConstantEnumAssertion, Con
 using "./NameResolution.cod" { static_array_literal_binding, builtin_bool };
 using "./../NativeLLVM.cod" llvm_decimal_bits;
 using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, ExprPayload { IntegerLiteral, EnumInteger, DecimalLiteral, BooleanLiteral, TextLiteral } };
+using "./../syntax/ParserStorage.cod" forwarding_callable_definition;
 using "./../graph/ModuleExportStorage.cod" InterfacePayload { RecipeBodyStaticArray, RecipeStaticArrayInteger, RecipeStaticArrayDecimal, RecipeStaticArrayScalar, RecipeStaticArrayText };
 using "./CaseSchemas.cod" { published_named_field, published_recipe_field, published_erased_offer_field };
 using "./../SourceStorage.cod" SourceBytes;
@@ -2383,7 +2384,8 @@ func seal_callable_recipe(nodes:const ExprNodes in N, interfaces:ModuleInterface
             parameters <- parameters; constructor_of <- constructor_of; function_form <- function_form;
             field_initialization <- field_initialization; method_exit <- method_exit; source_bytes <- source_bytes;
             dependency_sites <- writer.dependency_sites; next_method <- next_method; first_promise <- first_promise
-        })
+        });
+    (interfaces[start:InterfaceRow].forwarding <- forwarding_callable_definition(nodes, site)):void
 }
 
 func receiver_method_field(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,

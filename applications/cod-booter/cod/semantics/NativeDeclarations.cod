@@ -1379,7 +1379,7 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
         type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node(); target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8;
         has_here <- 0:UInt8; failure_module <- 0:UInt64; failure_identity <- 0:UInt64; failure_checked <- 0:UInt8;
         name_first <- 0:UInt64; name_past <- 0:UInt64; enum_code <- 0:UInt64;
-        native_function <- no_node(); callable_kind <- NoCallableKind; native_reception <- 0:UInt8;
+        native_function <- no_node(); callable_kind <- NoCallableKind; forwarding <- false; native_reception <- 0:UInt8;
         membership <- UnprovedMembership;
         native_passes_owner <- 0:UInt8; payload <- make NoInterfacePayload {};
         aggregate_storage <- UnprovedAggregate; exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
@@ -5608,7 +5608,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node(); target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8;
         has_here <- 0:UInt8; failure_module <- 0:UInt64; failure_identity <- 0:UInt64; failure_checked <- 0:UInt8;
         name_first <- 0:UInt64; name_past <- 0:UInt64; enum_code <- 0:UInt64;
-        native_function <- no_node(); callable_kind <- NoCallableKind; native_reception <- 0:UInt8;
+        native_function <- no_node(); callable_kind <- NoCallableKind; forwarding <- false; native_reception <- 0:UInt8;
         membership <- UnprovedMembership;
         native_passes_owner <- 0:UInt8; payload <- make NoInterfacePayload {};
         aggregate_storage <- UnprovedAggregate; exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
@@ -7649,7 +7649,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             has_here <- 0:UInt8; failure_module <- 0:UInt64; failure_identity <- 0:UInt64;
             failure_checked <- 0:UInt8;
             name_first <- 0:UInt64; name_past <- 0:UInt64; enum_code <- 0:UInt64;
-            native_function <- no_node(); callable_kind <- NoCallableKind; native_reception <- 0:UInt8;
+            native_function <- no_node(); callable_kind <- NoCallableKind; forwarding <- false; native_reception <- 0:UInt8;
             native_passes_owner <- 0:UInt8;
             membership <- UnprovedMembership;
             payload <- make NoInterfacePayload {}; aggregate_storage <- UnprovedAggregate;

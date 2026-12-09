@@ -2323,7 +2323,7 @@ func parse_effect(source:const SourceBytes in S, tokens:const Tokens in T,
 
 func append_grouped_method(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
     result:ParseResult in R, close:UInt64, common_header:UInt64, previous:UInt64,
-    function_form:bool, published:bool, defaulted:bool) -> bool
+    function_form:bool, published:bool, defaulted:bool, forwarding:bool) -> bool
     where {const owner S, const owner T, owner A, owner R} {
     val first <- tokens[result.next].first;
     if (!parse_group_method_head(source, tokens, nodes, result, close, common_header)) {
@@ -2355,6 +2355,7 @@ func append_grouped_method(source:const SourceBytes in S, tokens:const Tokens in
         body <- make NodeId { revision <- result.revision; index <- body };
         function_form <- function_form;
         lexical <- false;
+        forwarding <- forwarding;
         group_header <- make LinkTo { node <- make NodeId { revision <- result.revision; index <- common_header } }
     });
     if (result.diagnostic != 0:UInt8) return false;
@@ -2372,7 +2373,7 @@ func finish_grouped_methods(tokens:const Tokens in T, nodes:ExprNodes in A, resu
 
 func parse_grouped_methods(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
     result:ParseResult in R, past:UInt64, header:UInt64, previous:UInt64, function_form:bool,
-    published:bool, defaulted:bool) -> void
+    published:bool, defaulted:bool, forwarding:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
     val opening <- result.next + 1:UInt64;
     val close <- closing_token(tokens, opening, past);
@@ -2387,11 +2388,17 @@ func parse_grouped_methods(source:const SourceBytes in S, tokens:const Tokens in
             finish_grouped_methods(tokens, nodes, result, opening, close, tail);
             return
         };
-        if (!append_grouped_method(source, tokens, nodes, result, close, header, tail, function_form, published, defaulted))
+        if (!append_grouped_method(source, tokens, nodes, result, close, header, tail, function_form, published, defaulted, forwarding))
             return;
         (tail <- result.root):void
     };
     (result.diagnostic <- expected_block()):void
+}
+
+export func forwarding_callable_head(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64)
+    -> bool where {const owner S, const owner T} {
+    return at + 1:UInt64 < past && own_word(source, tokens[at]) &&
+        (func_word(source, tokens[at + 1:UInt64]) || proc_word(source, tokens[at + 1:UInt64]))
 }
 
 export func parse_callable(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -2399,8 +2406,15 @@ export func parse_callable(source:const SourceBytes in S, tokens:const Tokens in
                     previous:UInt64, published:bool, defaulted:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
     val first <- tokens[result.next].first;
+    val forwarding <- forwarding_callable_head(source, tokens, result.next, past);
+    if (forwarding) { (result.next <- result.next + 1:UInt64):void };
     result.next <- result.next + 1:UInt64;
     val native <- result.next < past && tokens[result.next].kind == quoted_text();
+    if (forwarding && (native || result.next >= past || tokens[result.next].kind == symbol_name() ||
+        starts_call_method(source, tokens, result.next, past))) {
+        result.diagnostic <- expected_name();
+        return
+    };
     if (native) {
         if (lexical || !c_linkage(source, tokens[result.next])) {
             result.diagnostic <- expected_c_linkage();
@@ -2414,7 +2428,7 @@ export func parse_callable(source:const SourceBytes in S, tokens:const Tokens in
     if (result.diagnostic != 0:UInt8) return;
     val header <- result.root;
     if (!native && !lexical && !symbolic && result.next < past && of_word(source, tokens[result.next])) {
-        parse_grouped_methods(source, tokens, nodes, result, past, header, previous, function_form, published, defaulted);
+        parse_grouped_methods(source, tokens, nodes, result, past, header, previous, function_form, published, defaulted, forwarding);
         return
     };
     if (native && punct_at(source, tokens, result.next, past) == SEMICOLON) {
@@ -2425,6 +2439,7 @@ export func parse_callable(source:const SourceBytes in S, tokens:const Tokens in
         return;
     } else {};
     if (!native && !lexical && !symbolic && punct_at(source, tokens, result.next, past) == SEMICOLON) {
+        if (forwarding) { result.diagnostic <- expected_block(); return };
         append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, header),
             make CallablePromise {
             header <- make NodeId { revision <- result.revision; index <- header; };
@@ -2447,7 +2462,7 @@ export func parse_callable(source:const SourceBytes in S, tokens:const Tokens in
     } else {
         append_syntax_node(nodes, result, first, end, make CallableDefinition {
             header <- signature; body <- implementation; function_form <- function_form; lexical <- lexical;
-            group_header <- make NoLink {}
+            forwarding <- forwarding; group_header <- make NoLink {}
         });
     };
 }
@@ -2566,6 +2581,10 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
         return
     };
     if (callable_local_head(source, tokens, at, past)) { parse_callable_local(source, tokens, nodes, result, past); return; } else {};
+    if (forwarding_callable_head(source, tokens, at, past)) {
+        parse_callable(source, tokens, nodes, result, past, func_word(source, tokens[at + 1:UInt64]), true, no_node(), false, false);
+        return
+    };
     if (at + 1:UInt64 < past && val_word(source, tokens[at]) && var_word(source, tokens[at + 1:UInt64])) {
         parse_value_place_alias(source, tokens, nodes, result, past);
         return
