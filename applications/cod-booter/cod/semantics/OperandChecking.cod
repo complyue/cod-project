@@ -435,6 +435,8 @@ export data OperandFact {
     action_symbols:UInt64,
     action_function_only:bool,
     forwarding_method:InterfaceRow,
+    pending_forwarding:bool,
+    has_pending_forwarding:bool,
     here_owner:UInt64,
     function_value:StaticFunctionValue,
     owner_chain:UInt64,
@@ -1280,6 +1282,8 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].action_symbols <- no_node();
     facts[at].action_function_only <- false;
     facts[at].forwarding_method <- (no_node()):InterfaceRow;
+    facts[at].pending_forwarding <- false;
+    facts[at].has_pending_forwarding <- false;
     facts[at].range_coordinate <- 0:UInt8;
     facts[at].selector_endpoints <- 0:UInt8;
     facts[at].selector_advance <- 0:UInt8;
@@ -4699,7 +4703,7 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
 
 # A scoped installation borrows the live lexical activation. Cross only
 # scoped handlers and full lexical blocks on the path to the slot.
-func array_slot_scope_contains(nodes:const ExprNodes in N, names:const NameBindings in B,
+func lexical_scope_contains(nodes:const ExprNodes in N, names:const NameBindings in B,
     declared:UInt64, use:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B} {
     if (declared >= used) return false;
@@ -4727,7 +4731,7 @@ func bound_array_slot(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (activation >= used || enclosing_callable(nodes, names, names[operand].scope) != activation)
         return no_node();
     val declared <- names[slot].scope;
-    if (!array_slot_scope_contains(nodes, names, declared, use, used, revision)) return no_node();
+    if (!lexical_scope_contains(nodes, names, declared, use, used, revision)) return no_node();
     if (names[operand].kind == local_binding()) return slot;
     if (names[operand].kind != formal_binding()) return no_node();
     ref formal = make UInt64 { no_node() };
@@ -14516,6 +14520,10 @@ func check_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
 
 func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, inner:UInt64) -> UInt8
     where {const owner N, owner F} {
+    if (facts[inner].pending_forwarding) {
+        facts[at].pending_forwarding <- true;
+        return 0:UInt8
+    };
     val kind <- facts[inner].kind;
     if (array_payload_readiness(facts, inner) == (RawElementPlace:PayloadReadiness)) {
         copy_fact(facts, at, inner);
@@ -20125,6 +20133,21 @@ func prepare_direct_composed_action(rows:const ModuleInterfaces in I, published:
     return prepare_composed_action_actual(rows, published, members, member, actual.method, actual)
 }
 
+# A factory result carries its receiver, so the argument can expose
+# the completed invocation contract without executing that receiver.
+func prepare_composed_action_argument(rows:const ModuleInterfaces in I, published:UInt64,
+    members:ConcreteMembers in M, member:UInt64, readonly:bool,
+    actual:PreparedActionActual in A) -> UInt8 where {const owner I, owner M, owner A} {
+    const ref product = members.products[member];
+    val header <- find_interface(rows, published, product.module, product.first_receiver_method);
+    if (header >= published:InterfaceRow) return unsupported_generic_type();
+    return case rows[header].payload of {
+        ReceiverCallMethod { val niladic <-, val next_method <-, } | next_method == no_node() ->
+            prepare_direct_composed_action(rows, published, members, member, readonly, niladic, actual);
+        _ -> unsupported_generic_type()
+    }
+}
+
 func prepare_stored_action_actual(facts:const OperandFacts in F, operand:UInt64, module:UInt64,
     members:ConcreteMembers in M, actual:PreparedActionActual in A) -> UInt8
     where {const owner F, owner M, owner A} {
@@ -20255,9 +20278,9 @@ func prepare_action_actuals(nodes:const ExprNodes in N, names:const NameBindings
                     prepare_nominal_action_actual(source, local_count, members, module,
                         members.products[member].declaration, method, actuals[count])
                 } else { if (members.products[member].module == module) {
-                    prepare_direct_composed_action(source, local_count, members, member, readonly, true, actuals[count])
+                    prepare_composed_action_argument(source, local_count, members, member, readonly, actuals[count])
                 } else {
-                    prepare_direct_composed_action(defining, published, members, member, readonly, true, actuals[count])
+                    prepare_composed_action_argument(defining, published, members, member, readonly, actuals[count])
                 } }):void
             } else { if (record_loan_operand(facts, operand)) {
                 home <- if (facts[operand].identity_module == 0:UInt64) { module } else { (facts[operand].identity_module) };
@@ -20887,7 +20910,7 @@ func select_action_generic_method(nodes:const ExprNodes in N, names:const NameBi
     selected:const SelectedExports in E, links:const NameWork in L, facts:const OperandFacts in F, rows:const ModuleInterfaces in I,
     source:const ModuleInterfaces in S, published:UInt64, local_count:UInt64,
     defining:const ModuleInterfaces in D, defining_count:UInt64, members:ConcreteMembers in M,
-    module:UInt64, header:UInt64, arguments:UInt64, at:UInt64, used:UInt64, revision:UInt64,
+    module:UInt64, header:UInt64, arguments:UInt64, at:UInt64, used:UInt64, revision:UInt64, context_owner:UInt64,
     actuals:PreparedActionActuals in A, chosen:SelectedActionGenericMethod in R, selected_named:NamedActionDemands in V,
     ref var selected_owners:PreparedGenericOwners in O, object:bool) -> UInt8
     where {const owner N, const owner B, const owner E, const owner L, const owner F, const owner I, const owner S, const owner D,
@@ -20912,7 +20935,6 @@ func select_action_generic_method(nodes:const ExprNodes in N, names:const NameBi
     val past <- no_node();
     val parameters <- no_node();
     val issue <- 0:UInt8;
-    val context_owner <- links[at].forwarding_context_owner;
     ref named = make NamedActionDemands(count, make NamedActionDemand {
         formal <- no_node(); method <- (no_node()):InterfaceRow; owner_site <- no_node()
     });
@@ -21181,7 +21203,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     selected:const SelectedExports in E, facts:OperandFacts in F, interfaces:const ModuleInterfaces in I, contracts:const ModuleInterfaces in C,
     contract_count:UInt64, local_interfaces:const ModuleInterfaces in J, local_count:UInt64,
     members:ConcreteMembers in M, schemas:const AggregateFacts in A, work:GenericCallWork in W, at:UInt64, used:UInt64, revision:UInt64,
-    header:UInt64, published:UInt64, tail:UInt64, supplier:UInt64, object:bool, local:bool) -> UInt8
+    header:UInt64, published:UInt64, tail:UInt64, supplier:UInt64, context_owner:UInt64, object:bool, local:bool) -> UInt8
     where {const owner N, const owner B, const owner L, const owner E, owner F, const owner I, const owner C, const owner J, owner M, const owner A, owner W} {
     if (header >= published || published > interfaces.size) return invalid_operand_tree();
     const ref products = members.products;
@@ -21222,7 +21244,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
         });
         val action_issue <- select_action_generic_method(nodes, names, selected, links, facts, interfaces, local_interfaces,
             published, local_count, contracts, contract_count, members, work.module, header, first_argument, at, used, revision,
-            action_actuals, selected_method, selected_named, selected_owners, object);
+            context_owner, action_actuals, selected_method, selected_named, selected_owners, object);
         if (action_issue != 0:UInt8) return action_issue;
         if ((case interfaces[selected_method.method:InterfaceRow].payload of {
             GenericCallable { val function_form <-, } -> !function_form;
@@ -21470,18 +21492,157 @@ func check_bound_generic_call(nodes:const ExprNodes in N, names:const NameBindin
     selected:const SelectedExports in E, facts:OperandFacts in F, interfaces:const ModuleInterfaces in I, published:UInt64,
     local_interfaces:const ModuleInterfaces in J, local_count:UInt64, members:ConcreteMembers in M, schemas:const AggregateFacts in A,
     work:GenericCallWork in W, at:UInt64, used:UInt64, revision:UInt64,
-    header:UInt64, local_definition:UInt64, tail:UInt64, supplier:UInt64, object:bool) -> UInt8
+    header:UInt64, local_definition:UInt64, tail:UInt64, supplier:UInt64, context_owner:UInt64, object:bool) -> UInt8
     where {const owner N, const owner B, const owner L, const owner E, owner F, const owner I, const owner J, owner M, const owner A, owner W} {
     if (local_definition != no_node()) {
         val recipe <- find_interface(local_interfaces, local_count, work.module, local_definition);
         if (recipe == (no_node():InterfaceRow)) return unsupported_generic_type();
         return check_generic_call(nodes, names, links, selected, facts, local_interfaces, interfaces, published,
             local_interfaces, local_count, members, schemas, work, at, used, revision,
-            recipe:UInt64, local_count, tail, supplier, object, true)
+            recipe:UInt64, local_count, tail, supplier, context_owner, object, true)
     };
     return check_generic_call(nodes, names, links, selected, facts, interfaces, interfaces, published,
         local_interfaces, local_count, members, schemas, work, at, used, revision,
-        header, published, tail, supplier, object, false)
+        header, published, tail, supplier, context_owner, object, false)
+}
+
+# A parent can supply placement before dispatch if each represented
+# candidate for its binary callable operands requires the same owner.
+# Full operand and overload checking still runs at the selected use.
+func shares_binary_action_owner(rows:const ModuleInterfaces in I, header:UInt64, limit:UInt64)
+    -> bool where {const owner I} {
+    val method <- header;
+    val origin <- rows[header:InterfaceRow].defining_module;
+    val next <- no_node();
+    val past <- no_node();
+    val first <- no_node();
+    val second <- no_node();
+    ref left = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
+    };
+    ref right = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
+    };
+    for (unused in 0:UInt64 .. limit) {
+        if (method >= limit || rows[method:InterfaceRow].entry_count >= limit - method) return false;
+        past <- method + 1:UInt64 + rows[method:InterfaceRow].entry_count;
+        first <- generic_receiver_formal(rows, method + 1:UInt64, past);
+        if (first == no_node()) return false;
+        second <- generic_receiver_formal(rows, first + 1:UInt64, past);
+        if (second == no_node() || generic_receiver_formal(rows, second + 1:UInt64, past) != no_node() ||
+            !read_action_recipe(rows, first + 1:UInt64, past, left) ||
+            !read_action_recipe(rows, second + 1:UInt64, past, right) ||
+            left.receiver != right.receiver ||
+            generic_owner_row(rows, method + 1:UInt64, past, left.receiver) == no_node()) return false;
+        case rows[method:InterfaceRow].payload of {
+            GenericCallable { val next_method <-, val constructor_of <-, } -> {
+                if (constructor_of != no_node()) return false;
+                (next <- next_method):void
+            };
+            _ -> { return false }
+        };
+        if (next == no_node()) return true;
+        (method <- (find_interface(rows, limit, origin, next)):UInt64):void
+    };
+    return false
+}
+
+# The pending call has a single consuming argument occurrence. Inspect
+# its names now and perform the call's operand check once its owner is known.
+func defer_forwarding_operand(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    selected:const SelectedExports in E, rows:const ModuleInterfaces in I, views:const SuppliedViews in H,
+    at:UInt64, header:UInt64, limit:UInt64, local_definition:UInt64, tail:UInt64,
+    supplier:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L, const owner E, const owner I, const owner H} {
+    val parent <- links[at].forwarding_parent;
+    if (links[at].forwarding_context_owner != no_node() || parent <= at || parent >= views.size ||
+        header >= limit || local_definition != no_node() || supplier != no_node() ||
+        !all_generic_methods_take_action(rows, header, limit)) return false;
+    if (!(case views[parent] of {
+        BoundGenericCall { val outer <- header, val definition <- local_definition, val trailing <- supplier, } ->
+            outer < limit && definition == no_node() && trailing == no_node();
+        _ -> false
+    })) return false;
+    ref first = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, first) ||
+        first >= at || first == tail || links[first].next != tail || tail >= at || links[tail].next != no_node())
+        return false;
+    val left <- ordinary_argument_value(nodes, used, revision, first);
+    val right <- ordinary_argument_value(nodes, used, revision, tail);
+    return left < at && right < at &&
+        named_action_family(nodes, names, selected, rows, limit, left, used, revision) != (no_node()):InterfaceRow &&
+        named_action_family(nodes, names, selected, rows, limit, right, used, revision) != (no_node()):InterfaceRow
+}
+
+func live_forwarding_owner(nodes:const ExprNodes in N, names:const NameBindings in B,
+    owner_site:UInt64, use:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B} {
+    if (owner_site >= use) return false;
+    if (!owner_parameter(nodes, owner_site))
+        return lexical_scope_contains(nodes, names, names[owner_site].scope, use, used, revision);
+    # Owner parameters are declared on the live callable's signature.
+    val definition <- enclosing_callable(nodes, names, names[use].scope);
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref sites = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    val form <- inspect_callable(nodes, revision, used, definition, callable);
+    if (form != ModuleCallable && form != LexicalCallable) return false;
+    val clause <- callable.signature;
+    for (unused in 0:UInt64 .. used) {
+        if (clause == owner_site) return true;
+        if (clause >= used || inspect_signature(nodes, revision, used, clause, sites) == InvalidSignature ||
+            sites.previous >= clause) return false;
+        (clause <- sites.previous):void
+    };
+    return false
+}
+
+func complete_forwarding_operand(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    selected:const SelectedExports in E, facts:OperandFacts in F, rows:const ModuleInterfaces in I, limit:UInt64,
+    local:const ModuleInterfaces in J, local_count:UInt64, views:const SuppliedViews in H,
+    members:ConcreteMembers in M, schemas:const AggregateFacts in A, work:GenericCallWork in W,
+    at:UInt64, header:UInt64, tail:UInt64, used:UInt64, revision:UInt64, object:bool) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner E, owner F, const owner I, const owner J,
+        const owner H, owner M, const owner A, owner W} {
+    ref first = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, first) ||
+        first >= at || first == tail || links[first].next != tail || tail >= at ||
+        links[tail].next != no_node() || header >= limit || !shares_binary_action_owner(rows, header, limit))
+        return unproved_owner();
+    val left <- ordinary_argument_value(nodes, used, revision, first);
+    val right <- ordinary_argument_value(nodes, used, revision, tail);
+    if (left >= at || right >= at || facts[left].pending_forwarding == facts[right].pending_forwarding)
+        return unproved_owner();
+    val pending <- if (facts[left].pending_forwarding) { left } else { right };
+    val sibling <- if (pending == left) { right } else { left };
+    val call <- ungrouped(nodes, revision, used, pending);
+    val owner_site <- facts[sibling].owner;
+    if (call >= views.size || links[call].forwarding_parent != at || facts[sibling].reception != borrowed_ref() ||
+        !live_forwarding_owner(nodes, names, owner_site, call, used, revision)) return unproved_owner();
+    val diagnostic <- case views[call] of {
+        BoundGenericCall { val inner <- header, val inner_tail <- arguments, } ->
+            check_bound_generic_call(nodes, names, links, selected, facts, rows, limit, local, local_count,
+                members, schemas, work, call, used, revision, inner, no_node(), inner_tail, no_node(), owner_site, object);
+        _ -> invalid_operand_tree()
+    };
+    if (diagnostic != 0:UInt8) return diagnostic;
+    if (facts[call].call_definition < used || links[call].imported_interface < limit:InterfaceRow) {
+        diagnostic <- check_selected_call_promises(nodes, names, links, facts, views, members, rows,
+            limit, local, local_count, work.module, call, used, revision);
+        if (diagnostic != 0:UInt8) return diagnostic
+    };
+    if (!raw_operand_use_is_valid(nodes, links, facts, call, used, revision)) return raw_place_use_required();
+    if (facts[call].kind != generic_member_loan() || facts[call].owner != owner_site) return unproved_owner();
+    val group <- pending;
+    ref next = make UInt64 { no_node() };
+    for (unused in call .. pending) {
+        if (group == call) return 0:UInt8;
+        if (inspect_group(nodes, revision, used, group, next) != ParenthesizedExpression) return invalid_operand_tree();
+        copy_fact(facts, group, call);
+        (group <- next):void
+    };
+    return if (group == call) { 0:UInt8 } else { invalid_operand_tree() }
 }
 
 func prepared_generic_owner(owners:const GenericOwnerMappings in O, first:UInt64, past:UInt64, role:UInt64)
@@ -24708,7 +24869,7 @@ func check_composed_generic_call(source:const SourceBytes in S, nodes:const Expr
     })) return unsupported_generic_type();
     return check_generic_call(nodes, names, links, selected, facts, interfaces, interfaces, published,
         interfaces, 0:UInt64, members, schemas, generic, at, used,
-        revision, header, published, tail, supplier, !source_only, false)
+        revision, header, published, tail, supplier, links[at].forwarding_context_owner, !source_only, false)
 }
 
 func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:NameWork in L,
@@ -25010,6 +25171,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             _ -> {}
         }
     };
+    val forwarding <- 0:UInt8;
     if (at < views.size) {
         case views[at] of {
             BoundGenericCall { val header <-, val local_definition <-, val tail <- arguments, val supplier <-, } -> {
@@ -25017,8 +25179,20 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     return check_composed_generic_call(source, nodes, names, links, selected, facts, owners, views, cases,
                         interfaces, published, members, schemas, generic, call_targets, report, at, used, revision,
                         header, local_definition, tail, supplier, source_only, mixed_aggregate_loan);
+                if (defer_forwarding_operand(nodes, names, links, selected, interfaces, views, at, header, published,
+                    local_definition, tail, supplier, used, revision)) {
+                    facts[at].pending_forwarding <- true;
+                    (facts[links[at].forwarding_parent].has_pending_forwarding <- true):void;
+                    return 0:UInt8
+                };
+                if (facts[at].has_pending_forwarding) {
+                    forwarding <- complete_forwarding_operand(nodes, names, links, selected, facts, interfaces, published,
+                        local_interfaces, local_count, views, members, schemas, generic, at, header, tail, used, revision, !source_only);
+                    if (forwarding != 0:UInt8) return forwarding
+                };
                 return check_bound_generic_call(nodes, names, links, selected, facts, interfaces, published, local_interfaces,
-                    local_count, members, schemas, generic, at, used, revision, header, local_definition, tail, supplier, !source_only)
+                    local_count, members, schemas, generic, at, used, revision, header, local_definition, tail, supplier,
+                    links[at].forwarding_context_owner, !source_only)
             };
             _ -> {}
         }
@@ -26728,12 +26902,13 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                         generic, call_targets, report, demand.size != 0:UInt64,
                         at < demand.size && demand[at].mixed_aggregate_loan,
                         if (at < demand.size) { demand[at].callee } else { no_node() }, at, used, revision, sealed_scope);
-                    if (diagnostic == 0:UInt8 && (facts[at].call_definition < used ||
+                    if (diagnostic == 0:UInt8 && !facts[at].pending_forwarding && (facts[at].call_definition < used ||
                         links[at].imported_interface < published:InterfaceRow)) {
                         (diagnostic <- check_selected_call_promises(nodes, names, links, facts, views, members, interfaces,
                             published, local_interfaces, local_count, generic.module, at, used, revision)):void
                     };
-                    if (diagnostic == 0:UInt8 && !raw_operand_use_is_valid(nodes, links, facts, at, used, revision)) {
+                    if (diagnostic == 0:UInt8 && !facts[at].pending_forwarding &&
+                        !raw_operand_use_is_valid(nodes, links, facts, at, used, revision)) {
                         (diagnostic <- raw_place_use_required()):void
                     };
                     if (diagnostic != 0:UInt8) {
@@ -27693,6 +27868,8 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].action_symbols <- no_node();
         facts[at].action_function_only <- false;
         facts[at].forwarding_method <- (no_node()):InterfaceRow;
+        facts[at].pending_forwarding <- false;
+        facts[at].has_pending_forwarding <- false;
         facts[at].generic_operand <- (NoGenericOperand:GenericOperand);
         facts[at].may_use_incoming_policy <- true;
         facts[at].generic_array_read <- NoArrayRead;

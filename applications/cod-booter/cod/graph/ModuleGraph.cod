@@ -4496,7 +4496,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             receiver_parameter <- no_node(); receiver_failure <- no_node();
             nominal_action_local <- false; nominal_action_procedure <- false; nominal_action_header <- (no_node()):InterfaceRow;
             nominal_action_entry <- no_node(); generic_action_method <- no_node();
-            forwarding_context_owner <- no_node(); action_incoming <- no_node();
+            forwarding_context_owner <- no_node(); forwarding_parent <- no_node(); action_incoming <- no_node();
             nominal_action_input <- no_node(); nominal_action_result <- no_node(); nominal_action_failure <- no_node();
             value_place_target <- no_node(); selects_value_place <- false; has_return_operand <- false;
             first_promise <- no_node(); next_promise <- no_node(); recipe_callee <- false;
@@ -4543,7 +4543,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             arithmetic_left_kind <- 0:UInt8; arithmetic_right_kind <- 0:UInt8; arithmetic_argument_kind <- 0:UInt8;
             generic_operand <- NoGenericOperand; may_use_incoming_policy <- true; generic_array_read <- NoArrayRead;
             allocation_owner <- no_node(); product_constructor <- no_node(); constructor_field <- no_node(); action_field <- no_node(); action_declaration <- no_node(); action_input <- no_node(); action_throwing <- no_node(); action_symbols <- no_node(); action_function_only <- false;
-            forwarding_method <- (no_node()):InterfaceRow; here_owner <- no_node();
+            forwarding_method <- (no_node()):InterfaceRow; pending_forwarding <- false; has_pending_forwarding <- false; here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0:UInt8; lexical_record_view <- false; lexical_record_argument <- false;
             operation_checks <- 0:UInt64; function_value <- make NoStaticFunctionValue {};
