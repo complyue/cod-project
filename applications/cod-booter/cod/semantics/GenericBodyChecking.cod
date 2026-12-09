@@ -15,7 +15,7 @@ using "./NameResolution.cod" { static_text_owner, action_signature_type };
 using "./NativeDeclarations.cod" { completed_array_index, ArrayIndexDomain };
 using "./../graph/ModuleExportStorage.cod" InterfacePayload { RecipeBodyStaticArray, RecipeStaticArrayInteger, RecipeStaticArrayDecimal, RecipeStaticArrayScalar, RecipeStaticArrayText };
 using "./NameResolution.cod" abstract_type_binding;
-using "./NameResolution.cod" { NameWork, builtin_u8, builtin_u32, builtin_u64, builtin_bool, builtin_string, numeric_brand_type, builtin_void, builtin_f32, builtin_f64, record_type, source_call_scalar, callable_binding };
+using "./NameResolution.cod" { NameWork, builtin_u8, builtin_u32, builtin_u64, builtin_bool, builtin_string, numeric_brand_type, builtin_void, builtin_f32, builtin_f64, record_type, source_call_scalar, native_scalar, callable_binding };
 using "./../syntax/ParserStorage.cod" { no_node, ArithmeticOperation, ComparisonRelation, ComparisonRelation { Equal, Unequal }, FormalMode, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
 using "./GenericTypes.cod" {
     Products, Product, ArrayMembers, TypeKeys, TypeKey, MemberFields, MemberField, TypeCategory, store_type_key,
@@ -1732,6 +1732,12 @@ func body_constructor_role(rows:const ModuleInterfaces in I, row:UInt64) -> UInt
     }
 }
 
+func body_constructor_scalar(input:const BodyValue in V) -> bool where {const owner V} {
+    return (input.mode == ValueFormal || input.mode == ExplicitValueFormal) && input.role == no_node() &&
+        ((input.category == ScalarType && native_scalar(input.type_kind)) ||
+         (input.category == BitsNominal && (input.type_kind == enum_type() || input.type_kind == numeric_brand_type())))
+}
+
 func match_body_constructor(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
     scope:const BodyCursor in S, actuals:const BodyValues in A, role:UInt64, wanted_role:UInt64,
     formal:BoundBodyAction in F, types:TypeKeys in T) -> bool
@@ -1739,14 +1745,27 @@ func match_body_constructor(rows:const ModuleInterfaces in I, members:const Conc
     ref actual = make BoundBodyAction {
         first <- scope.first; past <- scope.past; arguments <- scope.argument_first; arity <- scope.arity; term <- no_node()
     };
+    ref operand_type = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
     val position <- 0:UInt64;
     for (row in formal.first .. formal.past) {
         case rows[row:InterfaceRow].payload of {
-            RecipeFormal -> {
-                if (position >= actuals.size || actuals[position].role != role) return false;
+            RecipeFormal { val mode <-, val owner_role <-, val raw_target <-, } -> {
+                if (position >= actuals.size) return false;
                 formal.term <- row + 1:UInt64;
-                actual.term <- actuals[position].identity;
-                if (!bind_body_constructor_formal(rows, members, formal, actual, types, wanted_role, role)) return false;
+                if (actuals[position].type_kind == action_signature_type()) {
+                    actual.term <- actuals[position].identity;
+                    if (actuals[position].role != role ||
+                        !bind_body_constructor_formal(rows, members, formal, actual, types, wanted_role, role)) return false
+                } else {
+                    if (raw_target || owner_role != no_node() || (mode != ValueFormal && mode != ExplicitValueFormal) ||
+                        !body_constructor_scalar(actuals[position])) return false;
+                    store_type_key(operand_type, actuals[position].category, actuals[position].type_kind,
+                        canonical_element_mode(actuals[position].element_mode), actuals[position].module, actuals[position].identity);
+                    if (match_promise_term(rows, formal.first, formal.past, formal.term, members,
+                        operand_type, types, true, false, 0:UInt64) != formal.term + 1:UInt64) return false
+                };
                 (position <- position + 1:UInt64):void
             };
             RecipeUpperBound -> { return false };
@@ -1845,8 +1864,9 @@ func finish_body_product_constructor(rows:const ModuleInterfaces in I, members:c
     ref actuals = make BodyValues(count, values[output]);
     for (position in 0:UInt64 .. count) {
         if (!read_body_operand(rows, members.products, members.fields, values, cursor, false, false, actuals[position]) ||
-            actuals[position].type_kind != action_signature_type() || actuals[position].slot >= cursor.formals ||
-            actuals[position].field != no_node()) return false
+            actuals[position].slot >= cursor.formals || actuals[position].field != no_node() ||
+            (actuals[position].type_kind != action_signature_type() && !body_constructor_scalar(actuals[position])))
+            return false
     };
     ref selected = make UInt64 { no_node() };
     ref types = make TypeKeys(0:UInt64, make TypeKey {
@@ -1892,6 +1912,7 @@ func finish_body_product_constructor(rows:const ModuleInterfaces in I, members:c
         raw_target <- (NotRaw:RawBodyTarget); layout_owner <- false; placement_owner <- false
     };
     val field <- no_node();
+    val transfer <- false;
     for (write in 0:UInt64 .. used) {
         field <- writes[write].field;
         destination.readonly <- false;
@@ -1899,7 +1920,8 @@ func finish_body_product_constructor(rows:const ModuleInterfaces in I, members:c
         if (!project_body_field(members.fields[field], false, destination)) return false;
         destination.slot <- output;
         destination.field <- field;
-        if (!record_generic_store(members.fields, destination, actuals[writes[write].parameter], false, operations, cursor))
+        transfer <- destination.type_kind != action_signature_type();
+        if (!record_generic_store(members.fields, destination, actuals[writes[write].parameter], transfer, operations, cursor))
             return false
     };
     store_body_result_place(values[output], ReferenceFormal, role, controller, false, output, no_node());

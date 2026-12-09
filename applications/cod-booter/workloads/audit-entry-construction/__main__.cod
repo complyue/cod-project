@@ -1,4 +1,4 @@
-using "./audit_entry.cod" AuditEntry;
+using "./audit_entry.cod" { AuditEntry, retain_audit_entry as record_entry };
 using "./shipping_types.cod" { Quote, BookingOutcome, ReportId, ArchiveShelf };
 using symbol "std:io" @print;
 
@@ -27,11 +27,16 @@ proc read_desk(width:UInt64) -> void {
     const ref inferred_filing = make AuditEntry(171080:ReportId, 17:ArchiveShelf) in desk;
     const ref explicit_booking = make AuditEntry[Quote, BookingOutcome](80:Quote, 1080:BookingOutcome) in desk;
     const ref explicit_filing = make AuditEntry[ReportId, ArchiveShelf](171080:ReportId, 17:ArchiveShelf) in desk;
+    ref desk_sequence = make UInt64 in desk { 1:UInt64 };
+    const ref recorded_booking = record_entry(80:Quote, 1080:BookingOutcome, desk_sequence);
+    const ref recorded_filing = record_entry(171080:ReportId, 17:ArchiveShelf, desk_sequence);
     ref notes = make WorkingNotes(8192:UInt64, 0:UInt8) in desk;
     read_booking(inferred_booking);
     read_filing(inferred_filing);
     read_booking(explicit_booking);
-    read_filing(explicit_filing)
+    read_filing(explicit_filing);
+    read_booking(recorded_booking);
+    read_filing(recorded_filing)
 }
 
 read_desk(32:UInt64);
