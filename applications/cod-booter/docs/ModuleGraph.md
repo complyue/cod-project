@@ -464,6 +464,8 @@ The checked booter publishes from a writable named-region holder at a fixed sync
 
 A required region root can also select an owner-qualified product with no type parameters and ordinary scalar fields. For `data SavedReport[owner O]`, the checked booter reads the completed member layout. The image records the defining name, field types and offsets for its graph width. A separately compiled reader at the same defining source path reads report 171080 at both widths. A different product with the same layout is rejected during open.
 
+With `--project-git-url` and `--project-stable-branch`, the command can use package-qualified names for a saved scalar record whose reachable nominal types are all defined in its entry source. The descriptor encodes the two package components and the entry’s path relative to the selected project root. A reader compiled in another checkout with the same pair reads the record. Changing either component makes open reject the image. [Same-branch direct tags](https://github.com/e-wrks/cod-lang/blob/v0.3.0/spec/Regions.md#same-branch-direct-tags-in-the-booter)
+
 #### Saving catalog rows with branded fields
 
 A reachable catalog record can store fields with numeric or opaque brands. The shared image descriptor records each brand’s defining module and declaration name, its brand kind and builtin backing type. The checked profile uses the existing unsigned branded-field layouts. The field keeps its own offset in the selected owner's layout. On reopening, a linked record still exposes its original field type to ordinary overload selection. A renamed import preserves the defining identities, and an unrelated declaration leaves the descriptor unchanged.

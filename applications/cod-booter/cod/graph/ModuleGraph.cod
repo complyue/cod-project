@@ -1,3 +1,7 @@
+using "./../semantics/NameResolution.cod" { brand_type, builtin_u64 };
+using "./ModuleExportStorage.cod" InterfaceCallableKind { CheckedFunction };
+using "./ModuleExportStorage.cod" { RecipeResultMode { ValueRecipe }, InterfacePayload { ReceiverCallMethod, RecipeReceiver, RecipeResult, RecipeNominal, RecipeBuiltin } };
+using "./../object/NativeCommands.cod" declare_function;
 using "./ConstructorDiagnostics.cod" report_constructor_alternatives;
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedGenericConstruction };
 using "./ModuleExportStorage.cod" { write_payload_row, recipe_entry, InterfacePayload { GenericProduct, RecipeApplication } };
@@ -241,7 +245,8 @@ using "./../object/NativeCommands.cod" {
     DbmrSchemaIds, dbmr_schema,
     NativeLiteralRange, NativeLiteralRanges, text_literal, array_literal_text, exception_name, has_native_adapter_name, include_host_launch_path,
 };
-using "./../StringTable.cod" { StringTable, StringSpan, intern_string, string_span, no_string };
+using "./../StringTable.cod" { StringTable, StringId, StringSpan, intern_string, string_span, no_string };
+using "./../SourceAccess.cod" same_bytes;
 using "./ModuleIndex.cod" {
     VisitId, VisitSlot, visit_at, VisitFailure, ModuleIndex, KeyLookup, no_visit, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
     mark_checked,
@@ -743,12 +748,22 @@ func has_text_spelling(opcode:UInt8) -> bool {
     return opcode == text_literal() || opcode == array_literal_text()
 }
 
+func stable_action_literal(selection_keys:const NativeLiteralRanges in K,
+    command:const NativeCommand in C, function_base:UInt64) -> UInt64 where {const owner K, const owner C} {
+    if (command.opcode != declare_function() || command.d != 2:UInt64 || command.a < function_base) return no_node();
+    val local <- command.a - function_base;
+    return if (local < selection_keys.size && selection_keys[local].first < selection_keys[local].past) {
+        local
+    } else { no_node() }
+}
+
 func measure_unit_material(commands:const NativeCommands in F, command_count:UInt64, staged_count:UInt64,
     keys:const SourceBytes in G, visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     interfaces:const ModuleInterfaces in G, prefix:UInt64, spelling_used:UInt64,
     staged:const ModuleInterfaces in F, local_count:UInt64, key_first:UInt64, key_past:UInt64,
-    plans:ExceptionNamePlans in M, size:PublicationSize in M) -> bool
-    where {const owner F, const owner G, owner M} {
+    plans:ExceptionNamePlans in M, size:PublicationSize in M,
+    selection_keys:const NativeLiteralRanges in K, function_base:UInt64) -> bool
+    where {const owner F, const owner G, owner M, const owner K} {
     if (command_count > staged_count || staged_count > commands.size) return false;
     val limit <- size.source_bytes;
     val literals <- 0:UInt64;
@@ -758,6 +773,9 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
     for (i in 0:UInt64 .. command_count) {
         launch_paths <- include_host_launch_path(launch_paths, commands[i].opcode, commands[i].b);
         literals <- literals + dbmr_literal_count(commands[i].opcode, commands[i].a);
+        if (selection_keys.size != 0:UInt64 && stable_action_literal(selection_keys, commands[i], function_base) != no_node()) {
+            (literals <- literals + 1:UInt64):void
+        };
         if (has_text_spelling(commands[i].opcode)) {
             if (commands[i].b >= commands[i].c || commands[i].c > limit ||
                 commands[i].c - commands[i].b < 2:UInt64) return false;
@@ -805,6 +823,150 @@ proc retain_spelling(strings:StringTable in G, source:const SourceBytes in S,
     first:UInt64, past:UInt64, span:StringSpan in R) -> bool where {owner G, const owner S, owner R} {
     val id <- intern_string(strings, source, first, past);
     return id != no_string() && string_span(strings, id, span)
+}
+
+# Encode each component separately so neither input can absorb a separator
+# or another component's bytes.
+func copy_identity_part(source:const SourceBytes in S, first:UInt64, past:UInt64,
+    destination:SourceBytes in D, start:UInt64) -> UInt64 where {const owner S, owner D} {
+    val length <- past - first;
+    for (byte in 0:UInt64 .. 8:UInt64) {
+        destination[start + byte] <- (length % 256:UInt64):UInt8;
+        (length <- length / 256:UInt64):void
+    };
+    return copy_span(source, first, past, destination, start + 8:UInt64)
+}
+
+proc retain_project_definition(strings:StringTable in G, project_first:UInt64, project_past:UInt64,
+    repository_first:UInt64, repository_past:UInt64, branch_first:UInt64, branch_past:UInt64,
+    key_first:UInt64, key_past:UInt64) -> StringId where {owner G} {
+    const ref bytes = strings.bytes;
+    val prefix <- project_past - project_first;
+    if (prefix == 0:UInt64 || prefix >= key_past - key_first ||
+        !same_bytes(bytes, key_first, key_first + prefix, bytes, project_first, project_past))
+        return no_string();
+    val relative <- key_first + prefix;
+    if (prefix != 1:UInt64) {
+        if (bytes[relative] != 47:UInt8) return no_string();
+        (relative <- relative + 1:UInt64):void
+    };
+    if (relative >= key_past) return no_string();
+    val length <- add_span(24:UInt64, repository_first, repository_past, no_node());
+    length <- add_span(length, branch_first, branch_past, no_node());
+    length <- add_span(length, relative, key_past, no_node());
+    if (length == no_node()) return no_string();
+    ref identity = make SourceBytes(length, 0:UInt8);
+    val written <- copy_identity_part(bytes, repository_first, repository_past, identity, 0:UInt64);
+    written <- copy_identity_part(bytes, branch_first, branch_past, identity, written);
+    written <- copy_identity_part(bytes, relative, key_past, identity, written);
+    return intern_string(strings, identity, 0:UInt64, written)
+}
+
+func local_nominal_term(rows:const ModuleInterfaces in I, term:UInt64, module:UInt64, past:UInt64) -> UInt64
+    where {const owner I} {
+    if (term >= past) return no_node();
+    return case rows[term:InterfaceRow].payload of {
+        RecipeNominal { val defining_module <-, val declaration <-, val mode <-, }
+            | defining_module == module && mode == 0:UInt8 -> declaration;
+        _ -> no_node()
+    }
+}
+
+# A completed direct niladic declaration has no substituted input terms.
+# Keep a declaration local until every part of its checked selection has
+# a canonical spelling. Other reached action entries still use local tags.
+proc retain_local_action_selection(strings:StringTable in G, source:const SourceBytes in S,
+    rows:const ModuleInterfaces in I, used:UInt64, method:UInt64, module:UInt64,
+    project_identity_first:UInt64, project_identity_past:UInt64, span:StringSpan in P) -> bool
+    where {owner G, const owner S, const owner I, owner P} {
+    val entries <- rows[method:InterfaceRow].entry_count;
+    if (!(case rows[method:InterfaceRow].payload of {
+        ReceiverCallMethod { val parameters <-, val readonly <-, val niladic <-, val body_terms <-, val effects <-, } ->
+            parameters == 0:UInt64 && readonly && niladic && body_terms == 0:UInt64 && effects == 0:UInt64;
+        _ -> false
+    }) || entries >= used - method) return true;
+    val past <- method + 1:UInt64 + entries;
+    val receiver <- no_node();
+    val result <- no_node();
+    for (term in method + 1:UInt64 .. past) {
+        case rows[term:InterfaceRow].payload of {
+            RecipeReceiver -> {
+                (receiver <- local_nominal_term(rows, term + 1:UInt64, module, past)):void
+            };
+            RecipeResult { val mode <-, val owner_role <-, val readonly <-, }
+                | mode == ValueRecipe && owner_role == no_node() && !readonly -> {
+                (result <- term + 1:UInt64):void
+            };
+            _ -> {}
+        }
+    };
+    if (receiver == no_node() || result >= past) return true;
+    val receiver_row <- find_interface(rows, used, module, receiver);
+    if (receiver_row == (no_node()):InterfaceRow) return true;
+    val result_declaration <- local_nominal_term(rows, result, module, past);
+    val result_first <- 0:UInt64;
+    val result_past <- 0:UInt64;
+    val result_mode <- 0:UInt8;
+    if (result_declaration == no_node()) {
+        if (!(case rows[result:InterfaceRow].payload of {
+            RecipeBuiltin { val kind <-, val mode <-, } -> kind == builtin_u64() && mode == 0:UInt8;
+            _ -> false
+        })) return true;
+        (result_mode <- 1:UInt8):void
+    } else {
+        val result_row <- find_interface(rows, used, module, result_declaration);
+        if (result_row == (no_node()):InterfaceRow || !brand_type(rows[result_row].interface_kind)) return true;
+        result_first <- rows[result_row].name_first;
+        (result_past <- rows[result_row].name_past):void
+    };
+    val receiver_first <- rows[receiver_row].name_first;
+    val receiver_past <- rows[receiver_row].name_past;
+    if (receiver_first >= receiver_past || receiver_past > source.size ||
+        (result_mode == 0:UInt8 && (result_first >= result_past || result_past > source.size))) return false;
+    val bytes <- add_span(19:UInt64, project_identity_first, project_identity_past, strings.used);
+    bytes <- add_span(bytes, receiver_first, receiver_past, source.size);
+    bytes <- add_span(bytes, result_first, result_past, source.size);
+    if (bytes == no_node()) return false;
+    ref key = make SourceBytes(bytes, 0:UInt8);
+    val written <- copy_span(strings.bytes, project_identity_first, project_identity_past, key, 0:UInt64);
+    key[written] <- 1:UInt8; # Ordinary readonly authored niladic receiver.
+    key[written + 1:UInt64] <- if (rows[method:InterfaceRow].callable_kind == CheckedFunction) { 1:UInt8 } else { 2:UInt8 };
+    key[written + 2:UInt64] <- result_mode;
+    written <- copy_identity_part(source, receiver_first, receiver_past, key, written + 3:UInt64);
+    written <- copy_identity_part(source, result_first, result_past, key, written);
+    return retain_spelling(strings, key, 0:UInt64, written, span)
+}
+
+proc prepare_local_action_selections(strings:StringTable in G, source:const SourceBytes in S,
+    rows:const ModuleInterfaces in I, used:UInt64, module:UInt64, function_base:UInt64,
+    project_identity_first:UInt64, project_identity_past:UInt64, selections:NativeLiteralRanges in K) -> bool
+    where {owner G, const owner S, const owner I, owner K} {
+    if (selections.size == 0:UInt64) return true;
+    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    val entry <- no_node();
+    for (method in 0:UInt64 .. used) {
+        entry <- rows[method:InterfaceRow].native_function;
+        if (rows[method:InterfaceRow].interface_kind == receiver_call_interface() && entry >= function_base &&
+            entry - function_base < selections.size) {
+            span.first <- 0:UInt64;
+            span.past <- 0:UInt64;
+            if (!retain_local_action_selection(strings, source, rows, used, method, module,
+                project_identity_first, project_identity_past, span)) return false;
+            selections[entry - function_base].first <- span.first;
+            (selections[entry - function_base].past <- span.past):void
+        }
+    };
+    return true
+}
+
+func local_dbmr_recipe(staged:const NativeCommands in C, first:UInt64, module:UInt64) -> bool
+    where {const owner C} {
+    val count <- staged[first].c;
+    if (count >= staged.size - first) return false;
+    for (row in first + 1:UInt64 .. first + 1:UInt64 + count) {
+        if (staged[row].opcode == dbmr_definition() && staged[row].a != module) return false
+    };
+    return true
 }
 
 proc retain_exception_name(strings:StringTable in G, source:const SourceBytes in S,
@@ -1029,9 +1191,16 @@ func publish_interface_spelling(interfaces:const ModuleInterfaces in G, prefix:U
 proc publish_dbmr_literals(commands:NativeCommands in G, command_index:UInt64, interfaces:const ModuleInterfaces in G,
     interface_past:UInt64, visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     module:UInt64, key_first:UInt64, key_past:UInt64, literals:NativeLiteralRanges in G,
-    first:UInt64, at:UInt64) -> bool where {owner G} {
+    first:UInt64, at:UInt64, tagged:bool, project_identity_first:UInt64, project_identity_past:UInt64)
+    -> bool where {owner G} {
     val index <- at - first + 1:UInt64;
     if (commands[command_index].opcode == dbmr_definition()) {
+        if (tagged) {
+            literals[at].first <- project_identity_first;
+            literals[at].past <- project_identity_past;
+            commands[command_index].a <- index;
+            return true
+        };
         ref definition = make CanonicalKeyRange { first <- key_first; past <- key_past };
         if (commands[command_index].a != module && !published_module_key(visits, visit_count, key_used, commands[command_index].a, definition))
             return false;
@@ -1076,23 +1245,40 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
     commands:NativeCommands in G, literals:NativeLiteralRanges in G, interfaces:const ModuleInterfaces in G,
     interface_past:UInt64, visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     module:UInt64, key_first:UInt64, key_past:UInt64,
-    count:UInt64, staged_count:UInt64, command_first:UInt64, literal_first:UInt64)
-    -> bool where {const owner S, const owner F, const owner M, owner G} {
+    count:UInt64, staged_count:UInt64, command_first:UInt64, literal_first:UInt64,
+    project_identity_first:UInt64, project_identity_past:UInt64,
+    selection_keys:const NativeLiteralRanges in K, function_base:UInt64)
+    -> bool where {const owner S, const owner F, const owner M, owner G, const owner K} {
     ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     val name_index <- 0:UInt64;
     val literal_index <- literal_first;
     val header <- no_node();
     val schema_literals <- 0:UInt64;
+    val tagged <- false;
+    val selection <- no_node();
     for (i in 0:UInt64 .. count) {
         commands[command_first + i] <- staged[i];
         if (staged[i].opcode == concrete_type_word() &&
             !publish_concrete_type_word(commands, command_first + i, interfaces, interface_past, module)) return false;
-        # The root row is publication metadata. LLVM receives the schema ID in a.
-        if (staged[i].opcode == dbmr_schema()) { (commands[command_first + i].d <- 0:UInt64):void };
+        # The staged root row is publication metadata. An entry-local
+        # recipe can name the command's defining package directly.
+        if (staged[i].opcode == dbmr_schema()) {
+            tagged <- project_identity_first < project_identity_past && local_dbmr_recipe(staged, i, module);
+            (commands[command_first + i].d <- if (tagged) { 1:UInt64 } else { 0:UInt64 }):void
+        };
+        selection <- if (selection_keys.size != 0:UInt64) {
+            stable_action_literal(selection_keys, staged[i], function_base)
+        } else { no_node() };
         schema_literals <- dbmr_literal_count(staged[i].opcode, staged[i].a);
-        if (schema_literals != 0:UInt64) {
+        if (selection != no_node()) {
+            literals[literal_index].first <- selection_keys[selection].first;
+            literals[literal_index].past <- selection_keys[selection].past;
+            literal_index <- literal_index + 1:UInt64;
+            (commands[command_first + i].d <- literal_index - literal_first + 2:UInt64):void
+        } else { if (schema_literals != 0:UInt64) {
             if (!publish_dbmr_literals(commands, command_first + i, interfaces, interface_past,
-                visits, visit_count, key_used, module, key_first, key_past, literals, literal_first, literal_index)) return false;
+                visits, visit_count, key_used, module, key_first, key_past, literals, literal_first, literal_index,
+                tagged, project_identity_first, project_identity_past)) return false;
             (literal_index <- literal_index + schema_literals):void
         } else { if (has_text_spelling(staged[i].opcode)) {
             if (!retain_spelling(strings, source, staged[i].b, staged[i].c, span)) return false;
@@ -1122,7 +1308,7 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
                     (commands[command_first + i].a <- literal_index - literal_first):void
                 }
             }
-        } };
+        } } };
     };
     for (i in count .. staged_count) {
         commands[command_first + i] <- staged[i];
@@ -4178,7 +4364,8 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
                    generic_arguments:const TypeKeys in F, generic:const GenericObjectCounts in F,
                    strings:StringTable in G, index:ModuleIndex in G,
                    published:ModulePublications in G, objects:ObjectPublications in G,
-                   id:VisitId, const val key_first:UInt64, const val key_past:UInt64)
+                   id:VisitId, const val key_first:UInt64, const val key_past:UInt64,
+                   const val project_identity_first:UInt64, const val project_identity_past:UInt64)
     -> CompilerStatus where {const owner S, const owner R, const owner F, owner G} {
     const val module <- progress[0:UInt64].identity;
     const val export_count <- progress[0:UInt64].count;
@@ -4188,12 +4375,16 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     const val command_count <- progress[0:UInt64].command_count;
     val staged_count <- command_count;
     if (generic.count != 0:UInt64) { (staged_count <- generic_units[generic.count - 1:UInt64].command_past):void };
+    const val qualify_local <- project_identity_first < project_identity_past;
+    const val function_base <- progress[0:UInt64].function_base;
+    const ref selection_keys = make NativeLiteralRanges(
+        if (qualify_local) { (progress[0:UInt64].functions) } else { 0:UInt64 },
+        make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64 });
     const val interface_first <- published.interface_used;
     const ref visit_rows = index.visits;
     const val visit_count <- index.visits.length;
     const ref previous_interfaces = published.interfaces;
     const val graph_used <- strings.used;
-    const ref graph_bytes = strings.bytes;
     const ref table = strings;
     const ref mapping = index;
     ref exception_plans = make ExceptionNamePlans(progress[0:UInt64].exception_names, make ExceptionNamePlan {
@@ -4203,11 +4394,13 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         source_bytes <- 0:UInt64; literals <- 0:UInt64; host_launch_paths <- objects.host_launch_paths;
     });
     val measured <- with_source(opened) (source, lines) => {
-        if (!check_publication(source, staged, staged_names, graph_used, staged_interfaces,
+        if (!prepare_local_action_selections(table, source, staged_interfaces, interface_count, module, function_base,
+                project_identity_first, project_identity_past, selection_keys) ||
+            !check_publication(source, staged, staged_names, graph_used, staged_interfaces,
                                  module, named_count, interface_count, sizes[0:UInt64]) ||
-            !measure_unit_material(staged_commands, command_count, staged_count, graph_bytes, mapping.visits, visit_count, graph_used,
+            !measure_unit_material(staged_commands, command_count, staged_count, table.bytes, mapping.visits, visit_count, graph_used,
                 previous_interfaces, interface_first, graph_used, staged_interfaces, interface_count,
-                key_first, key_past, exception_plans, sizes[0:UInt64]))
+                key_first, key_past, exception_plans, sizes[0:UInt64], selection_keys, function_base))
             { continue ScratchFailed; };
         continue Complete;
     };
@@ -4284,7 +4477,8 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
             named_count, interface_count, export_first, interface_first, key_first, key_past)) { continue ScratchFailed };
         if (!publish_unit_material(table, source, staged_commands, exception_plans, commands, literals,
             interfaces, interface_past, mapping.visits, visit_count, graph_used, module, key_first, key_past,
-            command_count, staged_count, command_first, literal_first)) { continue ScratchFailed };
+            command_count, staged_count, command_first, literal_first,
+            project_identity_first, project_identity_past, selection_keys, function_base)) { continue ScratchFailed };
         continue Complete
     };
     if (retained != Complete) return retained;
@@ -4784,9 +4978,17 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             return ScratchFailed;
         if (runtime_module && !stage_runtime_exports(strings, progress, staged, export_names, staged_interfaces))
             return ScratchFailed;
+        ref project_identity = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+        if (id == 0:VisitId && packages.repository_first < packages.repository_past &&
+            progress[0:UInt64].command_count != 0:UInt64) {
+            val identity <- retain_project_definition(strings, packages.project_first, packages.project_past,
+                packages.repository_first, packages.repository_past, packages.stable_branch_first,
+                packages.stable_branch_past, key_first, key_past);
+            if (!string_span(strings, identity, project_identity)) return ScratchFailed
+        };
         return publish_visit(opened, progress, staged, export_names, staged_defaults, staged_interfaces,
             staged_commands, generic_bodies, generic_units, generic_operations, generic_arguments, generic_counts,
-            strings, index, published, objects, id, key_first, key_past)
+            strings, index, published, objects, id, key_first, key_past, project_identity.first, project_identity.past)
     } catch (error:const OutOfMemoryError) {
         if (!allocating) { throw; };
         report_scratch_error(diagnostic, 3:UInt32);
