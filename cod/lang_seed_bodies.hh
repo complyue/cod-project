@@ -2503,10 +2503,16 @@ class BodyExtraction {
            arithmetic_operation_name(method.operation)) && method.here.empty();
     }
 
+    static bool borrowed_bits_product(const CheckedProgram &program, const ResultContract &result) {
+      return result.mode == ResultMode::borrowed_ref && result.type &&
+          result.type->kind == Type::product && program.bits_payload(*result.type);
+    }
+
     static bool regional_place_result(const CheckedProgram &program, const CheckedMethod &method) {
       const auto &result = method.result;
       if (!result.type || !result.borrowed()) return false;
-      if (result.mode == ResultMode::borrowed_ref && reference_aggregate(program, *result.type)) return true;
+      if (result.mode == ResultMode::borrowed_ref &&
+          (reference_aggregate(program, *result.type) || borrowed_bits_product(program, result))) return true;
       return program.bits_payload(*result.type) &&
           (method.operation == "[]" ||
            (result.nullable() && scalar_type(*result.type)) ||
@@ -4902,6 +4908,12 @@ class BodyExtraction {
           target.result.type && target.result.type->kind == Type::array;
       const bool static_array_result = array_result && owner == static_literal_owner && target.result.read_only;
       const auto placement = facts.owner_placement(owner);
+      if (result_owner && borrowed_bits_product(program, target.result) && ordinary_loan_callable(target)) {
+        if (!role.read_only && !facts.allocator_for(owner))
+          fail(at, "const owner cannot supply an allocating result owner");
+        if (placement == OwnerPlacement::lexical)
+          loans.placements.emplace(input_owner(loan.role), *placement);
+      }
       const bool lexical_array_result = array_result && placement == OwnerPlacement::lexical &&
           intrinsic_scalar_array(program, *target.result.type);
       const bool placed_region_result = result_owner && regional_place_result(program, target) &&

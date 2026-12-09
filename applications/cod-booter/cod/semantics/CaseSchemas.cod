@@ -986,7 +986,8 @@ func remember_array_field_record_formal(nodes:const ExprNodes in N, names:const 
     aggregate:const AggregateFacts in A, views:const SuppliedViews in V, work:const NameWork in W, facts:ConstructorCaseFacts in F, formal:UInt64, definition:UInt64,
     owner_site:UInt64, readonly:bool, type:const DeclaredType in T, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, const owner E, const owner I, const owner A, const owner V, const owner W, owner F, const owner T} {
-    if (type.kind != record_type() || owner_constraint_syntax(nodes, owner_site) == NotOwnerConstraint) return false;
+    val access <- owner_constraint_syntax(nodes, owner_site);
+    if (type.kind != record_type() || access == NotOwnerConstraint) return false;
     val shape <- if (type.defining_module == 0:UInt64) {
         local_reference_field_record(nodes, names, selected, interfaces, published, aggregate, views, work,
             type.identity, false, false, used, revision)
@@ -1001,12 +1002,13 @@ func remember_array_field_record_formal(nodes:const ExprNodes in N, names:const 
             } else { UnrepresentedReferenceRecord:ReferenceRecordSchema }
         } }
     };
-    # A readonly owner constraint limits allocation. A writable record
-    # loan under that constraint still selects a live place in its backing.
-    val writable_bits_loan <- !readonly && owner_constraint_syntax(nodes, owner_site) == ReadonlyOwnerConstraint &&
+    # Keep a caller's actual placement when this borrow may cross an allocation.
+    val independent_access <- (readonly && access == WritableOwnerConstraint) ||
+        (!readonly && access == ReadonlyOwnerConstraint);
+    val placed_bits_loan <- independent_access &&
         case_bits_type(type, aggregate, interfaces, published) &&
         !declared_c_layout(aggregate, interfaces, published, type.defining_module, type.identity);
-    if (shape == UnrepresentedReferenceRecord:ReferenceRecordSchema && !writable_bits_loan) return false;
+    if (shape == UnrepresentedReferenceRecord:ReferenceRecordSchema && !placed_bits_loan) return false;
     facts[formal] <- make ArrayFieldRecordFormal {
         definition <- definition; owner_site <- owner_site; value_type <- type; readonly <- readonly;
         stores_extent <- shape == (RegionalOfferRecord:ReferenceRecordSchema);
@@ -1058,6 +1060,7 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
     };
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64 };
     val owner_site <- no_node();
+    val implicit_borrow <- false;
     val required <- ReadonlyOwnerConstraint;
     val storage <- CLayoutBitsRecord;
     val prepared <- false;
@@ -1094,40 +1097,47 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
             }
         };
         pointer <- parameter.mode == PointerFormal;
-        if (prepared && (parameter.mode == ReferenceFormal || (pointer && binding.readonly)) && binding.owner_name < used &&
-            names[binding.owner_name].kind == owner_binding() &&
-            describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type)) {
+        implicit_borrow <- parameter.mode == ValueFormal;
+        if (prepared && (parameter.mode == ReferenceFormal || implicit_borrow || (pointer && binding.readonly)) &&
+            binding.owner_name < used && names[binding.owner_name].kind == owner_binding() &&
+            describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) &&
+            (!implicit_borrow ||
+                (binding.readonly &&
+                 owner_constraint_syntax(nodes, names[binding.owner_name].declaration) == WritableOwnerConstraint &&
+                 type.kind == record_type() && case_bits_type(type, aggregate, interfaces, published) &&
+                 !declared_c_layout(aggregate, interfaces, published, type.defining_module, type.identity)))) {
             owner_site <- names[binding.owner_name].declaration;
             if (!pointer && owner_site < used && remember_array_field_record_formal(nodes, names, selected, interfaces,
                 published, aggregate, views, work, facts, formal, definition, owner_site, binding.readonly, type, used, revision)) {
                 if (first == no_node()) { (first <- formal):void }
-            } else {};
-            if (owner_site < used && type.kind == sum_type()) {
-                storage <- case_aggregate_storage(type, aggregate, interfaces, published);
-                if (storage == CoDBitsAggregate || (storage == NonBitsAggregate && binding.readonly && !pointer)) {
-                    remember_sum_formal(facts, formal, definition, owner_site, binding.readonly, pointer, type,
-                        storage == CoDBitsAggregate);
-                    (work[definition].sum_loan_formals <- true):void
-                }
             } else {
-                if (owner_site < used && case_bits_type(type, aggregate, interfaces, published)) {
-                    required <- if (binding.readonly) { ReadonlyOwnerConstraint } else { WritableOwnerConstraint };
-                    if (!pointer && type.kind == record_type() && owner_constraint_syntax(nodes, owner_site) == required) {
-                        if (binding.readonly || writable_product) {
-                            remember_inline_product_formal(facts, formal, definition, owner_site, binding.readonly,
-                                writable_product, type)
-                        } else {
-                            storage <- if (type.defining_module == 0:UInt64) { (aggregate[type.identity].storage) } else {
-                                checked_aggregate_storage(interfaces, published,
-                                    type.defining_module, type.identity, record_type())
-                            };
-                            if (storage == CoDBitsAggregate || type.defining_module != 0:UInt64) {
-                                remember_inline_product_formal(facts, formal, definition, owner_site, false, false, type);
-                                if (storage == CLayoutBitsRecord && first == no_node()) { (first <- formal):void }
+                if (owner_site < used && type.kind == sum_type()) {
+                    storage <- case_aggregate_storage(type, aggregate, interfaces, published);
+                    if (storage == CoDBitsAggregate || (storage == NonBitsAggregate && binding.readonly && !pointer)) {
+                        remember_sum_formal(facts, formal, definition, owner_site, binding.readonly, pointer, type,
+                            storage == CoDBitsAggregate);
+                        (work[definition].sum_loan_formals <- true):void
+                    }
+                } else {
+                    if (owner_site < used && case_bits_type(type, aggregate, interfaces, published)) {
+                        required <- if (binding.readonly) { ReadonlyOwnerConstraint } else { WritableOwnerConstraint };
+                        if (!pointer && type.kind == record_type() && owner_constraint_syntax(nodes, owner_site) == required) {
+                            if (binding.readonly || writable_product) {
+                                remember_inline_product_formal(facts, formal, definition, owner_site, binding.readonly,
+                                    writable_product, type)
                             } else {
-                                # Retain the nominal schema for field checking and for indexed actuals.
-                                facts[formal] <- make WritableLocalProductFormal {
-                                    definition <- definition; owner_site <- owner_site; value_type <- type
+                                storage <- if (type.defining_module == 0:UInt64) { (aggregate[type.identity].storage) } else {
+                                    checked_aggregate_storage(interfaces, published,
+                                        type.defining_module, type.identity, record_type())
+                                };
+                                if (storage == CoDBitsAggregate || type.defining_module != 0:UInt64) {
+                                    remember_inline_product_formal(facts, formal, definition, owner_site, false, false, type);
+                                    if (storage == CLayoutBitsRecord && first == no_node()) { (first <- formal):void }
+                                } else {
+                                    # Retain the nominal schema for field checking and for indexed actuals.
+                                    facts[formal] <- make WritableLocalProductFormal {
+                                        definition <- definition; owner_site <- owner_site; value_type <- type
+                                    }
                                 }
                             }
                         }
@@ -5814,6 +5824,19 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                         if (describe_prepared_bits_element(nodes, names, facts, ungrouped(nodes, revision, at, returned), used, revision,
                             type.kind, fill_loan, fill_type) != (NoLexicalArray:LexicalArrayAccess)) {
                             remember_indexed_aggregate_loan(nodes, facts, at, fill_loan, fill_type, false)
+                        }
+                    };
+                    BorrowedRecordType { val type <- value_type, } -> {
+                        if (inspect_construction(nodes, revision, used, returned, construction) == BracedConstruction &&
+                            construction.placement != no_node() && construction.queried_operand == no_node() &&
+                            case_bits_type(type, aggregate, interfaces, published) &&
+                            !declared_c_layout(aggregate, interfaces, published, type.defining_module, type.identity) &&
+                            type_module(names, selected, construction.requested, 0:UInt64) == type.defining_module &&
+                            type_identity(names, selected, construction.requested) == type.identity) {
+                            if (!prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
+                                interfaces, published, aggregate, views, imported_fields, facts, returned, type,
+                                names[construction.placement].declaration, false, false,
+                                construction.contents, used, revision, report)) return false
                         }
                     };
                     BitsValueResult { val type <- value_type, } -> {

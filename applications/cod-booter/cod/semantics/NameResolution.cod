@@ -897,7 +897,7 @@ func return_inspection_outside_defer() -> UInt8 { return 180:UInt8 }
 func unsupported_function_value_type() -> UInt8 { return 181:UInt8 }
 export func unsupported_returning_condition() -> UInt8 { return 143:UInt8 }
 func owner_without_input() -> UInt8 { return 72:UInt8; }
-func owner_without_writable_input() -> UInt8 { return 73:UInt8; }
+func owner_without_allocation_contract() -> UInt8 { return 73:UInt8; }
 func invalid_direct_string_place() -> UInt8 { return 107:UInt8; }
 func invalid_enum_backing() -> UInt8 { return 78:UInt8; }
 func invalid_brand_backing() -> UInt8 { return 179:UInt8 }
@@ -7052,7 +7052,7 @@ func resolve_here_formal(source:const SourceBytes in S, nodes:const ExprNodes in
 }
 
 func has_owner_input(nodes:const ExprNodes in N, bindings:const NameBindings in B, work:const NameWork in W,
-                     first:UInt64, clause:UInt64, readonly_owner:bool, revision:UInt64, used:UInt64) -> bool
+                     first:UInt64, clause:UInt64, needs_writable_target:bool, revision:UInt64, used:UInt64) -> bool
     where {const owner N, const owner B, const owner W} {
     val input <- first;
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
@@ -7065,12 +7065,12 @@ func has_owner_input(nodes:const ExprNodes in N, bindings:const NameBindings in 
         shape <- inspect_formal(nodes, revision, used, input, formal);
         if ((shape == OrdinaryFormal || shape == MirroredSliceFormalSyntax) && formal.binding != no_node() &&
             inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding) {
-            # The action selects the owner role. The caller supplies any
-            # allocation permission separately under the declared constraint.
-            if (bindings[binding.annotation].kind == action_signature_type() &&
+            # An action input can identify its receiver owner.
+            if (!needs_writable_target && bindings[binding.annotation].kind == action_signature_type() &&
                 bindings[binding.annotation].declaration == clause) return true;
-            if (binding.owner_name != no_node() && bindings[binding.owner_name].declaration == clause &&
-                (readonly_owner || !binding.readonly)) return true
+            if (formal.mode != ExplicitValueFormal && binding.owner_name != no_node() &&
+                bindings[binding.owner_name].declaration == clause &&
+                (!needs_writable_target || !binding.readonly)) return true
         };
         input <- work[input].next;
     };
@@ -7227,8 +7227,35 @@ func lexical_result_inputs(nodes:const ExprNodes in N, bindings:const NameBindin
     return false;
 }
 
+func declared_result_owner(nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    work:const NameWork in W, head:UInt64, revision:UInt64, used:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner W} {
+    ref signature = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    ref target = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    val clause <- work[head].next;
+    val shape <- InvalidSignature;
+    for (unused in 0:UInt64 .. used) {
+        if (clause == no_node()) return no_node();
+        shape <- inspect_signature(nodes, revision, used, clause, signature);
+        if (shape == BorrowedResultClause || shape == PointerResultClause) {
+            if (inspect_type_annotation(nodes, revision, used, signature.annotation, target) &&
+                target.owner_name != no_node()) return bindings[target.owner_name].declaration;
+            return no_node()
+        };
+        if (shape == ValueResultClause && bindings[signature.annotation].kind == action_signature_type()) {
+            return bindings[signature.annotation].declaration
+        };
+        clause <- work[clause].next
+    };
+    return no_node()
+}
+
 func check_owner_inputs(nodes:const ExprNodes in N, bindings:const NameBindings in B, work:const NameWork in W,
-                        state:NameState in R, head:UInt64, parameter_tail:UInt64, result_owner:UInt64) -> void
+                        state:NameState in R, head:UInt64, parameter_tail:UInt64, contextual_owner:UInt64) -> void
     where {const owner N, const owner B, const owner W, owner R} {
     ref first = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, parameter_tail, FormalSequence, first)) {
@@ -7238,14 +7265,21 @@ func check_owner_inputs(nodes:const ExprNodes in N, bindings:const NameBindings 
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
+    val result_owner <- declared_result_owner(nodes, bindings, work, head, state.syntax_revision, state.syntax_used);
     val clause <- work[head].next;
+    val needs_writable_target <- false;
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (clause == no_node()) return;
         if (inspect_signature(nodes, state.syntax_revision, state.syntax_used, clause, signature) == OwnerSignatureClause &&
-            clause != result_owner &&
-            !has_owner_input(nodes, bindings, work, first, clause, signature.readonly, state.syntax_revision, state.syntax_used)) {
-            reject_name(state, clause, if (signature.readonly) { owner_without_input() } else { owner_without_writable_input() });
-            return;
+            clause != contextual_owner) {
+            needs_writable_target <- !signature.readonly && clause != result_owner;
+            if (!has_owner_input(nodes, bindings, work, first, clause, needs_writable_target,
+                state.syntax_revision, state.syntax_used)) {
+                reject_name(state, clause, if (needs_writable_target) {
+                    owner_without_allocation_contract()
+                } else { owner_without_input() });
+                return
+            }
         };
         clause <- work[clause].next;
     };

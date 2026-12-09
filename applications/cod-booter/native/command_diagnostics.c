@@ -447,9 +447,9 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 3 && diagnostic->code == 70)
         fputs(": error: a function cannot invoke a procedure\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 72)
-        fputs(": error: const owner requires an input under that owner\n", stderr);
+        fputs(": error: an owner requires an input that selects it\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 73)
-        fputs(": error: owner requires a writable-target input under that owner\n", stderr);
+        fputs(": error: allocation through an owner requires a writable-target input or declared result under that owner\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 75)
         fputs(": error: conflicting public alias\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 78)
