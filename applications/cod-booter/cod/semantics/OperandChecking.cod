@@ -17374,8 +17374,10 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
     val past <- no_node();
     val field <- no_node();
     val parameters <- 0:UInt64;
+    val effects <- 0:UInt64;
     val ordinal <- 0:UInt64;
     val readonly <- false;
+    val niladic <- false;
     val eligible <- false;
     val ambiguous <- false;
     ref scope = make ClosedTypeScope {
@@ -17384,13 +17386,17 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
     for (unused in 0:UInt64 .. published) {
         if (definition == no_node()) {
             if (ambiguous) return ambiguous_value_call();
-            return if (chosen.method == no_node()) { wrong_operand_type() } else { 0:UInt8 }
+            if (chosen.method == no_node()) return wrong_operand_type();
+            return if (chosen.field == no_node()) { 186:UInt8 } else { 0:UInt8 }
         };
         head <- (find_interface(rows, published, product.module, definition)):UInt64;
         if (head >= published || rows[head:InterfaceRow].entry_count >= published - head)
             return unsupported_generic_type();
         case rows[head:InterfaceRow].payload of {
-            ReceiverCallMethod { val count <- parameters, val projection <- field, val access <- readonly, val next_method <-, } -> {
+            ReceiverCallMethod { val count <- parameters, val projection <- field, val access <- readonly, val has_no_inputs <- niladic,
+                val effect_count <- effects, val next_method <-, } -> {
+                niladic <- has_no_inputs;
+                effects <- effect_count;
                 parameters <- count;
                 field <- projection;
                 readonly <- access;
@@ -17398,9 +17404,12 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
             };
             _ -> { return invalid_operand_tree() }
         };
-        if (!receiver_readonly || readonly) {
+        if (niladic && (!receiver_readonly || readonly)) {
             first <- head + 1:UInt64;
-            past <- first + rows[head:InterfaceRow].entry_count;
+            # The effect rows belong to invocation. They aren't part of
+            # the receiver, formal or result type terms.
+            if (effects > rows[head:InterfaceRow].entry_count) return invalid_operand_tree();
+            past <- first + (rows[head:InterfaceRow].entry_count - effects);
             receiver <- no_node();
             signature_result <- no_node();
             ordinal <- 0:UInt64;

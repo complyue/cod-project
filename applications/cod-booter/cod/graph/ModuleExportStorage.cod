@@ -227,7 +227,7 @@ export data InterfacePayload =
         method_exit:GenericMethodExit, source_bytes:UInt64, dependency_sites:UInt64, next_method:UInt64, first_promise:UInt64,
     } |
     ReceiverCallMethod {
-        parameters:UInt64, readonly:bool, field:UInt64, next_method:UInt64,
+        parameters:UInt64, readonly:bool, niladic:bool, field:UInt64, effects:UInt64, next_method:UInt64,
     } |
     RecipeReceiver { owner_role:UInt64, } |
     RecipeActionType { entries:UInt64, inputs:UInt64, receiver_role:UInt64, } |

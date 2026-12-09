@@ -1,5 +1,6 @@
 using "./../syntax/ParserStorage.cod" {
     ActionSignatureSites, inspect_action_signature, ActionSlotSites, inspect_action_slot,
+    InvocationEffectSites, inspect_invocation_effects, SignatureSyntax { InvocationEffectClause },
     SequenceSyntax { ActionInputSequence, ActionEffectSequence },
 };
 using "./NameResolution.cod" { action_signature_type, symbolic_selection };
@@ -2354,27 +2355,52 @@ func stage_receiver_method(source:const SourceBytes in S, nodes:const ExprNodes 
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
     if (inspect_callable(nodes, writer.revision, writer.used, site, callable) != ModuleCallable ||
-        !callable.function_form ||
         !find_signature_clause(nodes, writer.revision, writer.used, callable.signature, SignatureHead, head) ||
         inspect_signature(nodes, writer.revision, writer.used, head, signature) != SignatureHead ||
-        signature.annotation == no_node() || signature.parameter_tail != no_node()) return false;
+        signature.annotation == no_node()) return false;
+    val effects_site <- no_node();
+    if (!find_signature_clause(nodes, writer.revision, writer.used,
+        callable.signature, InvocationEffectClause, effects_site)) return false;
     ref receiver = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
     if (!inspect_type_annotation(nodes, writer.revision, writer.used, signature.annotation, receiver)) return false;
-    val field <- receiver_method_field(source, nodes, names, work, site, callable.body, writer.used, writer.revision);
-    if (field == no_node()) return false;
+    val field <- if (effects_site == no_node() && callable.function_form && signature.parameter_tail == no_node()) {
+        receiver_method_field(source, nodes, names, work, site, callable.body, writer.used, writer.revision)
+    } else { no_node() };
+    if (field == no_node() && effects_site == no_node()) return false;
     val start <- writer.next;
     if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {})) return false;
     val count <- append_callable_signature(nodes, names, selected, work, interfaces, writer, site, head, false, no_node());
-    if (count == no_node()) return false;
+    if (count == no_node() ||
+        !append_members(nodes, names, selected, work, interfaces, writer, signature.parameter_tail, false)) return false;
+    if (count == 0:UInt64 && effects_site != no_node()) {
+        ref product = make GenericProductSites {
+            name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+        };
+        if (!inspect_generic_product(nodes, writer.revision, writer.used, names[site].declaration, product)) return false;
+        count <- type_list_count(nodes, product.parameters);
+        if (!append_type_parameters(nodes, names, selected, work, interfaces, writer,
+            site, product.parameters, count, count)) return false
+    };
     val owner_role <- if (receiver.owner_name == no_node()) { no_node() } else { names[receiver.owner_name].declaration };
     if (!append_recipe(interfaces, writer, head, 0:UInt64, 0:UInt64, make RecipeReceiver { owner_role <- owner_role }) ||
         !append_type_recipe(nodes, names, selected, work, interfaces, writer, receiver.target_type)) return false;
+    val effect_first <- writer.next;
+    if (effects_site != no_node()) {
+        ref effects = make InvocationEffectSites { throwing <- no_node(); incoming <- no_node() };
+        if (!inspect_invocation_effects(nodes, writer.revision, writer.used, effects_site, effects) ||
+            !append_action_effects(nodes, names, selected, work, interfaces, writer, effects.throwing, false) ||
+            !append_action_effects(nodes, names, selected, work, interfaces, writer, effects.incoming, true)) return false
+    };
     write_payload_row(interfaces, start, writer.module, site, receiver_call_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, site, signature.name), syntax_past(nodes, site, signature.name),
-        make ReceiverCallMethod { parameters <- count; readonly <- signature.readonly; field <- field;
-            next_method <- work[site].next_method });
+        make ReceiverCallMethod { parameters <- count; readonly <- signature.readonly;
+            niladic <- signature.parameter_tail == no_node(); field <- field;
+            effects <- writer.next - effect_first; next_method <- work[site].next_method });
+    (interfaces[start:InterfaceRow].callable_kind <- if (callable.function_form) {
+        CheckedFunction:InterfaceCallableKind
+    } else { CheckedProcedure:InterfaceCallableKind }):void;
     return true
 }
 
@@ -2407,27 +2433,31 @@ func append_callable_signature(nodes:const ExprNodes in N, names:const NameBindi
     for (unused in 0:UInt64 .. writer.used) {
         if (clause == no_node()) return if (result) { count } else { no_node() };
         shape <- inspect_signature(nodes, writer.revision, site, clause, syntax);
-        if (shape == TypeSignatureClause) {
-            if (!append_callable_parameter(nodes, names, selected, work, interfaces, writer, clause, syntax.annotation)) return no_node();
-            (count <- count + 1:UInt64):void
+        if (shape == InvocationEffectClause) {
+            if (names[site].kind != receiver_method_binding()) return no_node()
         } else {
-            if (shape == OwnerSignatureClause) {
-                if (!append_owner(nodes, interfaces, writer, clause, syntax.annotation, syntax.readonly)) return no_node()
+            if (shape == TypeSignatureClause) {
+                if (!append_callable_parameter(nodes, names, selected, work, interfaces, writer, clause, syntax.annotation)) return no_node();
+                (count <- count + 1:UInt64):void
             } else {
-                if (result) return no_node();
-                mode <- case shape of {
-                    ValueResultClause -> ValueRecipe;
-                    BorrowedResultClause -> ReferenceRecipe;
-                    PointerResultClause -> PointerRecipe;
-                    FittedResultClause -> {
-                        if (!managed_claim || constructor_of != no_node()) return no_node();
-                        FittedRecipe
+                if (shape == OwnerSignatureClause) {
+                    if (!append_owner(nodes, interfaces, writer, clause, syntax.annotation, syntax.readonly)) return no_node()
+                } else {
+                    if (result) return no_node();
+                    mode <- case shape of {
+                        ValueResultClause -> ValueRecipe;
+                        BorrowedResultClause -> ReferenceRecipe;
+                        PointerResultClause -> PointerRecipe;
+                        FittedResultClause -> {
+                            if (!managed_claim || constructor_of != no_node()) return no_node();
+                            FittedRecipe
+                        };
+                        _ -> { return no_node() }
                     };
-                    _ -> { return no_node() }
-                };
-                if (!append_result_recipe(nodes, names, selected, work, interfaces, writer, clause, syntax, mode)) return no_node();
-                (result <- true):void
-            }
+                    if (!append_result_recipe(nodes, names, selected, work, interfaces, writer, clause, syntax, mode)) return no_node();
+                    (result <- true):void
+                }
+            };
         };
         clause <- work[clause].next
     };

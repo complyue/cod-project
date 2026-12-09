@@ -1,3 +1,4 @@
+using "./ParserStorage.cod" InvocationEffectSites;
 using "ASCII" ASCII {
     LEFT_PAREN, RIGHT_PAREN, PLUS, COMMA, MINUS, COLON, SEMICOLON, LESS_THAN, EQUAL, LEFT_BRACKET, RIGHT_BRACKET,
     LEFT_BRACE, RIGHT_BRACE, PIPE, PERIOD, UNDERSCORE, GREATER_THAN
@@ -344,8 +345,6 @@ func parse_effect_terms(source:const SourceBytes in S, tokens:const Tokens in T,
     result.diagnostic <- expected_name();
     return false
 }
-
-data InvocationEffectSites { throwing:UInt64, incoming:UInt64, }
 
 func parse_invocation_effects(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
     result:ParseResult in R, past:UInt64, effects:InvocationEffectSites in E) -> bool

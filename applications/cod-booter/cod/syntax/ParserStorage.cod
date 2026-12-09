@@ -1908,6 +1908,23 @@ export enum SignatureSyntax:UInt8 {
     PointerResultClause,
     StructuralOwnerSignatureClause,
     FittedResultClause,
+    InvocationEffectClause,
+}
+
+export data InvocationEffectSites { throwing:UInt64, incoming:UInt64, }
+
+export func inspect_invocation_effects(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:InvocationEffectSites in E) -> bool where {const owner N, owner E} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            InvocationEffects { val throwing <-, val incoming <-, } ->
+                optional_syntax_link(nodes, revision, at, throwing, sites.throwing) &&
+                optional_syntax_link(nodes, revision, at, incoming, sites.incoming);
+            _ -> false
+        };
+        Vacant -> false
+    }
 }
 
 export data SignatureSites {
@@ -1995,6 +2012,11 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
                     sites.previous <- previous.index;
                     sites.readonly <- readonly;
                     OwningRegionResultClause:SignatureSyntax
+                };
+                InvocationEffects { val previous <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, previous)) return InvalidSignature:SignatureSyntax;
+                    sites.previous <- previous.index;
+                    InvocationEffectClause:SignatureSyntax
                 };
                 (ThrowsClause { val previous <- previous, val target <- exception_type, }) -> {
                     signature_step(nodes, revision, at, previous, target, false, sites, ThrowsSignatureClause:SignatureSyntax)
