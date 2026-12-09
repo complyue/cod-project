@@ -1,6 +1,6 @@
 using "./../semantics/GenericTypes.cod" { ActionRecipeShape, read_action_recipe };
 using "./StableActionSelections.cod" {
-    LocalActionSelection, read_local_action_selection, is_action_print, action_receiver_record, action_receiver_field_type
+    RecordActionSelection, read_record_action_selection, is_action_print, action_receiver_record, action_receiver_field_type
 };
 using "./../semantics/NameResolution.cod" { brand_type, numeric_brand_type };
 using "./ModuleExportStorage.cod" InterfacePayload { FixedValueField, RecipeActionSymbol };
@@ -1041,11 +1041,11 @@ proc retain_local_action_selection(strings:StringTable in G, source:const Source
     project_first:UInt64, project_past:UInt64, project_identity_first:UInt64, project_identity_past:UInt64,
     span:StringSpan in P) -> bool
     where {owner G, const owner S, const owner I, owner P} {
-    ref selected = make LocalActionSelection {
+    ref selected = make RecordActionSelection {
         receiver <- no_node(); result <- no_node(); result_module <- 0:UInt64; result_export <- no_node();
         effect_first <- no_node(); effect_past <- no_node()
     };
-    if (!read_local_action_selection(rows, used, method, module, selected)) return true;
+    if (!read_record_action_selection(rows, used, method, module, selected)) return true;
     val needs_print <- selected.effect_first + 1:UInt64 == selected.effect_past &&
         is_action_print(rows, selected.effect_first);
     val has_named_effects <- selected.effect_first < selected.effect_past && !needs_print;
@@ -2424,7 +2424,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             };
         }
     };
-    if (!checked || !write_bound_commands(nodes, names, work, interfaces, interface_count, facts, call_targets, sites,
+    if (!checked || !write_bound_commands(nodes, names, selected, work, interfaces, interface_count, facts, call_targets, sites,
         constructions, fields, commands, ordinary_capacity, views, cases, aggregate, members, local_types, type_prefix,
         target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
@@ -5728,13 +5728,12 @@ func local_procedure_installation(rows:const ModuleInterfaces in I, first:UInt64
 }
 
 proc complete_startup_procedures(handle diagnostic:DiagnosticDestination in D,
-    published:const ModulePublications in G,
+    published:const ModulePublications in G, rows:const ModuleInterfaces in G,
     strings:const StringTable in G, index:const ModuleIndex in G, run:DiagnosticRuns in G)
     -> CompilerStatus where {owner D, owner G} {
     val first <- published.first_startup_procedure;
     if (first == no_node()) return Complete;
     val past <- published.interface_used;
-    const ref rows = published.interfaces;
     for (at in first .. past) {
         case rows[at:InterfaceRow].payload of {
             StartupProcedureUse { val module <-, val identity <-, val line <-, val column <-, val via_call <-, } -> {
@@ -6117,7 +6116,7 @@ export proc compile_graph(handle opened:SourceRevision in S, handle canonical:Pa
             strings, index, packages, published, objects, nodes, result, ready, settings, workspaces,
             key.id, key.first, key.past, 0:UInt64, failure, target, run);
         if (checked != Complete) return checked;
-        val startup <- complete_startup_procedures(diagnostic, published, strings, index, run);
+        val startup <- complete_startup_procedures(diagnostic, published, published.interfaces, strings, index, run);
         if (startup != Complete) return startup;
         val coverage <- complete_managed_coverage(diagnostic, objects.method_fields, objects.method_fields_used,
             published, strings, index, run);

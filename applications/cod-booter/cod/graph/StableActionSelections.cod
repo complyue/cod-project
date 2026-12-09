@@ -32,21 +32,22 @@ export func is_action_print(rows:const ModuleInterfaces in I, term:UInt64) -> bo
     }
 }
 
-export data LocalActionSelection {
+export data RecordActionSelection {
     receiver:UInt64, result:UInt64, result_module:UInt64, result_export:UInt64,
     effect_first:UInt64, effect_past:UInt64,
 }
 
 # Read the completed signature shared by stable tag publication and DBMR
 # admission. The two consumers still check their own layout and entry needs.
-export func read_local_action_selection(rows:const ModuleInterfaces in I,
-    used:UInt64, method:UInt64, module:UInt64, selected:LocalActionSelection in S) -> bool
+export func read_record_action_selection(rows:const ModuleInterfaces in I,
+    used:UInt64, method:UInt64, module:UInt64, selected:RecordActionSelection in S) -> bool
     where {const owner I, owner S} {
     val entries <- rows[method:InterfaceRow].entry_count;
     if (entries >= used - method || rows[method:InterfaceRow].defining_module != module) return false;
     val effects <- case rows[method:InterfaceRow].payload of {
-        ReceiverCallMethod { val parameters <-, val readonly <-, val niladic <-, val body_terms <-, val effects <-, }
-            | parameters == 0:UInt64 && readonly && niladic && body_terms == 0:UInt64 -> effects;
+        ReceiverCallMethod { val parameters <-, val readonly <-, val niladic <-, val body_terms <-,
+            val effects <-, val next_method <-, }
+            | parameters == 0:UInt64 && readonly && niladic && body_terms == 0:UInt64 && next_method == no_node() -> effects;
         _ -> no_node()
     };
     val past <- method + 1:UInt64 + entries;

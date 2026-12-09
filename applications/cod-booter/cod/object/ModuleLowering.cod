@@ -228,7 +228,7 @@ using "./../graph/ModuleExports.cod" {
     out_of_memory_identity, region_capacity_identity, invalid_capacity_identity,
     disk_space_exhausted_identity, backing_io_identity,
     index_out_of_bounds_identity, type_assertion_failed_identity, inexact_identity, assertion_failed_identity, io_exception_identity,
-    text_byte_export, text_slice_export, builder_append_export,
+    text_byte_export, text_slice_export, builder_append_export, SelectedExports,
 };
 using "./NativeCommands.cod" {
     NativeCommands, reserve_command_stage, NativePlan, NativeInitializers, declare_function, begin_function, position_block, jump,
@@ -13832,6 +13832,7 @@ func lower_entry_procedure(code:NativeCommands in C, plan:NativePlan in P, state
 }
 
 export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
+                                selected:const SelectedExports in SE,
                                 links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, call_targets:const CallTargets in F, sites:const CompletionSites in S,
                                 views:const SuppliedViews in V, cases:const ConstructorCaseFacts in V,
                                 layouts:const AggregateFacts in V, members:const ConcreteMembers in V, c_layouts:const ABIStorageRows in Q,
@@ -13845,7 +13846,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
                                 startup:bool, stable_dbmr:bool, initializers:const NativeInitializers in EC, initializer_used:UInt64,
                                 dbmr_schemas:const DbmrSchemaIds in EC, dbmr_schema_used:UInt64,
                                 procedure_defaults:const EntryProcedureDefaults in U, procedure_defaults_used:UInt64) -> bool
-    where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F, const owner S,
+    where {const owner N, const owner T, const owner B, const owner SE, const owner L, const owner EC, const owner F, const owner S,
         const owner V, const owner E, const owner K, const owner Q, owner G, owner C, owner P, const owner U} {
     plan.used <- 0:UInt64;
     plan.literal_count <- 0:UInt64;
@@ -13956,7 +13957,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         operations = dbmr_operations; pending = make DbmrSchemaIds(0:UInt64, no_node());
         used <- 0:UInt64; next_schema <- dbmr_schema_used; overhead <- 0:UInt64
     };
-    val dbmr_problem <- prepare_dbmr_operations(cases, interfaces, local_types, members, published, type_prefix, module, stable_dbmr,
+    val dbmr_problem <- prepare_dbmr_operations(cases, interfaces, local_types, members, selected, published, type_prefix, module, stable_dbmr,
         dbmr_schemas, first_dbmr, schema_commands, dbmr);
     if (dbmr_problem != no_node()) {
         plan.node <- dbmr_problem;
