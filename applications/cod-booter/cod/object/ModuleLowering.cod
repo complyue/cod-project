@@ -1,6 +1,6 @@
 using "./../semantics/OperandChecking.cod" { CallTarget, CallTargets };
 using "./../semantics/OperandChecking.cod" {
-    static_function_value, StaticFunctionValue { UnaryFunctionValue, ComposedFunctionValue }
+    static_function_value, StaticFunctionValue { UnaryFunctionValue }
 };
 using "./../semantics/NameResolution.cod" implicit_receiver_binding;
 using "./../semantics/NameResolution.cod" fresh_policy_binding;
@@ -2674,7 +2674,6 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     val direct <- case facts[at].function_value of {
         UnaryFunctionValue { val method <-, } -> method;
-        ComposedFunctionValue { val inner <-, } -> inner;
         _ -> (no_node()):InterfaceRow
     };
     if (direct != (no_node()):InterfaceRow) {
@@ -2682,17 +2681,7 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         emit(code, plan, source_site(), call_site(), first);
-        val outer_method <- case facts[at].function_value of {
-            ComposedFunctionValue { val outer <-, } -> outer;
-            _ -> (no_node()):InterfaceRow
-        };
-        if (outer_method == (no_node()):InterfaceRow) {
-            invoke_unary_function(interfaces, code, plan, state, direct, slot(input), slot(at))
-        } else {
-            val intermediate <- new_slot(plan);
-            invoke_unary_function(interfaces, code, plan, state, direct, slot(input), intermediate);
-            invoke_unary_function(interfaces, code, plan, state, outer_method, intermediate, slot(at));
-        };
+        invoke_unary_function(interfaces, code, plan, state, direct, slot(input), slot(at));
         return
     };
     if (facts[at].raises_lookup_failure) {

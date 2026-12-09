@@ -5,7 +5,6 @@ using "./NameResolution.cod" action_local_binding;
 using "./NameResolution.cod" function_local_binding;
 using "./../syntax/ParserStorage.cod" { FunctionLocalSites, inspect_function_local };
 using "./../syntax/ParserStorage.cod" forwarding_callable_definition;
-using "./../graph/ModuleExports.cod" { compose_export, map_action_export };
 using "./../graph/ModuleExportStorage.cod" {
     receiver_call_interface, InterfacePayload { ReceiverCallMethod, RecipeReceiver, RecipeActionType,
         RecipeActionException, RecipeActionSymbol, RecipeActionSlot, RecipeActionEffectParameter },
@@ -341,8 +340,7 @@ export enum MembershipPlan:UInt8 { KnownNonmember, KnownMember, PresentMember, C
 enum PayloadReadiness:UInt8 { ReadyPayload, RawArrayElements, RawElementPlace, }
 
 export data StaticFunctionValue = NoStaticFunctionValue {} |
-    UnaryFunctionValue { method:InterfaceRow } |
-    ComposedFunctionValue { inner:InterfaceRow, outer:InterfaceRow };
+    UnaryFunctionValue { method:InterfaceRow };
 
 export data OperandFact {
     kind:UInt8,
@@ -1323,9 +1321,6 @@ func copy_static_function(facts:OperandFacts in F, destination:UInt64, source:UI
     case facts[source].function_value of {
         UnaryFunctionValue { val method <-, } -> {
             (facts[destination].function_value <- make UnaryFunctionValue { method <- method }):void
-        };
-        ComposedFunctionValue { val inner <-, val outer <-, } -> {
-            (facts[destination].function_value <- make ComposedFunctionValue { inner <- inner; outer <- outer }):void
         };
         _ -> {}
     }
@@ -7420,28 +7415,6 @@ func positional_function_operand(nodes:const ExprNodes in N, argument:UInt64, us
     return entry.item
 }
 
-func check_function_composition(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-    selected:const SelectedExports in E, facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
-    published:UInt64, at:UInt64, arguments:UInt64, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
-    where {const owner N, const owner B, const owner L, const owner E, owner F, const owner I} {
-    ref first = make UInt64 { no_node() };
-    if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, first) ||
-        first == no_node() || links[first].next != arguments || first == arguments ||
-        links[at].expects_here != 0:UInt8) return wrong_argument_count();
-    val outer <- selected_unary_function(nodes, names, selected, interfaces, published,
-        positional_function_operand(nodes, first, used, revision), used, revision, source_only);
-    val inner <- selected_unary_function(nodes, names, selected, interfaces, published,
-        positional_function_operand(nodes, arguments, used, revision), used, revision, source_only);
-    if (inner == (no_node()):InterfaceRow || outer == (no_node()):InterfaceRow) return 186:UInt8;
-    val intermediate <- outer + 1:UInt64;
-    if (interfaces[inner].result_kind != interfaces[intermediate].value_kind ||
-        interfaces[inner].type_module != interfaces[intermediate].type_module ||
-        interfaces[inner].type_identity != interfaces[intermediate].type_identity) return wrong_operand_type();
-    set_fact(facts, at, static_function_value(), independent_value(), no_node(), 0:UInt64, 0:UInt8);
-    (facts[at].function_value <- make ComposedFunctionValue { inner <- inner; outer <- outer }):void;
-    return 0:UInt8
-}
-
 func check_function_local(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     facts:OperandFacts in F, interfaces:const ModuleInterfaces in I, published:UInt64,
     at:UInt64, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
@@ -7470,17 +7443,12 @@ func check_static_function_call(nodes:const ExprNodes in N, facts:OperandFacts i
     if (operand >= at) return wrong_argument_count();
     copy_static_function(facts, at, callee);
     if (facts[operand].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
-    val input <- case facts[callee].function_value of {
-        UnaryFunctionValue { val method <-, } -> method + 1:UInt64;
-        ComposedFunctionValue { val inner <-, } -> inner + 1:UInt64;
-        _ -> (no_node()):InterfaceRow
-    };
     val output <- case facts[callee].function_value of {
         UnaryFunctionValue { val method <-, } -> method;
-        ComposedFunctionValue { val outer <-, } -> outer;
         _ -> (no_node()):InterfaceRow
     };
-    if (output == (no_node()):InterfaceRow || input == (no_node()):InterfaceRow) return unproved_call_target();
+    if (output == (no_node()):InterfaceRow) return unproved_call_target();
+    val input <- output + 1:UInt64;
     val kind <- unary_scalar_kind(interfaces[input].value_kind, source_only);
     if (!compatible_operand_nominal(facts, operand, kind, interfaces[input].type_identity, interfaces[input].type_module))
         return wrong_operand_type();
@@ -7511,13 +7479,6 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     if (facts[callee].kind == static_function_value()) {
         if (links[at].expects_here != 0:UInt8) return wrong_argument_count();
         return check_static_function_call(nodes, facts, interfaces, at, callee, arguments, used, revision, source_only);
-    };
-    if (names[callee].kind == ordinary_selection()) {
-        val intrinsic <- selected[names[callee].declaration:AstRow].kind;
-        if (intrinsic == compose_export())
-            return check_function_composition(nodes, names, links, selected, facts, interfaces,
-                published, at, arguments, used, revision, source_only);
-        if (intrinsic == map_action_export()) return 186:UInt8
     };
     val member_head <- ungrouped(nodes, revision, used, callee);
     if (member_head < at && shallow_spare_selector(links, member_head) &&
@@ -17957,7 +17918,7 @@ func generic_call_signature(interfaces:const ModuleInterfaces in I, header:UInt6
 
 func scalar_generic_term(interfaces:const ModuleInterfaces in I, first:UInt64, past:UInt64, term:UInt64,
     arguments:const TypeKeys in M, argument_first:UInt64, arity:UInt64, key:TypeKey in K) -> bool
-    where {const owner I, const owner M, owner K} {
+    where {const owner I, const owner M, const owner K} {
     if (term >= past) return false;
     val ordinal <- no_node();
     val slot <- no_node();

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Keep ordinary callable operators in the monad library
+
+<a id="h-monad-operator-placement-20261209"></a>
+**H-MONAD-OPERATOR-PLACEMENT-20261209.** The project user assigned `·`, `>>=`, `<$>` and the related ordinary library operators to `monad`, with direct imports at their uses. The placement also excludes a re-export through `cod/lang`, whose facilities are closely tied to language intrinsics. The booter roadmap continues the same-owner action and archive acceptance. The seed's build-and-link scope continues. [User decision](codex://threads/01a25acb-27c3-7420-abf7-87f58399fb28) · [Published module scope](https://github.com/e-wrks/cod-lang/blob/a7aaa6f496b057f12a335a6463432a8da655df01/design/ModuleWorlds.md#scope-of-the-bundled-codlang-module) · [Booter roadmap](applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser)
+
 ## 2026-12-08 — Reuse one worktree per development chat
 
 <a id="h-one-worktree-per-development-chat-20261208"></a>

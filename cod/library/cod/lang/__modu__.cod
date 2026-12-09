@@ -1,5 +1,2 @@
 # Concrete storage managers declare ordinary nominal conformance to Reuse.
 export type Reuse;
-
-export from "std:callable" (·);
-export from "std:callable" (<$>);

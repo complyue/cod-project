@@ -1,7 +1,4 @@
 using "./NameResolution.cod" fresh_policy_binding;
-using "./NameResolution.cod" ordinary_selection;
-using "./../syntax/ParserStorage.cod" AstRow;
-using "./../graph/ModuleExports.cod" compose_export;
 using "./../Deque" { QueueStore, deque, push_back, pop_back };
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, CallableSites, module_item_publication, signature_formals, SignatureSites, inspect_signature,
@@ -604,9 +601,7 @@ export func discover_declaration_demand(
             return false
         };
         if ((links[site].value_place_target != no_node() ||
-             (names[site].kind == function_local_binding() && names[site].declaration == site) ||
-             (names[site].kind == ordinary_selection() &&
-              selected[names[site].declaration:AstRow].kind == compose_export())) && scope < used &&
+             (names[site].kind == function_local_binding() && names[site].declaration == site)) && scope < used &&
             !names[scope].template_body && !uninstantiated_method(names[scope].kind) &&
             !require_body(demand, scope, count, used, scope != root)) {
             problem <- site;

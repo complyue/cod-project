@@ -5310,10 +5310,6 @@ class BodyExtraction {
         if (const auto *formal = find_here(expr)) return invoke_here(expr, *formal, deferred);
         if (const auto primitive = names().intrinsic_operations.find(expr.text);
             primitive != names().intrinsic_operations.end() &&
-            (primitive->second == COD_LANG_COMPOSE_EXPORT || primitive->second == COD_LANG_MAP_ACTION_EXPORT))
-          implementation_gap(expr.at, "invoking the bundled callable operation in the seed");
-        if (const auto primitive = names().intrinsic_operations.find(expr.text);
-            primitive != names().intrinsic_operations.end() &&
             (primitive->second == COD_LANG_RAISE_LOOKUP_IO_EXPORT ||
              primitive->second == COD_LANG_RAISE_LOOKUP_OOM_EXPORT)) {
           expect(expr.children.empty() && !expr.has_here_body() && !deferred && form_.kind == Form::Kind::procedure,

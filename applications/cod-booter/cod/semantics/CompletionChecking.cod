@@ -11,7 +11,7 @@ using "./OperandChecking.cod" {
 using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan, raw_layout_use, raw_layout_counted };
 using "./OperandChecking.cod" array_slot_loan;
 using "./OperandChecking.cod" bound_host_working_directory;
-using "./OperandChecking.cod" { static_function_value, StaticFunctionValue { UnaryFunctionValue, ComposedFunctionValue } };
+using "./OperandChecking.cod" { static_function_value, StaticFunctionValue { UnaryFunctionValue } };
 using "./OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call };
 using "./OperandChecking.cod" { requires_regional_owner, text_placement_owner, string_kind,
     OwnerRequirement { ManagedAllocator } };
@@ -2462,14 +2462,11 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     if (invocation == OrdinaryInvocation && (case facts[at].function_value of {
         UnaryFunctionValue -> true;
-        ComposedFunctionValue -> true;
         _ -> false
     }) && facts[at].kind != static_function_value()) {
         if (delayed || sites[at].supplied_body != no_node()) return unproved_deferred_error();
         val numeric <- case facts[at].function_value of {
             UnaryFunctionValue { val method <-, } -> interfaces[method].source_numeric_fault;
-            ComposedFunctionValue { val inner <-, val outer <-, } ->
-                interfaces[inner].source_numeric_fault || interfaces[outer].source_numeric_fault;
             _ -> false
         };
         if (numeric && !supports_immediate_numeric_exit(nodes, names, views, sites, at, used, root_postpon_first))
