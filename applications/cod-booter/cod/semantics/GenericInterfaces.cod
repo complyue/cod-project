@@ -243,7 +243,7 @@ func append_action_type(nodes:const ExprNodes in N, names:const NameBindings in 
         owner_name <- no_node(); input_tail <- no_node(); result_type <- no_node(); result_owner <- no_node();
         result_mode <- ValueFormal; readonly <- false; throwing <- no_node(); incoming <- no_node(); function_only <- false
     };
-    if (!inspect_receiver_signature(nodes, writer.revision, writer.used, site, syntax) || syntax.function_only ||
+    if (!inspect_receiver_signature(nodes, writer.revision, writer.used, site, syntax) ||
         !action_owner_name(names, syntax.owner_name)) return false;
     ref input = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, writer.revision, site, syntax.input_tail, ActionInputSequence, input)) return false;
@@ -262,7 +262,7 @@ func append_action_type(nodes:const ExprNodes in N, names:const NameBindings in 
                 !append_action_effects(nodes, names, selected, work, interfaces, writer, syntax.incoming, true)) return false;
             (interfaces[header:InterfaceRow].payload <- make RecipeActionType {
                 entries <- writer.next - header - 1:UInt64; inputs <- count;
-                receiver_role <- names[syntax.owner_name].declaration
+                receiver_role <- names[syntax.owner_name].declaration; function_only <- syntax.function_only
             }):void;
             return true
         };

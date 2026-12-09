@@ -195,7 +195,7 @@ export func action_recipe_end(rows:const ModuleInterfaces in I, header:UInt64, l
 }
 
 export data ActionRecipeShape {
-    receiver:UInt64, slots:UInt64, result:UInt64, effects:UInt64, past:UInt64,
+    receiver:UInt64, slots:UInt64, result:UInt64, effects:UInt64, past:UInt64, function_only:bool,
 }
 
 export func read_action_recipe(rows:const ModuleInterfaces in I, header:UInt64, limit:UInt64,
@@ -205,7 +205,7 @@ export func read_action_recipe(rows:const ModuleInterfaces in I, header:UInt64, 
     val result <- no_node();
     val effects <- no_node();
     return case rows[header:InterfaceRow].payload of {
-        RecipeActionType { val entries <-, val inputs <-, val receiver_role <-, } -> {
+        RecipeActionType { val entries <-, val inputs <-, val receiver_role <-, val function_only <-, } -> {
             # Admitted inputs are single type terms. A returned action
             # occupies a nested range before the outer effect terms.
             if (inputs > 1:UInt64 || entries >= limit - header ||
@@ -221,6 +221,7 @@ export func read_action_recipe(rows:const ModuleInterfaces in I, header:UInt64, 
             shape.result <- result;
             shape.effects <- effects;
             shape.past <- past;
+            shape.function_only <- function_only;
             true
         };
         _ -> false

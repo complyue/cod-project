@@ -71,7 +71,8 @@ using "./AggregateObjectPlan.cod" {
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, ArithmeticCopies, SnapshotProductArgument, SnapshotProductLocal,
-        ConstructReferenceRecord, CaptureActionReceiver, InvokeActionReceiver, BindActionView, ReadStoredAction, InvokeStoredAction, InitializeStoredAction,
+        ConstructReferenceRecord, CaptureActionReceiver, InvokeActionReceiver, BindActionView, WriteFunctorSelection,
+        ReadStoredAction, InvokeStoredAction, InitializeStoredAction,
         ReceiveActionReceiver, InvokeNominalAction,
         ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference, ProjectStoredAbstract, ProjectTextField,
         InitializeStoredReference, InitializeTextPlace, InitializeBitsField, ReceiveCaseFields, ReceiveBitsField, ReceiveTextField, LexicalSumTag,
@@ -9140,6 +9141,29 @@ func deliver_action_view(code:NativeCommands in C, plan:NativePlan in P, destina
     emit(code, plan, store_target(), descriptor_word(code, plan, destination, 1:UInt64), tag)
 }
 
+func lower_functor_selection(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
+    input:UInt64, destination:UInt64, entry:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    if (facts[input].kind == stored_action_loan()) {
+        emit(code, plan, allocate_words(), slot(at), 2:UInt64);
+        deliver_action_view(code, plan, slot(at), slot(input))
+    } else {
+        val controller <- extent_region_controller(facts, code, plan, state, facts[at].owner);
+        if (plan.diagnostic != 0:UInt8) return;
+        val locator <- new_slot(plan);
+        command(code, plan, region_locator(), locator, controller, slot(input), 0:UInt64);
+        snapshot_action_selection(code, plan, slot(at), locator, entry)
+    };
+    if (destination != at) {
+        deliver_action_view(code, plan, slot(destination), slot(at))
+    }
+}
+
 func lower_member_argument(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, operand:UInt64,
@@ -9802,7 +9826,13 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     if ((facts[at].kind == action_receiver_loan() || facts[at].kind == stored_action_loan()) && names[at].declaration < at) {
-        emit(code, plan, copy_word(), slot(at), slot(names[at].declaration));
+        val selected <- slot(names[at].declaration);
+        if (facts[at].action_function_only) {
+            emit(code, plan, allocate_words(), slot(at), 2:UInt64);
+            deliver_action_view(code, plan, slot(at), selected)
+        } else {
+            emit(code, plan, copy_word(), slot(at), selected)
+        };
         return
     };
     if (facts[at].constant_value != 0:UInt8) {
@@ -10905,6 +10935,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             CaptureActionReceiver { val input <-, } -> {
                 capture_action_receiver(nodes, names, links, interfaces, facts, sites, code, plan, state, at, input);
+                return
+            };
+            WriteFunctorSelection { val input <-, val destination <-, val method <-, val local <-, } -> {
+                lower_functor_selection(nodes, names, links, interfaces, facts, sites, code, plan, state, at,
+                    input, destination, if (local) { plan.function_base + method } else { method });
                 return
             };
             InvokeActionReceiver { val receiver <-, val owner_site <-, val receiver32 <-, val receiver64 <-,

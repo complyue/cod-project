@@ -746,10 +746,10 @@ func check_returned_action_invocation(rows:const ModuleInterfaces in I, argument
     method:const BoundBodyAction in M, field:const BoundBodyAction in F, expected:const TypeKey in T)
     -> bool where {const owner I, const owner A, const owner M, const owner F, const owner T} {
     ref outer = make ActionRecipeShape {
-        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
     };
     ref inner = make ActionRecipeShape {
-        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
     };
     if (!read_action_recipe(rows, field.term, field.past, outer) || outer.slots != 1:UInt64 ||
         outer.receiver == no_node() || !action_value_result_slot(rows, outer.result) ||
@@ -913,10 +913,10 @@ func matches_bound_action_type(rows:const ModuleInterfaces in I, arguments:const
     where {const owner I, const owner A, const owner L, const owner R} {
     if (depth > 1:UInt64) return false;
     ref target = make ActionRecipeShape {
-        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
     };
     ref supply = make ActionRecipeShape {
-        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
     };
     if (!read_action_recipe(rows, left, field.past, target) ||
         !read_action_recipe(rows, right, formal.past, supply) || target.slots != supply.slots ||

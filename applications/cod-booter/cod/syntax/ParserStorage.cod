@@ -1604,16 +1604,24 @@ export func inspect_receiver_local(nodes:const ExprNodes in N, revision:UInt64, 
     }
 }
 
-export func syntax_is_action_type(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool
+func syntax_is_receiver_type(nodes:const ExprNodes in N, used:UInt64, at:UInt64, requires_function:bool) -> bool
     where {const owner N} {
     if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
-            ReceiverCallableType { val function_only <-, } -> !function_only;
+            ReceiverCallableType { val function_only <-, } -> function_only == requires_function;
             _ -> false
         };
         Vacant -> false
     }
+}
+
+export func syntax_is_action_type(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool where {const owner N} {
+    return syntax_is_receiver_type(nodes, used, at, false)
+}
+
+export func syntax_is_functor_type(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool where {const owner N} {
+    return syntax_is_receiver_type(nodes, used, at, true)
 }
 
 export data ReceiverSignatureSites {

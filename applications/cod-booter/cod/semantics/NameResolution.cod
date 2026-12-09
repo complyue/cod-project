@@ -1,4 +1,7 @@
-using "./../syntax/ParserStorage.cod" { ReceiverSignatureSites, inspect_receiver_signature, ActionSlotSites, inspect_action_slot, syntax_is_action_type };
+using "./../syntax/ParserStorage.cod" {
+    ReceiverSignatureSites, inspect_receiver_signature, ActionSlotSites, inspect_action_slot,
+    syntax_is_action_type, syntax_is_functor_type
+};
 using "./../syntax/ParserStorage.cod" { BinarySites, inspect_binary,
     BinarySyntax { IdentityBinary }, ComparisonRelation { Equal, Unequal } };
 using "./../syntax/ParserStorage.cod" { AstRow, integer_type_first, integer_type_past, arithmetic_operator_at, contains_name_syntax, collection_membership_call };
@@ -6932,7 +6935,8 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     # Field labels share a duplicate-check extent. An annotation borrows the
     # enclosing namespace, ending before the first label.
     val owner_past <- if (field) { (state.first) } else { (state.used) };
-    if (syntax_is_action_type(nodes, state.syntax_used, binding.annotation)) {
+    if (syntax_is_action_type(nodes, state.syntax_used, binding.annotation) ||
+        (!field && syntax_is_functor_type(nodes, state.syntax_used, binding.annotation))) {
         if (generic_field) {
             resolve_action_field_type(source, nodes, bindings, work, state, binding.annotation, owner_past)
         } else {
