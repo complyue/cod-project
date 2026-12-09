@@ -1251,6 +1251,15 @@ func register_repeated_action(links:const NameWork in L, code:NativeCommands in 
     return
 }
 
+func snapshot_action_selection(code:NativeCommands in C, plan:NativePlan in P,
+    destination:UInt64, locator:UInt64, entry:UInt64) -> void where {owner C, owner P} {
+    val tag <- new_slot(plan);
+    emit(code, plan, stored_action_tag(), tag, entry);
+    emit(code, plan, allocate_words(), destination, 2:UInt64);
+    emit(code, plan, store_target(), destination, locator);
+    emit(code, plan, store_target(), descriptor_word(code, plan, destination, 1:UInt64), tag)
+}
+
 func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, argument:UInt64, actual:UInt64) -> void
@@ -1277,11 +1286,7 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         };
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
-        val tag <- new_slot(plan);
-        emit(code, plan, stored_action_tag(), tag, entry);
-        emit(code, plan, allocate_words(), slot(argument), 2:UInt64);
-        emit(code, plan, store_target(), slot(argument), slot(actual));
-        emit(code, plan, store_target(), descriptor_word(code, plan, slot(argument), 1:UInt64), tag);
+        snapshot_action_selection(code, plan, slot(argument), slot(actual), entry);
         if (facts[argument].owner_chain != no_node()) {
             prepare_call_owner(nodes, facts, code, plan, state, argument)
         };
@@ -8994,8 +8999,8 @@ func capture_action_receiver(nodes:const ExprNodes in N, names:const NameBinding
         owner C, owner P, owner R} {
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    val controller <- region_controller(state, facts[at].owner);
-    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val controller <- extent_region_controller(facts, code, plan, state, facts[at].owner);
+    if (plan.diagnostic != 0:UInt8) return;
     command(code, plan, region_locator(), slot(at), controller, slot(input), 0:UInt64)
 }
 
@@ -9658,6 +9663,14 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
             }
         };
         if (!state.live) return;
+        if (facts[names[at].scope].kind == stored_action_loan() && facts[value].kind == action_receiver_loan()) {
+            val declaration <- names[value].declaration;
+            val nominal <- links[declaration].nominal_action_entry;
+            if (nominal == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+            val entry <- if (links[declaration].nominal_action_local) { plan.function_base + nominal } else { nominal };
+            snapshot_action_selection(code, plan, slot(at), prepared, entry);
+            (prepared <- slot(at)):void
+        };
         if (state.fitted_result_destination != no_node() && names[at].scope == state.active_function) {
             snapshot_fitted_result(code, plan, state, prepared, slot(at));
             (prepared <- slot(at)):void

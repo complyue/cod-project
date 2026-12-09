@@ -5266,6 +5266,15 @@ func selector_argument_owner(facts:const OperandFacts in F, operand:UInt64, lexi
     return if (facts[operand].owner == no_node()) { lexical } else { (facts[operand].owner) }
 }
 
+func nominal_action_view(names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, actual:UInt64, expected:UInt64) -> bool
+    where {const owner B, const owner L, const owner F} {
+    val declaration <- names[actual].declaration;
+    return declaration < actual && links[declaration].nominal_action_header != (no_node()):InterfaceRow &&
+        (links[declaration].nominal_action_input == no_node() || facts[actual].action_input != no_node()) &&
+        (!links[declaration].nominal_action_procedure || facts[expected].action_symbols != no_node())
+}
+
 func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, links:const NameWork in L,
     facts:OperandFacts in F, arguments:const TypeKeys in T, owners:CallOwners in O, cases:const ConstructorCaseFacts in C,
@@ -5279,11 +5288,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (kind == stored_action_loan() && operand < used && facts[operand].kind != never_result()) {
         if (checked_ref_argument(nodes, argument)) return wrong_operand_type();
         if (facts[operand].kind == action_receiver_loan()) {
-            val action <- names[operand].declaration;
-            if (action >= operand || links[action].nominal_action_header == (no_node()):InterfaceRow ||
-                (links[action].nominal_action_input != no_node() && facts[operand].action_input == no_node()) ||
-                (links[action].nominal_action_procedure && facts[formal].action_symbols == no_node()))
-                return unsupported_generic_type()
+            if (!nominal_action_view(names, links, facts, operand, formal)) return unsupported_generic_type()
         } else {
             if (facts[operand].kind != stored_action_loan()) return wrong_operand_type()
         };
@@ -5430,15 +5435,22 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             facts[operand].case_receipt == no_node() && facts[operand].reservation == no_node();
         if (checked_ref_argument(nodes, argument)) return unproved_owner();
         val action_loan <- action_record_result(facts, operand);
+        # An action result can retain this record under the same owner role.
+        # Admission still requires the exact checked target and actual owner below.
+        val action_receiver <- facts[definition].kind == stored_action_loan() &&
+            facts[formal].target_readonly != 0:UInt8 &&
+            facts[formal].owner == facts[definition].owner &&
+            (region_root || forwarded_record);
         if (source_only) {
             # An indexed loan already names this argument's original typed place.
-            if (!(permits_scoped_loan && (slot_call || region_root || forwarded_record || indexed || action_loan)) &&
+            if (!action_receiver &&
+                !(permits_scoped_loan && (slot_call || region_root || forwarded_record || indexed || action_loan)) &&
                 !receipt_loan_signature(nodes, links, facts, definition, first, used, revision,
                     allow_writable_array, scoped_aggregate_call, mixed_aggregate_loan))
                 return unproved_owner()
         } else {
             if (names[operand].kind != formal_binding()) {
-                if (!permits_scoped_loan) return unproved_owner();
+                if (!permits_scoped_loan && !action_receiver) return unproved_owner();
                 if (facts[operand].case_receipt == no_node()) {
                     val declaration <- names[operand].declaration;
                     val checked_local <- names[operand].kind == local_binding() && declaration < operand &&
@@ -14343,9 +14355,9 @@ func check_callable_tail(nodes:const ExprNodes in N, facts:const OperandFacts in
     return 0:UInt8;
 }
 
-func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F, arguments:const TypeKeys in T,
+func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, facts:OperandFacts in F, arguments:const TypeKeys in T,
                    at:UInt64, value:UInt64, used:UInt64, revision:UInt64, sealed_scope:UInt64)
-    -> UInt8 where {const owner N, const owner B, owner F, const owner T} {
+    -> UInt8 where {const owner N, const owner B, const owner L, owner F, const owner T} {
     val scope <- names[at].scope;
     if (scope < used && names[scope].kind == sum_constructor_binding()) return wrong_return_type();
     if (scope == sealed_scope && scope != no_node()) {
@@ -14378,6 +14390,14 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (value != no_node() && facts[value].kind == never_result()) return 0:UInt8;
     if (facts[result_site].kind == stored_action_loan()) {
         if (value == no_node()) return wrong_return_type();
+        if (facts[value].kind == action_receiver_loan()) {
+            if (!nominal_action_view(names, links, facts, value, result_site)) return unsupported_generic_type();
+            val issue <- check_action_view_contract(facts, result_site, value, arguments);
+            if (issue != 0:UInt8) return issue;
+            return if (facts[result_site].owner == facts[value].owner) { 0:UInt8 } else {
+                owner_conflict(nodes, facts[result_site].owner, facts[value].owner)
+            }
+        };
         return compatible_action_view(nodes, facts, result_site, value, arguments)
     };
     if (facts[result_site].kind == function_value_result()) {
@@ -14440,10 +14460,10 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
     return diagnostic;
 }
 
-func check_return(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F, arguments:const TypeKeys in T,
+func check_return(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, facts:OperandFacts in F, arguments:const TypeKeys in T,
                    at:UInt64, value:UInt64, used:UInt64, revision:UInt64, sealed_scope:UInt64)
-    -> UInt8 where {const owner N, const owner B, owner F, const owner T} {
-    val diagnostic <- validate_return(nodes, names, facts, arguments, at, value, used, revision, sealed_scope);
+    -> UInt8 where {const owner N, const owner B, const owner L, owner F, const owner T} {
+    val diagnostic <- validate_return(nodes, names, links, facts, arguments, at, value, used, revision, sealed_scope);
     if (diagnostic == 0:UInt8) { set_result(facts, at, never_result()); };
     return diagnostic;
 }
@@ -18445,11 +18465,14 @@ func check_action_binding(nodes:const ExprNodes in N, names:const NameBindings i
     if (inferred && facts[input].kind != generic_member_loan()) return wrong_operand_type();
     val owner <- if (inferred) { (facts[input].owner) } else { (names[signature.owner_name].declaration) };
     facts[at].action_declaration <- at;
-    if (owner >= used || (if (inferred) { region_placement_access(nodes, owner) == NotRegionHolder } else {
-        names[signature.owner_name].kind != owned_region_binding() || owner != facts[input].owner ||
-        (signature.result_mode == ReferenceFormal && names[signature.result_owner].declaration != owner)
-    }))
+    if (owner >= used || owner != facts[input].owner ||
+        (!owner_parameter(nodes, owner) && region_placement_access(nodes, owner) == NotRegionHolder) ||
+        (!inferred && signature.result_mode == ReferenceFormal && names[signature.result_owner].declaration != owner))
         return unproved_owner();
+    if (owner_parameter(nodes, owner)) {
+        require_owner(facts, owner, OwnerPlacement:OwnerRequirement);
+        require_regional_owner(facts, owner)
+    };
     val closed_receiver <- facts[input].kind == generic_member_loan() && facts[input].identity < members.product_count &&
         members.products[facts[input].identity].module == module &&
         members.products[facts[input].identity].arity == 0:UInt64 &&
@@ -24483,9 +24506,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 (ReturnValue { val value <- value, }) -> {
                     if (!published_syntax_id(nodes, revision, used, value)) return invalid_operand_tree();
-                    return check_return(nodes, names, facts, members.arguments, at, value.index, used, revision, sealed_scope);
+                    return check_return(nodes, names, links, facts, members.arguments, at, value.index, used, revision, sealed_scope);
                 };
-                (ReturnVoid) -> { return check_return(nodes, names, facts, members.arguments, at, no_node(), used, revision, sealed_scope); };
+                (ReturnVoid) -> { return check_return(nodes, names, links, facts, members.arguments, at, no_node(), used, revision, sealed_scope); };
                 ReturningCondition -> {
                     if (names[at].scope == no_node()) return 0:UInt8;
                     set_result(facts, at, scalar_bool());
