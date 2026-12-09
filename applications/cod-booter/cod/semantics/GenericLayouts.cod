@@ -144,6 +144,10 @@ func field_words(schemas:const AggregateFacts in A, imported:const ModuleInterfa
     return imported[header:InterfaceRow].object_words
 }
 
+# Stored callable fields use the owner's locator and one full selection word.
+export func stored_action_tag_offset() -> UInt64 { return 8:UInt64 }
+export func stored_action_size() -> UInt64 { return 16:UInt64 }
+
 func measure_backed_field(schemas:const AggregateFacts in A, work:const NameWork in J,
     imported:const ModuleInterfaces in G, ranges:const RecipeRanges in C,
     members:ConcreteMembers in M, field:UInt64)
@@ -154,10 +158,9 @@ func measure_backed_field(schemas:const AggregateFacts in A, work:const NameWork
     val identity <- members.fields[field].target.identity;
     val mode <- members.fields[field].mode;
     if (kind == action_signature_type()) {
-        # An unsigned owner-format offset followed by one UInt32 method discriminator.
-        members.fields[field].backed.size32 <- 8:UInt64;
-        members.fields[field].backed.align32 <- 4:UInt64;
-        members.fields[field].backed.size64 <- 16:UInt64;
+        members.fields[field].backed.size32 <- stored_action_size();
+        members.fields[field].backed.align32 <- 8:UInt64;
+        members.fields[field].backed.size64 <- stored_action_size();
         (members.fields[field].backed.align64 <- 8:UInt64):void;
         return
     };

@@ -27,6 +27,7 @@ using "./../semantics/NameResolution.cod" { brand_type, selector_abstraction, sl
 using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
 using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
+using "./../semantics/GenericLayouts.cod" { stored_action_tag_offset, stored_action_size };
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish, concrete_type_word };
 using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
@@ -7355,8 +7356,9 @@ func store_action_field(code:NativeCommands in C, plan:NativePlan in P, state:Lo
     address:UInt64, width:UInt64, locator:UInt64, tag:UInt64) -> void where {owner C, owner P, owner R} {
     access_graph_edge(code, plan, state, width, address, locator, true);
     val tag_cell <- new_slot(plan);
-    graph_field_address(code, plan, state, tag_cell, address, width, 4:UInt64, 8:UInt64);
-    emit(code, plan, store_u32(), tag_cell, tag)
+    val offset <- stored_action_tag_offset();
+    graph_field_address(code, plan, state, tag_cell, address, width, offset, offset);
+    emit(code, plan, store_target(), tag_cell, tag)
 }
 
 func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -9096,7 +9098,7 @@ func lower_stored_action_rebind(nodes:const ExprNodes in N, names:const NameBind
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val extent <- new_slot(plan);
-    choose_graph_word(code, plan, state, extent, width, 8:UInt64, 16:UInt64);
+    emit(code, plan, word_constant(), extent, stored_action_size());
     command(code, plan, region_address(), field, controller, locator, extent);
     val selected <- descriptor_load(code, plan, slot(input), 0:UInt64);
     val tag <- descriptor_load(code, plan, slot(input), 1:UInt64);
@@ -9109,8 +9111,9 @@ func load_stored_action(code:NativeCommands in C, plan:NativePlan in P, state:Lo
     val selected <- new_slot(plan);
     val tag <- new_slot(plan);
     access_graph_edge(code, plan, state, width, field, selected, false);
-    graph_field_address(code, plan, state, tag, field, width, 4:UInt64, 8:UInt64);
-    emit(code, plan, load_u32(), tag, tag);
+    val offset <- stored_action_tag_offset();
+    graph_field_address(code, plan, state, tag, field, width, offset, offset);
+    emit(code, plan, load_target(), tag, tag);
     emit(code, plan, allocate_words(), destination, 2:UInt64);
     emit(code, plan, store_target(), destination, selected);
     emit(code, plan, store_target(), descriptor_word(code, plan, destination, 1:UInt64), tag)
@@ -13952,7 +13955,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         operations = dbmr_operations; pending = make DbmrSchemaIds(0:UInt64, no_node());
         used <- 0:UInt64; next_schema <- dbmr_schema_used; overhead <- 0:UInt64
     };
-    val dbmr_problem <- prepare_dbmr_operations(cases, interfaces, local_types, published, type_prefix, module,
+    val dbmr_problem <- prepare_dbmr_operations(cases, interfaces, local_types, members, published, type_prefix, module,
         dbmr_schemas, first_dbmr, schema_commands, dbmr);
     if (dbmr_problem != no_node()) {
         plan.node <- dbmr_problem;

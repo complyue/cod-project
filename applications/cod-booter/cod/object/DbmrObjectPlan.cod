@@ -1,15 +1,16 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ReferenceFormal, PointerFormal, ValueFormal, ExplicitValueFormal } };
 using "./../semantics/NameResolution.cod" {
-    record_type, array_type, named_region_schema, brand_type, numeric_brand_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64,
+    record_type, array_type, closed_product_binding, named_region_schema, brand_type, numeric_brand_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64,
     builtin_i32, builtin_i64, builtin_f32, builtin_f64
 };
 using "./../semantics/AggregateSchemas.cod" graph_scalar_size;
 using "./../semantics/NativeDeclarations.cod" { read_published_array_index, ArrayIndexDomain };
+using "./../semantics/GenericTypes.cod" { ConcreteMembers, closed_member_formal_term };
 using "./../semantics/CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { PublishedRegionAcquisition, RegionPublication } };
 using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaces, InterfaceRow, find_interface, named_region_interface, enum_type,
     AggregateStorage { CoDBitsAggregate, UnprovedAggregate }, ExceptionSchema { OrdinarySchema },
-    InterfacePayload { RecipeRequiredRoot, RecordReferenceField, FixedValueField, RawExtentField, RawArrayField, RebindableArrayField }
+    InterfacePayload { GenericProduct, RecipeField, RecipeApplication, RecipeRequiredRoot, RecordReferenceField, FixedValueField, RawExtentField, RawArrayField, RebindableArrayField }
 };
 using "./NativeCommands.cod" {
     NativeCommands, NativeCommand, DbmrSchemaIds, dbmr_builtin_name_base,
@@ -147,10 +148,79 @@ proc add_array_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R
         add_recipe_command(rows, recipes, dbmr_definition(), table[header].defining_module, axis, element, 0:UInt64)
 }
 
+func completed_owner_product(members:const ConcreteMembers in M, module:UInt64, declaration:UInt64) -> UInt64
+    where {const owner M} {
+    for (candidate in 0:UInt64 .. members.product_count) {
+        if (members.products[candidate].complete && members.products[candidate].arity == 0:UInt64 &&
+            members.products[candidate].module == module && members.products[candidate].declaration == declaration)
+            return candidate;
+    };
+    return no_node()
+}
+
+# An owner-only family has one concrete member. Its completed layout, including
+# field order and offsets, belongs to that member and can differ from its recipe.
+proc add_owner_product_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R,
+    reachable:ReachableDbmrShapes in S, interfaces:const ModuleInterfaces in I,
+    local_types:const ModuleInterfaces in L, view:const DbmrInterfaces in V,
+    table:const ModuleInterfaces in T, members:const ConcreteMembers in M, row:UInt64, base:UInt64) -> bool
+    where {owner C, owner R, owner S, const owner I, const owner L, const owner V, const owner T, const owner M} {
+    val module <- table[row:InterfaceRow].defining_module;
+    val declaration <- table[row:InterfaceRow].declaration;
+    val product <- completed_owner_product(members, module, declaration);
+    if (product == no_node() || members.products[product].backed.size32 == 0:UInt64 ||
+        members.products[product].root_schema != no_node()) return false;
+    val count <- members.products[product].field_count;
+    if (!add_recipe_command(rows, recipes, dbmr_shape(), 80:UInt64, base + row, count, 1:UInt64) ||
+        !add_recipe_command(rows, recipes, dbmr_geometry(), members.products[product].backed.size32,
+            members.products[product].backed.align32, members.products[product].backed.size64,
+            members.products[product].backed.align64) ||
+        !add_recipe_command(rows, recipes, dbmr_definition(), module, 0:UInt64, 0:UInt64, 0:UInt64))
+        return false;
+    val field <- members.products[product].first_field;
+    val written <- 0:UInt64;
+    val target <- no_node();
+    val flags <- 0:UInt64;
+    for (member in row + 1:UInt64 .. row + 1:UInt64 + table[row:InterfaceRow].entry_count) {
+        if (case table[member:InterfaceRow].payload of { RecipeField -> true; _ -> false }) {
+            if (written >= count || members.fields[field].declaration != table[member:InterfaceRow].declaration ||
+                (members.fields[field].mode != ValueFormal && members.fields[field].mode != ExplicitValueFormal))
+                return false;
+            target <- add_dbmr_shape(interfaces, local_types, view, reachable,
+                members.fields[field].target.type_kind, members.fields[field].target.module,
+                members.fields[field].target.identity, false);
+            flags <- (if (members.fields[field].readonly) { 4:UInt64 } else { 0:UInt64 }) +
+                (if (members.fields[field].fixed) { 8:UInt64 } else { 0:UInt64 });
+            if (target == no_node() || !add_recipe_command(rows, recipes, dbmr_field(), base + member,
+                members.fields[field].backed.offset32, members.fields[field].backed.offset64,
+                target * 16:UInt64 + flags)) return false;
+            field <- members.fields[field].next;
+            (written <- written + 1:UInt64):void
+        }
+    };
+    return written == count
+}
+
+func add_closed_root_target(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
+    view:const DbmrInterfaces in V, reachable:ReachableDbmrShapes in S, table:const ModuleInterfaces in T,
+    field:InterfaceRow) -> UInt64 where {const owner I, const owner L, const owner V, owner S, const owner T} {
+    val module <- table[field].type_module;
+    val limit <- if (module == view.module) { (view.local) } else { (view.imported) };
+    val term <- closed_member_formal_term(table, limit, module, table[field].type_identity);
+    if (term == no_node() || table[term:InterfaceRow].entry_count != 1:UInt64) return no_node();
+    return case table[(term + 1:UInt64):InterfaceRow].payload of {
+        RecipeApplication { val defining_module <-, val declaration <-, val arguments <-, val mode <-, }
+            | arguments == 0:UInt64 && mode == 0:UInt8 ->
+                add_dbmr_shape(interfaces, local_types, view, reachable, record_type(), defining_module, declaration, true);
+        _ -> no_node()
+    }
+}
+
 proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R, reachable:ReachableDbmrShapes in S,
     interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
-    view:const DbmrInterfaces in V, table:const ModuleInterfaces in T, row:UInt64, base:UInt64, kind:UInt8, backed:bool)
-    -> bool where {owner C, owner R, owner S, const owner I, const owner L, const owner V, const owner T} {
+    view:const DbmrInterfaces in V, table:const ModuleInterfaces in T, members:const ConcreteMembers in M,
+    row:UInt64, base:UInt64, kind:UInt8, backed:bool)
+    -> bool where {owner C, owner R, owner S, const owner I, const owner L, const owner V, const owner T, const owner M} {
     val header <- row:InterfaceRow;
     val count <- table[header].entry_count;
     val first <- row + 1:UInt64;
@@ -180,6 +250,10 @@ proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in
         };
         return true
     };
+    if (kind == record_type() && backed &&
+        (case table[header].payload of { GenericProduct { val parameters <-, } -> parameters == 0:UInt64; _ -> false })) {
+        return add_owner_product_recipe(rows, recipes, reachable, interfaces, local_types, view, table, members, row, base)
+    };
     val root <- kind == named_region_schema();
     val expected <- if (root) { named_region_interface() } else { record_type() };
     if (table[header].interface_kind != expected || table[header].declared_c ||
@@ -206,10 +280,15 @@ proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in
             else { if (mode == ReferenceFormal) { 1:UInt64 }
             else { if (mode == PointerFormal) { 2:UInt64 } else { no_node() } } };
         target_kind <- table[member:InterfaceRow].value_kind;
-        if (storage == no_node() || (storage != 0:UInt64 && (!backed ||
-            (target_kind != record_type() && !(target_kind == array_type() && storage == 1:UInt64))))) return false;
-        target <- add_dbmr_shape(interfaces, local_types, view, reachable, target_kind,
-            table[member:InterfaceRow].type_module, table[member:InterfaceRow].type_identity, storage != 0:UInt64);
+        if (storage == no_node() || (storage != 0:UInt64 && !backed)) return false;
+        if (root && storage == 1:UInt64 && target_kind == closed_product_binding()) {
+            target <- add_closed_root_target(interfaces, local_types, view, reachable, table, member:InterfaceRow)
+        } else {
+            if (storage != 0:UInt64 &&
+                target_kind != record_type() && !(target_kind == array_type() && storage == 1:UInt64)) return false;
+            (target <- add_dbmr_shape(interfaces, local_types, view, reachable, target_kind,
+                table[member:InterfaceRow].type_module, table[member:InterfaceRow].type_identity, storage != 0:UInt64)):void
+        };
         if (target == no_node()) return false;
         fixed <- case table[member:InterfaceRow].payload of {
             RecipeRequiredRoot { val fixed <-, } -> fixed;
@@ -228,9 +307,9 @@ proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in
 }
 
 proc prepare_dbmr_recipe(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
-    view:const DbmrInterfaces in V, ref var rows:NativeCommands in C, recipes:DbmrRecipes in R,
-    module:UInt64, schema:UInt64, root:UInt64, id:UInt64)
-    -> bool where {const owner I, const owner L, const owner V, owner C, owner R} {
+    view:const DbmrInterfaces in V, members:const ConcreteMembers in M,
+    ref var rows:NativeCommands in C, recipes:DbmrRecipes in R, module:UInt64, schema:UInt64, root:UInt64, id:UInt64)
+    -> bool where {const owner I, const owner L, const owner V, const owner M, owner C, owner R} {
     val maximum <- (view.imported + view.local) * 2:UInt64 + 8:UInt64;
     ref shapes = make DbmrShapes(maximum, make DbmrShape { kind <- 0:UInt8; row <- no_node(); backed <- false });
     ref ordinals = make DbmrOrdinals(maximum, no_node());
@@ -255,10 +334,10 @@ proc prepare_dbmr_recipe(interfaces:const ModuleInterfaces in I, local_types:con
                 !add_recipe_command(rows, recipes, dbmr_shape(), 83:UInt64, builtin_name(kind), 0:UInt64, 0:UInt64) ||
                 !add_recipe_command(rows, recipes, dbmr_geometry(), bytes, bytes, bytes, bytes)) return false
         } else { if (row < view.imported) {
-            if (!add_nominal_recipe(rows, recipes, reachable, interfaces, local_types, view, interfaces, row, 0:UInt64,
+            if (!add_nominal_recipe(rows, recipes, reachable, interfaces, local_types, view, interfaces, members, row, 0:UInt64,
                 kind, reachable.shapes[ordinal].backed)) return false
         } else {
-            if (!add_nominal_recipe(rows, recipes, reachable, interfaces, local_types, view, local_types, row - view.imported,
+            if (!add_nominal_recipe(rows, recipes, reachable, interfaces, local_types, view, local_types, members, row - view.imported,
                 view.imported, kind, reachable.shapes[ordinal].backed)) return false
         } };
     };
@@ -266,10 +345,10 @@ proc prepare_dbmr_recipe(interfaces:const ModuleInterfaces in I, local_types:con
 }
 
 proc prepare_dbmr_operation(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
-    view:const DbmrInterfaces in V, known:const DbmrSchemaIds in I,
+    view:const DbmrInterfaces in V, members:const ConcreteMembers in M, known:const DbmrSchemaIds in I,
     ref var rows:NativeCommands in C, recipes:DbmrRecipes in R,
     at:UInt64, module:UInt64, schema:UInt64, path:UInt64, width:UInt64, source:UInt64)
-    -> bool where {const owner I, const owner L, const owner V, owner C, owner R} {
+    -> bool where {const owner I, const owner L, const owner V, const owner M, owner C, owner R} {
     val root <- find_dbmr_row(interfaces, local_types, view, module, schema);
     if (root == no_node() || recipes.overhead >= no_node() - 64:UInt64) return false;
     # The completed root row fixes the revision, reachable field meanings and both layouts.
@@ -281,7 +360,7 @@ proc prepare_dbmr_operation(interfaces:const ModuleInterfaces in I, local_types:
         id <- recipes.pending[root];
         if (id == no_node()) {
             id <- recipes.next_schema;
-            if (id == no_node() || !prepare_dbmr_recipe(interfaces, local_types, view, rows, recipes, module, schema, root, id))
+            if (id == no_node() || !prepare_dbmr_recipe(interfaces, local_types, view, members, rows, recipes, module, schema, root, id))
                 return false;
             recipes.pending[root] <- id;
             (recipes.next_schema <- id + 1:UInt64):void
@@ -300,9 +379,9 @@ export func first_dbmr_operation(cases:const ConstructorCaseFacts in C) -> UInt6
 }
 
 export proc prepare_dbmr_operations(cases:const ConstructorCaseFacts in C, interfaces:const ModuleInterfaces in I,
-    local_types:const ModuleInterfaces in L, published:UInt64, local:UInt64, module:UInt64, known:const DbmrSchemaIds in I,
-    first:UInt64, ref var rows:NativeCommands in A, recipes:DbmrRecipes in R) -> UInt64
-    where {const owner C, const owner I, const owner L, owner A, owner R} {
+    local_types:const ModuleInterfaces in L, members:const ConcreteMembers in M, published:UInt64, local:UInt64,
+    module:UInt64, known:const DbmrSchemaIds in I, first:UInt64, ref var rows:NativeCommands in A, recipes:DbmrRecipes in R)
+    -> UInt64 where {const owner C, const owner I, const owner L, const owner M, owner A, owner R} {
     if (first == no_node()) return no_node();
     if (published > interfaces.size || local > local_types.size ||
         published >= no_node() / 64:UInt64 || local >= no_node() / 64:UInt64) return first;
@@ -310,12 +389,12 @@ export proc prepare_dbmr_operations(cases:const ConstructorCaseFacts in C, inter
     for (at in first .. cases.size) {
         case cases[at] of {
             PublishedRegionAcquisition { val schema <-, val schema_module <-, val path <-, val width <- ptr_bits, } -> {
-                if (!prepare_dbmr_operation(interfaces, local_types, view, known, rows, recipes,
+                if (!prepare_dbmr_operation(interfaces, local_types, view, members, known, rows, recipes,
                     at, schema_module, schema, path, width, no_node()))
                     return at
             };
             RegionPublication { val schema <-, val schema_module <-, val source <-, val path <-, } -> {
-                if (!prepare_dbmr_operation(interfaces, local_types, view, known, rows, recipes,
+                if (!prepare_dbmr_operation(interfaces, local_types, view, members, known, rows, recipes,
                     at, schema_module, schema, path, no_node(), source))
                     return at
             };
