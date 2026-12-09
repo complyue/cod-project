@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static const uint64_t cod_llvm_stable_action_bit = UINT64_C(1) << 63;
+
 static inline uint64_t cod_llvm_fatal_category(cod_llvm_fatal_reason fault) {
   return UINT64_MAX - (uint64_t)fault;
 }
@@ -19,10 +21,16 @@ static inline uint64_t cod_llvm_fatal_category(cod_llvm_fatal_reason fault) {
 typedef struct cod_llvm_function {
   LLVMValueRef value;
   size_t unit;
-  uint32_t action_tag;
+  uint64_t action_tag;
   bool begun;
   bool here_entry;
 } cod_llvm_function;
+
+typedef struct cod_llvm_action_selection {
+  uint64_t tag;
+  size_t entry;
+  cod_llvm_literal_spelling meaning;
+} cod_llvm_action_selection;
 
 typedef struct cod_llvm_exception_name {
   uint64_t category, site, offset;
@@ -43,13 +51,15 @@ typedef struct cod_llvm_construction {
   LLVMBasicBlockRef *blocks;
   LLVMValueRef current, print, format, program, entry_active, entry_failure;
   LLVMValueRef host_arguments, actor_pending, actor_called;
-  LLVMValueRef action_table;
+  LLVMValueRef action_table, action_lookup;
   LLVMTypeRef action_table_type;
   LLVMBasicBlockRef entry;
   const cod_llvm_command_unit *units;
   cod_llvm_exception_name *exception_names;
+  cod_llvm_action_selection *action_selections;
   cod_llvm_dbmr_descriptors *dbmr_schemas;
   size_t exception_name_count, exception_name_capacity;
+  size_t action_selection_count, action_selection_capacity;
   size_t dbmr_schema_count, dbmr_schema_capacity;
   size_t unit_count, unit_index, function_count, functions_to_begin;
   uint64_t site_base, site_limit;
@@ -947,9 +957,15 @@ static bool cod_llvm_invoke_words(cod_llvm_construction *state, cod_llvm_command
     type = LLVMFunctionType(state->result, NULL, 0, false);
   } else if (command.opcode == COD_LLVM_INVOKE_ACTION) {
     if (command.a >= slots || !state->action_table || count < 2) return false;
-    LLVMValueRef indices[] = {cod_llvm_word(state, 0), cod_llvm_read_word(state, command.a)};
-    LLVMValueRef cell = LLVMBuildGEP2(builder, state->action_table_type, state->action_table, indices, 2, "");
-    function = LLVMBuildLoad2(builder, state->pointer, cell, "action.entry");
+    LLVMValueRef tag = cod_llvm_read_word(state, command.a);
+    if (state->action_lookup)
+      function = LLVMBuildCall2(builder, LLVMGlobalGetValueType(state->action_lookup), state->action_lookup,
+                                &tag, 1, "action.entry");
+    else {
+      LLVMValueRef indices[] = {cod_llvm_word(state, 0), tag};
+      LLVMValueRef cell = LLVMBuildGEP2(builder, state->action_table_type, state->action_table, indices, 2, "");
+      function = LLVMBuildLoad2(builder, state->pointer, cell, "action.entry");
+    }
     type = LLVMFunctionType(state->result, state->word_parameters, count, false);
   } else {
     if (command.a >= state->function_count) return false;
@@ -1569,9 +1585,16 @@ static int cod_llvm_dbmr_compare_members(const void *left, const void *right) {
   return prefix ? prefix : (a.length > b.length) - (a.length < b.length);
 }
 
-static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_t *at, size_t end,
-    size_t count, cod_llvm_dbmr_shape *shape, cod_llvm_dbmr_shape *wide,
-    cod_llvm_dbmr_field *fields, cod_llvm_dbmr_field *wide_fields, cod_llvm_dbmr_member *members) {
+static int cod_llvm_dbmr_compare_choices(const void *left, const void *right) {
+  const uint64_t a = ((const cod_llvm_dbmr_action_choice *)left)->tag;
+  const uint64_t b = ((const cod_llvm_dbmr_action_choice *)right)->tag;
+  return (a > b) - (a < b);
+}
+
+static bool cod_llvm_dbmr_shape_records(const cod_llvm_construction *state, const cod_llvm_command_unit *unit,
+    size_t *at, size_t end, size_t count, cod_llvm_dbmr_shape *shape, cod_llvm_dbmr_shape *wide,
+    cod_llvm_dbmr_field *fields, cod_llvm_dbmr_field *wide_fields, cod_llvm_dbmr_member *members,
+    cod_llvm_dbmr_action_choice *choices) {
   if (end - *at < 2) return false;
   cod_llvm_command head = cod_llvm_word_record(unit->records, (*at)++);
   cod_llvm_command geometry = cod_llvm_word_record(unit->records, (*at)++);
@@ -1587,9 +1610,18 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_
   const bool record = cod_llvm_dbmr_record(shape->kind);
   const bool brand = cod_llvm_dbmr_brand(shape->kind);
   const bool array = shape->kind == 'A';
+  const bool action = shape->kind == 'D';
+  uint64_t action_arity = 0;
   if (brand && (shape->count || shape->backed)) return false;
   if (array && (shape->count || !shape->backed)) return false;
-  if (record || shape->kind == 'E' || brand || array) {
+  if (action) {
+    if (!choices || shape->backed || *at == end) return false;
+    cod_llvm_command definition = cod_llvm_word_record(unit->records, (*at)++);
+    if (definition.opcode != COD_LLVM_DBMR_DEFINITION || definition.a < 2 || definition.a > UINT_MAX ||
+        definition.b || definition.c || definition.d) return false;
+    action_arity = definition.a;
+    shape->actions = choices;
+  } else if (record || shape->kind == 'E' || brand || array) {
     if (*at == end) return false;
     cod_llvm_command definition = cod_llvm_word_record(unit->records, (*at)++);
     if (definition.opcode != COD_LLVM_DBMR_DEFINITION || definition.d ||
@@ -1624,6 +1656,13 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_
       fields[i].offset = value.b;
       wide_fields[i] = fields[i];
       wide_fields[i].offset = value.c;
+    } else if (action) {
+      if (value.opcode != COD_LLVM_DBMR_ACTION_CHOICE || value.a >= state->function_count ||
+          value.b >= count || value.c || value.d) return false;
+      const cod_llvm_function *entry = &state->functions[value.a];
+      if (entry->action_tag < cod_llvm_stable_action_bit || LLVMCountParams(entry->value) != action_arity)
+        return false;
+      choices[i] = (cod_llvm_dbmr_action_choice){.tag = entry->action_tag, .receiver = (size_t)value.b};
     } else {
       if (value.opcode != COD_LLVM_DBMR_MEMBER || value.d ||
           !cod_llvm_dbmr_literal(unit, value.a, &members[i].name) ||
@@ -1633,35 +1672,48 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_
   }
   if (shape->kind == 'E' && shape->count > 1)
     qsort(members, shape->count, sizeof(*members), cod_llvm_dbmr_compare_members);
+  if (action && shape->count > 1)
+    qsort(choices, shape->count, sizeof(*choices), cod_llvm_dbmr_compare_choices);
   return true;
 }
 
 static bool cod_llvm_dbmr_schema_records(cod_llvm_construction *state, const cod_llvm_command_unit *unit,
                                         size_t at, cod_llvm_command begin) {
   if (state->current || state->argument_count || begin.a != state->dbmr_schema_count ||
-      begin.a >= state->dbmr_schema_capacity || begin.d || !begin.b ||
+      begin.a >= state->dbmr_schema_capacity || begin.d > 1 || !begin.b ||
       begin.b > begin.c / 2 || begin.c > unit->count - at ||
       begin.b > PTRDIFF_MAX / (2 * sizeof(cod_llvm_dbmr_shape)) ||
       begin.c > PTRDIFF_MAX / (2 * sizeof(cod_llvm_dbmr_field)) ||
       begin.c > PTRDIFF_MAX / sizeof(cod_llvm_dbmr_member)) return false;
   const size_t count = (size_t)begin.b, capacity = (size_t)begin.c, end = at + capacity;
+  size_t identity_count = count;
+  const cod_llvm_command profile = cod_llvm_word_record(unit->records, at);
+  const bool actions = profile.opcode == COD_LLVM_DBMR_ACTION_PROFILE;
+  const bool tagged = begin.d || actions;
+  if (actions) {
+    if (!profile.a || profile.a > count || profile.b || profile.c || profile.d ||
+        capacity > PTRDIFF_MAX / sizeof(cod_llvm_dbmr_action_choice) || count > (capacity - 1) / 2) return false;
+    identity_count = (size_t)profile.a;
+    ++at;
+  }
   cod_llvm_dbmr_shape *shapes = calloc(count * 2, sizeof(*shapes));
   cod_llvm_dbmr_field *fields = calloc(capacity * 2, sizeof(*fields));
   cod_llvm_dbmr_member *members = calloc(capacity, sizeof(*members));
+  cod_llvm_dbmr_action_choice *choices = actions ? calloc(capacity, sizeof(*choices)) : NULL;
   bool ready = false;
-  if (shapes && fields && members) {
+  if (shapes && fields && members && (!actions || choices)) {
     size_t used = 0;
     bool parsed = true;
     for (size_t i = 0; parsed && i < count; ++i) {
-      parsed = cod_llvm_dbmr_shape_records(unit, &at, end, count, &shapes[i], &shapes[i + count],
-          fields + used, fields + capacity + used, members + used);
+      parsed = cod_llvm_dbmr_shape_records(state, unit, &at, end, count, &shapes[i], &shapes[i + count],
+          fields + used, fields + capacity + used, members + used, choices ? choices + used : NULL);
       used += shapes[i].count;
     }
     if (parsed && at == end && shapes[0].kind == 'R') {
       LLVMModuleRef module = state->session->module;
       if ((*LLVMGetTarget(module) && *LLVMGetDataLayoutStr(module)) || cod_llvm_configure_object_target(module)) {
-        LLVMValueRef narrow = cod_llvm_emit_dbmr_schema(module, 32, shapes, count);
-        LLVMValueRef wide = cod_llvm_emit_dbmr_schema(module, 64, shapes + count, count);
+        LLVMValueRef narrow = cod_llvm_emit_dbmr_schema_profile(module, 32, shapes, count, identity_count, tagged);
+        LLVMValueRef wide = cod_llvm_emit_dbmr_schema_profile(module, 64, shapes + count, count, identity_count, tagged);
         if (narrow && wide) {
           state->dbmr_schemas[state->dbmr_schema_count++] = (cod_llvm_dbmr_descriptors){narrow, wide};
           ready = true;
@@ -1669,6 +1721,7 @@ static bool cod_llvm_dbmr_schema_records(cod_llvm_construction *state, const cod
       }
     }
   }
+  free(choices);
   free(members);
   free(fields);
   free(shapes);
@@ -2323,7 +2376,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
 }
 
 typedef struct cod_llvm_limits {
-  size_t labels, slots, exception_names, dbmr_schemas;
+  size_t labels, slots, exception_names, dbmr_schemas, action_selections;
   unsigned arity;
   uint64_t site_limit;
   bool owned_outcomes, native_calls, native_entries, host_arguments, actor_outcomes;
@@ -2407,6 +2460,9 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
       }
       if (command.opcode != COD_LLVM_DECLARE) continue;
       if (command.b > UINT_MAX || command.b > unit->count) return false;
+      if (command.d > 2 && (command.d - 2 > unit->literal_count ||
+          ++limits->action_selections > UINT_MAX ||
+          limits->action_selections > PTRDIFF_MAX / sizeof(cod_llvm_action_selection))) return false;
       if (command.b > limits->arity) limits->arity = (unsigned)command.b;
     }
   }
@@ -2454,6 +2510,93 @@ static bool cod_llvm_finish_exception_names(cod_llvm_construction *state) {
   return true;
 }
 
+static uint64_t cod_llvm_action_selection_tag(cod_llvm_literal_spelling meaning) {
+  uint64_t hash = UINT64_C(14695981039346656037);
+  const unsigned char version[] = "CoD action selection 1";
+  for (size_t i = 0; i < sizeof(version); ++i)
+    hash = (hash ^ version[i]) * UINT64_C(1099511628211);
+  for (size_t i = 0; i < meaning.size; ++i)
+    hash = (hash ^ meaning.bytes[i]) * UINT64_C(1099511628211);
+  return hash | cod_llvm_stable_action_bit;
+}
+
+static bool cod_llvm_collect_action_selection(cod_llvm_construction *state, const cod_llvm_command_unit *unit,
+                                             cod_llvm_command command) {
+  const uint64_t literal = command.d - 2;
+  if (literal > unit->literal_count || state->action_selection_count == state->action_selection_capacity) return false;
+  const cod_llvm_literal_spelling meaning = unit->literals[literal - 1];
+  if (!meaning.bytes || !meaning.size) return false;
+  state->action_selections[state->action_selection_count++] = (cod_llvm_action_selection){
+    .tag = cod_llvm_action_selection_tag(meaning), .entry = (size_t)command.a, .meaning = meaning
+  };
+  return true;
+}
+
+static int cod_llvm_compare_action_tags(const void *left, const void *right) {
+  const uint64_t a = ((const cod_llvm_action_selection *)left)->tag;
+  const uint64_t b = ((const cod_llvm_action_selection *)right)->tag;
+  return (a > b) - (a < b);
+}
+
+static bool cod_llvm_finish_action_selections(cod_llvm_construction *state) {
+  const size_t count = state->action_selection_count;
+  if (count != state->action_selection_capacity) return false;
+  if (!count) return true;
+  cod_llvm_action_selection *choices = state->action_selections;
+  qsort(choices, count, sizeof(*choices), cod_llvm_compare_action_tags);
+  size_t unique = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const cod_llvm_action_selection choice = choices[i];
+    cod_llvm_function *function = &state->functions[choice.entry];
+    if (!function->action_tag || function->action_tag >= cod_llvm_stable_action_bit) return false;
+    function->action_tag = choice.tag;
+    if (unique && choices[unique - 1].tag == choice.tag) {
+      const cod_llvm_action_selection *previous = &choices[unique - 1];
+      if (previous->meaning.size != choice.meaning.size ||
+          memcmp(previous->meaning.bytes, choice.meaning.bytes, choice.meaning.size) ||
+          LLVMGlobalGetValueType(state->functions[previous->entry].value) != LLVMGlobalGetValueType(function->value))
+        return false;
+    } else {
+      choices[unique++] = choice;
+    }
+  }
+  state->action_selection_count = unique;
+  return true;
+}
+
+static void cod_llvm_emit_action_lookup(cod_llvm_construction *state, uint32_t local_count) {
+  LLVMContextRef context = state->session->context;
+  LLVMValueRef lookup = LLVMAddFunction(state->session->module, "cod.action.selection",
+      LLVMFunctionType(state->pointer, &state->word, 1, false));
+  LLVMSetLinkage(lookup, LLVMInternalLinkage);
+  state->action_lookup = lookup;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(context, lookup, "entry");
+  LLVMBasicBlockRef fallback = LLVMAppendBasicBlockInContext(context, lookup, "local");
+  LLVMBasicBlockRef unknown = LLVMAppendBasicBlockInContext(context, lookup, "unknown");
+  LLVMValueRef tag = LLVMGetParam(lookup, 0);
+  LLVMPositionBuilderAtEnd(builder, entry);
+  LLVMValueRef dispatch = LLVMBuildSwitch(builder, tag, fallback, (unsigned)state->action_selection_count);
+  for (size_t i = 0; i < state->action_selection_count; ++i) {
+    const cod_llvm_action_selection *choice = &state->action_selections[i];
+    LLVMBasicBlockRef selected = LLVMAppendBasicBlockInContext(context, lookup, "selected");
+    LLVMAddCase(dispatch, cod_llvm_word(state, choice->tag), selected);
+    LLVMPositionBuilderAtEnd(builder, selected);
+    LLVMBuildRet(builder, state->functions[choice->entry].value);
+  }
+  LLVMPositionBuilderAtEnd(builder, fallback);
+  LLVMBasicBlockRef local = LLVMAppendBasicBlockInContext(context, lookup, "local.entry");
+  LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntULE, tag, cod_llvm_word(state, local_count), ""),
+                  local, unknown);
+  LLVMPositionBuilderAtEnd(builder, local);
+  LLVMValueRef indices[] = {cod_llvm_word(state, 0), tag};
+  LLVMValueRef cell = LLVMBuildGEP2(builder, state->action_table_type, state->action_table, indices, 2, "");
+  LLVMBuildRet(builder, LLVMBuildLoad2(builder, state->pointer, cell, ""));
+  LLVMPositionBuilderAtEnd(builder, unknown);
+  LLVMBuildRet(builder, LLVMConstNull(state->pointer));
+  LLVMClearInsertionPosition(builder);
+}
+
 static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_llvm_limits *limits) {
   cod_llvm_session *session = state->session;
   bool entry_declared = false;
@@ -2466,14 +2609,15 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
       if (command.opcode == COD_LLVM_EXCEPTION_NAME &&
           !cod_llvm_collect_exception_name(state, unit, site_base, command)) return false;
       if (command.opcode != COD_LLVM_DECLARE) continue;
-      if (command.a >= state->function_count || state->functions[command.a].value || command.c > 1 || command.d > 2)
+      if (command.a >= state->function_count || state->functions[command.a].value || command.c > 1)
         return false;
       const bool entry = command.c != 0;
       const bool here_entry = command.d == 1;
-      const bool action_entry = command.d == 2;
+      const bool action_entry = command.d >= 2;
       if (entry && (entry_declared || command.b != 0 || command.d)) return false;
       if (here_entry && command.b == 0) return false;
       if (action_entry && (command.b < 2 || actions == UINT32_MAX)) return false;
+      if (command.d > 2 && !cod_llvm_collect_action_selection(state, unit, command)) return false;
       LLVMTypeRef result = entry ? LLVMInt32TypeInContext(session->context) : state->result;
       LLVMTypeRef signature = LLVMFunctionType(result, state->word_parameters, (unsigned)command.b, 0);
       char name[32];
@@ -2489,15 +2633,18 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
     }
     if (state->unit_count > 1) site_base += unit->source_size + UINT64_C(1);
   }
+  if (!cod_llvm_finish_action_selections(state)) return false;
   if (actions) {
     const uint64_t count = (uint64_t)actions + 1;
     if (count > PTRDIFF_MAX / sizeof(LLVMValueRef)) return false;
     LLVMValueRef *entries = malloc((size_t)count * sizeof(*entries));
     if (!entries) return false;
-    entries[0] = LLVMConstNull(state->pointer);
+    LLVMValueRef absent = LLVMConstNull(state->pointer);
+    for (uint64_t ordinal = 0; ordinal < count; ++ordinal) entries[ordinal] = absent;
     for (size_t index = 0; index < state->function_count; ++index) {
       const cod_llvm_function *function = &state->functions[index];
-      if (function->action_tag) entries[function->action_tag] = function->value;
+      if (function->action_tag && function->action_tag <= actions)
+        entries[function->action_tag] = function->value;
     }
     state->action_table_type = LLVMArrayType2(state->pointer, count);
     state->action_table = LLVMAddGlobal(session->module, state->action_table_type, "cod.action.entries");
@@ -2505,6 +2652,7 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
     LLVMSetGlobalConstant(state->action_table, true);
     LLVMSetInitializer(state->action_table, LLVMConstArray2(state->pointer, entries, count));
     free(entries);
+    if (state->action_selection_count) cod_llvm_emit_action_lookup(state, actions);
   }
   return (entry_declared || (limits->native_entries && !cod_llvm_needs_host_main(limits))) &&
       cod_llvm_finish_exception_names(state);
@@ -2698,6 +2846,7 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
     .units = units, .unit_count = unit_count, .function_count = function_count,
     .site_base = unit_count > 1 ? 1 : 0, .site_limit = limits.site_limit, .owned_outcomes = limits.owned_outcomes,
     .exception_name_capacity = limits.exception_names, .dbmr_schema_capacity = limits.dbmr_schemas,
+    .action_selection_capacity = limits.action_selections,
     .actor_outcomes = limits.actor_outcomes, .bounds_words = limits.bounds_words
   };
   LLVMTypeRef outcome_fields[6 + COD_LLVM_MAX_BOUNDS_WORDS] =
@@ -2721,6 +2870,10 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
     state.exception_names = malloc(limits.exception_names * sizeof(*state.exception_names));
     if (!state.exception_names) goto done;
   }
+  if (limits.action_selections) {
+    state.action_selections = malloc(limits.action_selections * sizeof(*state.action_selections));
+    if (!state.action_selections) goto done;
+  }
   if (limits.dbmr_schemas) {
     state.dbmr_schemas = malloc(limits.dbmr_schemas * sizeof(*state.dbmr_schemas));
     if (!state.dbmr_schemas) goto done;
@@ -2743,6 +2896,7 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
   success = true;
 
 done:
+  free(state.action_selections);
   free(state.dbmr_schemas);
   free(state.native_parameters);
   free(state.exception_names);
