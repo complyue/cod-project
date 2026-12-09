@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Reuse one worktree per development chat
+
+<a id="h-one-worktree-per-development-chat-20261208"></a>
+**H-ONE-WORKTREE-PER-DEVELOPMENT-CHAT-20261208.** The project user assigned each development chat one dedicated worktree. Successive tasks switch PR branches there. Each new worktree requires the user’s explicit approval before creation. [Current rule](AGENTS.md#temporary-worktrees-and-side-chats) · [User decision](codex://threads/01a1d485-00a9-7022-96a1-6d7b5faecfd5)
+
 ## 2026-12-08 — Default the stride in a sheet method group
 
 <a id="k-caller-slice-default-20261208"></a>
@@ -1245,7 +1250,7 @@ The user settled the native-buffer case with “CoD按 native C 是一个绝对�
 ## 2026-12-03 — Close temporary worktrees with each assignment
 
 <a id="h-parallel-worktree-closeout-20261203"></a>
-**H-PARALLEL-WORKTREE-CLOSEOUT-20261203.** The project user asked for temporary parallel checkouts to live under the external worklogs and be cleaned up when work finishes. [The worktree rule](AGENTS.md#temporary-worktrees-and-side-chats) requires same-turn closeout and a named owner, consumer and review point for any retained checkout. [User request](codex://threads/01a1d485-00a9-7022-96a1-6d7b5faecfd5)
+**H-PARALLEL-WORKTREE-CLOSEOUT-20261203.** The project user asked for temporary parallel checkouts to live under the external worklogs and be cleaned up when work finishes. [The December 3 worktree rule](https://github.com/complyue/cod-project/blob/69d69ff0867c1c4bc98b253af1ec2c46b2e2168c/AGENTS.md#temporary-worktrees-and-side-chats) required same-turn closeout and a named owner, consumer and review point for any retained checkout. [User request](codex://threads/01a1d485-00a9-7022-96a1-6d7b5faecfd5)
 
 ## 2026-12-03 — Include built-in regions in production tuning and classify DBMR space exhaustion
 
@@ -4042,7 +4047,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-25 — Teach product inheritance and receiver interfaces in the idiom guide
 
 <a id="k-idiomatic-oo-showcase-20261125"></a>
-**K-IDIOMATIC-OO-SHOWCASE-20261125.** [Guide r10](docs/IdiomaticCoD.md#choose-a-storage-parent-and-a-receiver-interface) applies the confirmed parent-construction, field-shadowing, receiver and dispatch contracts to worked examples. The [syntax showcase](toolchain/syntax/showcase.cod) collects the corresponding source forms and other single-file syntax in short excerpts. The [preview index](toolchain/syntax/README.md) describes the gallery. [D-DOC-IDIOMATICS](design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695, continues the existing writing and source-style requirements. Previous guide and showcase: `ff6b68ac70ef139ef26bb7507fbe4ca959a41f76:docs/IdiomaticCoD.md` and `ff6b68ac70ef139ef26bb7507fbe4ca959a41f76:toolchain/syntax/showcase.cod`.
+**K-IDIOMATIC-OO-SHOWCASE-20261125.** [Guide r10](docs/IdiomaticCoD.md#choose-a-storage-parent-and-a-receiver-interface) applies the confirmed parent-construction, field-shadowing, receiver and dispatch contracts to worked examples. The [syntax showcase](https://github.com/complyue/cod-project/blob/0a88f783d3bb6ab7c09b8ba86cba9d510c434f26/toolchain/syntax/showcase.cod) collects the corresponding source forms and other single-file syntax in short excerpts. The [preview index](toolchain/syntax/README.md) describes the gallery. [D-DOC-IDIOMATICS](design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695, continues the existing writing and source-style requirements. Previous guide and showcase: `ff6b68ac70ef139ef26bb7507fbe4ca959a41f76:docs/IdiomaticCoD.md` and `ff6b68ac70ef139ef26bb7507fbe4ca959a41f76:toolchain/syntax/showcase.cod`.
 
 ## 2026-11-25 — Review imported functions with one literal return
 
