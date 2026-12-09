@@ -4994,13 +4994,13 @@ export proc complete_graph_profile(handle diagnostic:DiagnosticDestination in D,
     }
 }
 
-proc complete_hosted_project(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
+proc prepare_project_inputs(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
     handle diagnostic:DiagnosticDestination in D, key:const KeyLookup in K,
     strings:StringTable in G, packages:PackageInputs in G, objects:ObjectPublications in G,
-    run:DiagnosticRuns in G) -> CompilerStatus where {const owner S, const owner A, owner D, const owner K, owner G} {
+    run:DiagnosticRuns in G, require_project:bool) -> CompilerStatus where {const owner S, const owner A, owner D, const owner K, owner G} {
     ref os_error = make UInt64 { 0:UInt64 };
     val selected <- try {
-        load_package_inputs(canonical, strings, packages, os_error, false)
+        load_package_inputs(canonical, strings, packages, os_error, require_project)
     } catch (error:const DirectoryStorageException) {
         os_error <- error.os_error;
         Rejected
@@ -5009,7 +5009,7 @@ proc complete_hosted_project(handle opened:SourceRevision in S, handle canonical
         report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed
     };
-    if (selected != Complete) {
+    if (selected != Complete || (require_project && packages.project_first >= packages.project_past)) {
         # A relative-only graph has no logical import to attach this setup
         # diagnostic to. Its selected command is the lookup context.
         ref target = make PackageEdge {
@@ -5255,6 +5255,10 @@ export proc compile_graph(handle opened:SourceRevision in S, handle canonical:Pa
         lookup_path(canonical, strings, index, key);
         if (result.tree.revision != index.next_revision || key.id != no_visit() || insert_visit(canonical, true, strings, index, key) != Complete)
             return ScratchFailed;
+        if (ready && packages.project_repository != no_string()) {
+            val prepared <- prepare_project_inputs(opened, canonical, diagnostic, key, strings, packages, objects, run, true);
+            if (prepared != Complete) return prepared
+        };
         ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         ref target = make ABITypeLayouts(if (builds_object(purpose)) { host_layout_entries() } else { 0:UInt64 },
             make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
@@ -5268,7 +5272,7 @@ export proc compile_graph(handle opened:SourceRevision in S, handle canonical:Pa
             published, strings, index, run);
         if (coverage != Complete || purpose != (HostedRun:GraphPurpose) ||
             objects.host_launch_paths / 32:UInt64 % 2:UInt64 == 0:UInt64) return coverage;
-        return complete_hosted_project(opened, canonical, diagnostic, key, strings, packages, objects, run)
+        return prepare_project_inputs(opened, canonical, diagnostic, key, strings, packages, objects, run, false)
     } catch (error:const SourceOpenException) {
         report_source_open_error(diagnostic, error.os_error);
         return SourceOpenFailed

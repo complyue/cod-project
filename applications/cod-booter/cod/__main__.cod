@@ -6,6 +6,7 @@ using "./NativeCommand.cod" { RunDirectory, ChildArguments, CommandPreparationEx
     run_paths, link_run_image,
     append_child_argument, launch_run_image, clean_run_directory };
 using "./ObjectCompiler.cod" { compile_object, check_declarations, compile_providers, compile_hosted };
+using "./SourceStorage.cod" SourceBytes;
 using "./CompilerStatus.cod" CompilerStatus;
 using "os" { argv, exit };
 using "std:text-storage" { utf8_size, utf8_byte };
@@ -17,7 +18,7 @@ proc "C" prepare_native_target(assembly:bool) -> bool;
 enum CommandLineResult:UInt8 {
     ObjectCommand, CheckCommand, ProviderCommand, RunCommand,
     CommandUsage, DiagnosticLimitArgument, GraphCapacityArgument,
-    StringCapacityArgument, PointerWidthArgument, PointerWidthEqualsArgument,
+    StringCapacityArgument, PointerWidthArgument, PointerWidthEqualsArgument, ProjectIdentityArgument,
 }
 
 data CommandLine {
@@ -28,6 +29,8 @@ data CommandLine {
     string_table_cap:UInt64,
     max_diagnostics:UInt64,
     lexical_ptr_bits:UInt64,
+    project_git_url:UInt64,
+    project_stable_branch:UInt64,
     no_bounds_checks:bool,
 }
 
@@ -38,6 +41,7 @@ enum LimitOption:UInt8 {
 enum ArgumentKind:UInt8 {
     Operand, CheckFlag, ProviderFlag, RunFlag, TailSeparator, DisableBoundsFlag,
     DiagnosticsFlag, GraphCapacityFlag, StringCapacityFlag, PointerWidthFlag, PointerWidthEqualsFlag,
+    ProjectGitUrlFlag, ProjectStableBranchFlag, ProjectIdentityEqualsFlag,
 }
 
 func matches_argument(text:const CString in T, spelling:const String in S, prefix:bool)
@@ -57,6 +61,10 @@ func argument_kind(text:const CString in T) -> ArgumentKind where {const owner T
     if (matches_argument(text, "--string-table-cap", false)) return StringCapacityFlag:ArgumentKind;
     if (matches_argument(text, "--ptr-bits", false)) return PointerWidthFlag:ArgumentKind;
     if (matches_argument(text, "--ptr-bits=", true)) return PointerWidthEqualsFlag:ArgumentKind;
+    if (matches_argument(text, "--project-git-url", false)) return ProjectGitUrlFlag:ArgumentKind;
+    if (matches_argument(text, "--project-stable-branch", false)) return ProjectStableBranchFlag:ArgumentKind;
+    if (matches_argument(text, "--project-git-url=", true) || matches_argument(text, "--project-stable-branch=", true))
+        return ProjectIdentityEqualsFlag:ArgumentKind;
     if (matches_argument(text, "--no-bounds-checks", false)) return DisableBoundsFlag:ArgumentKind;
     if (matches_argument(text, "--check-declarations", false)) return CheckFlag:ArgumentKind;
     if (matches_argument(text, "--emit-c-provider", false)) return ProviderFlag:ArgumentKind;
@@ -169,6 +177,8 @@ func command_kind(argument:ArgumentKind) -> CommandLineResult {
 func complete_command(output:CommandLine in O, kind:CommandLineResult, count:UInt64,
     first:UInt64, second:UInt64, third:UInt64, tail:UInt64)
     -> CommandLineResult where {const owner O} {
+    if ((output.project_git_url == 0:UInt64) != (output.project_stable_branch == 0:UInt64))
+        return ProjectIdentityArgument:CommandLineResult;
     if (kind == (ProviderCommand:CommandLineResult)) {
         if (count != 3:UInt64) return CommandUsage:CommandLineResult
     } else {
@@ -191,6 +201,8 @@ proc parse_command_line(output:CommandLine in O) -> CommandLineResult where {con
     output.string_table_cap <- 0:UInt64;
     output.max_diagnostics <- 0:UInt64;
     output.lexical_ptr_bits <- 0:UInt64;
+    output.project_git_url <- 0:UInt64;
+    output.project_stable_branch <- 0:UInt64;
     output.no_bounds_checks <- false;
     val argc <- argv.size;
     if (argc <= 1:UInt64) return CommandUsage:CommandLineResult;
@@ -198,12 +210,20 @@ proc parse_command_line(output:CommandLine in O) -> CommandLineResult where {con
     val kind <- (ObjectCommand:CommandLineResult);
     val argument <- (Operand:ArgumentKind);
     val pending <- (NoLimitOption:LimitOption);
+    val identity_flag <- (Operand:ArgumentKind);
     val count <- 0:UInt64;
     val first <- 0:UInt64;
     val second <- 0:UInt64;
     val third <- 0:UInt64;
     for (index in 1:UInt64 .. argc) {
-        if (pending != (NoLimitOption:LimitOption)) {
+        if (identity_flag != (Operand:ArgumentKind)) {
+            if (utf8_size(argv[index]) == 0:UInt64 || matches_argument(argv[index], "--", true))
+                return ProjectIdentityArgument:CommandLineResult;
+            if (identity_flag == (ProjectGitUrlFlag:ArgumentKind)) {
+                (output.project_git_url <- index):void
+            } else { (output.project_stable_branch <- index):void };
+            (identity_flag <- (Operand:ArgumentKind)):void
+        } else { if (pending != (NoLimitOption:LimitOption)) {
             if (!set_option(output, pending, parse_limit(argv[index], pending))) return option_error(pending);
             (pending <- (NoLimitOption:LimitOption)):void
         } else {
@@ -211,11 +231,17 @@ proc parse_command_line(output:CommandLine in O) -> CommandLineResult where {con
             if (argument == (TailSeparator:ArgumentKind) && kind == (RunCommand:CommandLineResult) && count >= 2:UInt64)
                 return complete_command(output, kind, count, first, second, third, index + 1:UInt64);
             if (argument == (PointerWidthEqualsFlag:ArgumentKind)) return PointerWidthEqualsArgument:CommandLineResult;
+            if (argument == (ProjectIdentityEqualsFlag:ArgumentKind)) return ProjectIdentityArgument:CommandLineResult;
             pending <- limit_option(argument);
             if (pending != (NoLimitOption:LimitOption)) {
                 if (option_present(output, pending)) return option_error(pending)
             } else { if (argument == (DisableBoundsFlag:ArgumentKind)) {
                 (output.no_bounds_checks <- true):void
+            } else { if (argument == (ProjectGitUrlFlag:ArgumentKind) || argument == (ProjectStableBranchFlag:ArgumentKind)) {
+                if ((argument == (ProjectGitUrlFlag:ArgumentKind) && output.project_git_url != 0:UInt64) ||
+                    (argument == (ProjectStableBranchFlag:ArgumentKind) && output.project_stable_branch != 0:UInt64))
+                    return ProjectIdentityArgument:CommandLineResult;
+                (identity_flag <- argument):void
             } else {
                 case count of {
                     0:UInt64 -> { first <- index; (kind <- command_kind(argument)):void };
@@ -224,9 +250,10 @@ proc parse_command_line(output:CommandLine in O) -> CommandLineResult where {con
                     _ -> { return CommandUsage:CommandLineResult }
                 };
                 (count <- count + 1:UInt64):void
-            } }
-        }
+            } } }
+        } }
     };
+    if (identity_flag != (Operand:ArgumentKind)) return ProjectIdentityArgument:CommandLineResult;
     if (pending != (NoLimitOption:LimitOption)) return option_error(pending);
     return complete_command(output, kind, count, first, second, third, argc)
 }
@@ -248,52 +275,60 @@ proc usage(problem:CommandLineResult) -> Int32 {
         PointerWidthEqualsArgument -> {
             command_message("cod-booter: write --ptr-bits followed by 32 or 64 as a separate argument\n")
         };
+        ProjectIdentityArgument -> {
+            command_message("cod-booter: provide --project-git-url URL and --project-stable-branch BRANCH together, with separate nonempty values\n")
+        };
         _ -> {
             command_message("usage: cod-booter [OPTIONS] SOURCE OUTPUT\n");
             command_message("       cod-booter [OPTIONS] --check-declarations SOURCE\n");
             command_message("       cod-booter [OPTIONS] --emit-c-provider SOURCE DIRECTORY\n");
             command_message("       cod-booter [OPTIONS] --run SOURCE [NATIVE_INPUT] [-- ARGUMENTS...]\n");
-            command_message("options: --max-diagnostics N, --graph-capacity N, --string-table-cap N, --ptr-bits 32|64, --no-bounds-checks\n")
+            command_message("options: --max-diagnostics N, --graph-capacity N, --string-table-cap N, --ptr-bits 32|64, --no-bounds-checks\n");
+            command_message("         --project-git-url URL --project-stable-branch BRANCH\n")
         }
     };
     return 64:Int32
 }
 
 proc compile_cli(handle input:Path in A, handle output:Path in Z,
-                     handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64)
-    -> CompilerStatus where {const owner A, const owner Z, owner D} {
+    handle diagnostic:DiagnosticDestination in D, options:const CommandLine in O, identity_text:const SourceBytes in I, repository_past:UInt64)
+    -> CompilerStatus where {const owner A, const owner Z, owner D, const owner O, const owner I} {
     own handle catalog:IntrinsicCatalog <- make own handle IntrinsicCatalog();
     return catalog_use(catalog) (spellings, exports) => {
-        continue compile_object(input, output, diagnostic, graph_capacity, string_limit, no_bounds_checks, lexical_ptr_bits, spellings, exports);
-    };
+        continue compile_object(input, output, diagnostic, options.graph_capacity, options.string_table_cap,
+            options.no_bounds_checks, options.lexical_ptr_bits, identity_text, repository_past, spellings, exports)
+    }
 }
 
-proc check_cli(handle input:Path in A, handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64)
-    -> CompilerStatus
-    where {const owner A, owner D} {
+proc check_cli(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
+    options:const CommandLine in O, identity_text:const SourceBytes in I, repository_past:UInt64)
+    -> CompilerStatus where {const owner A, owner D, const owner O, const owner I} {
     own handle catalog:IntrinsicCatalog <- make own handle IntrinsicCatalog();
     return catalog_use(catalog) (spellings, exports) => {
-        continue check_declarations(input, diagnostic, graph_capacity, string_limit, no_bounds_checks, lexical_ptr_bits, spellings, exports);
-    };
+        continue check_declarations(input, diagnostic, options.graph_capacity, options.string_table_cap,
+            options.no_bounds_checks, options.lexical_ptr_bits, identity_text, repository_past, spellings, exports)
+    }
 }
 
 proc providers_cli(handle input:Path in A, handle directory:Path in P,
-                       handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64)
-    -> CompilerStatus where {const owner A, const owner P, owner D} {
+    handle diagnostic:DiagnosticDestination in D, options:const CommandLine in O, identity_text:const SourceBytes in I, repository_past:UInt64)
+    -> CompilerStatus where {const owner A, const owner P, owner D, const owner O, const owner I} {
     own handle catalog:IntrinsicCatalog <- make own handle IntrinsicCatalog();
     return catalog_use(catalog) (spellings, exports) => {
-        continue compile_providers(input, directory, diagnostic, graph_capacity, string_limit, no_bounds_checks, lexical_ptr_bits, spellings, exports);
-    };
+        continue compile_providers(input, directory, diagnostic, options.graph_capacity, options.string_table_cap,
+            options.no_bounds_checks, options.lexical_ptr_bits, identity_text, repository_past, spellings, exports)
+    }
 }
 
-proc hosted_cli(handle input:Path in A, handle output:Path in Z, handle directory:Path in P,
-                    handle capture:HostLaunchCapture in L,
-                    handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64)
-    -> CompilerStatus where {const owner A, const owner Z, const owner P, owner L, owner D} {
+proc hosted_cli(handle input:Path in A, handle output:Path in Z,
+    handle directory:Path in P, handle capture:HostLaunchCapture in L,
+    handle diagnostic:DiagnosticDestination in D, options:const CommandLine in O, identity_text:const SourceBytes in I, repository_past:UInt64)
+    -> CompilerStatus where {const owner A, const owner Z, const owner P, owner L, owner D, const owner O, const owner I} {
     own handle catalog:IntrinsicCatalog <- make own handle IntrinsicCatalog();
     return catalog_use(catalog) (spellings, exports) => {
-        continue compile_hosted(input, output, directory, capture, diagnostic, graph_capacity, string_limit, no_bounds_checks, lexical_ptr_bits, spellings, exports);
-    };
+        continue compile_hosted(input, output, directory, capture, diagnostic, options.graph_capacity, options.string_table_cap,
+            options.no_bounds_checks, options.lexical_ptr_bits, identity_text, repository_past, spellings, exports)
+    }
 }
 
 proc start_child(handle stage:RunDirectory in R, handle capture:HostLaunchCapture in L,
@@ -314,9 +349,8 @@ proc start_child(handle stage:RunDirectory in R, handle capture:HostLaunchCaptur
 }
 
 proc run_staged(handle stage:RunDirectory in R, handle input:Path in A,
-    handle diagnostic:DiagnosticDestination in D, options:const CommandLine in O)
-    -> Int32
-    where {const owner R, const owner A, owner D, const owner O} {
+    handle diagnostic:DiagnosticDestination in D, options:const CommandLine in O, identity_text:const SourceBytes in I, repository_past:UInt64)
+    -> Int32 where {const owner R, const owner A, owner D, const owner O, const owner I} {
     try {
         own handle directory_path:PathOwner <- make own handle PathOwner();
         own handle object_path:PathOwner <- make own handle PathOwner();
@@ -324,8 +358,7 @@ proc run_staged(handle stage:RunDirectory in R, handle input:Path in A,
         handle directory:Path = make handle Path() in directory_path;
         handle output:Path = make handle Path() in object_path;
         own handle capture:HostLaunchCapture <- make own handle HostLaunchCapture();
-        val compiled <- hosted_cli(input, output, directory, capture, diagnostic,
-            options.graph_capacity, options.string_table_cap, options.no_bounds_checks, options.lexical_ptr_bits);
+        val compiled <- hosted_cli(input, output, directory, capture, diagnostic, options, identity_text, repository_past);
         val status <- finish_command(input, diagnostic, compiled);
         if (status != 0:Int32) return status;
         val linked <- if (options.output == 0:UInt64) {
@@ -360,16 +393,28 @@ proc dispatch_command(mode:CommandLineResult, options:const CommandLine in O)
         val diagnostic_limit:UInt64 <- options.max_diagnostics;
         own handle reports:LauncherDiagnostics <- make own handle LauncherDiagnostics(diagnostic_limit);
         handle diagnostic:DiagnosticDestination = make handle DiagnosticDestination() in reports;
+        val repository_past <- if (options.project_git_url == 0:UInt64) { 0:UInt64 } else {
+            utf8_size(argv[options.project_git_url])
+        };
+        val branch_size <- if (options.project_stable_branch == 0:UInt64) { 0:UInt64 } else {
+            utf8_size(argv[options.project_stable_branch])
+        };
+        ref identity_text = make SourceBytes(repository_past + branch_size, 0:UInt8);
+        for (at in 0:UInt64 .. repository_past) {
+            (identity_text[at] <- utf8_byte(argv[options.project_git_url], at)):void
+        };
+        for (at in 0:UInt64 .. branch_size) {
+            (identity_text[repository_past + at] <- utf8_byte(argv[options.project_stable_branch], at)):void
+        };
 
         if (mode == (RunCommand:CommandLineResult)) {
             own handle stage:RunDirectory <- make own handle RunDirectory();
-            val status <- run_staged(stage, input, diagnostic, options);
+            val status <- run_staged(stage, input, diagnostic, options, identity_text, repository_past);
             val cleanup <- clean_run_directory(stage);
             return if (status != 0:Int32) { status } else { cleanup }
         };
         if (mode == (CheckCommand:CommandLineResult)) {
-            val checked <- check_cli(input, diagnostic, options.graph_capacity, options.string_table_cap,
-                options.no_bounds_checks, options.lexical_ptr_bits);
+            val checked <- check_cli(input, diagnostic, options, identity_text, repository_past);
             return finish_command(input, diagnostic, checked)
         };
         own handle output_path:PathOwner <- make own handle PathOwner();
@@ -379,11 +424,9 @@ proc dispatch_command(mode:CommandLineResult, options:const CommandLine in O)
         };
         handle output:Path = make handle Path() in output_path;
         val compiled <- if (mode == (ProviderCommand:CommandLineResult)) {
-            providers_cli(input, output, diagnostic, options.graph_capacity, options.string_table_cap,
-                options.no_bounds_checks, options.lexical_ptr_bits)
+            providers_cli(input, output, diagnostic, options, identity_text, repository_past)
         } else {
-            compile_cli(input, output, diagnostic, options.graph_capacity, options.string_table_cap,
-                options.no_bounds_checks, options.lexical_ptr_bits)
+            compile_cli(input, output, diagnostic, options, identity_text, repository_past)
         };
         return finish_command(input, diagnostic, compiled)
     } catch (error:const CommandPreparationException) {
@@ -401,6 +444,7 @@ proc command_status() -> Int32 {
     ref options = make CommandLine {
         source <- 0:UInt64; output <- 0:UInt64; application_tail <- 0:UInt64;
         graph_capacity <- 0:UInt64; string_table_cap <- 0:UInt64; max_diagnostics <- 0:UInt64;
+        project_git_url <- 0:UInt64; project_stable_branch <- 0:UInt64;
         lexical_ptr_bits <- 0:UInt64; no_bounds_checks <- false
     };
     val mode <- parse_command_line(options);

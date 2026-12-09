@@ -1,4 +1,5 @@
 using "./../SourceStorage.cod" SourceBytes;
+using "./../StringTable.cod" { StringTable, StringId, intern_string, no_string };
 
 export data PackageSourceRoot {
     path_first:UInt64,
@@ -18,6 +19,21 @@ export data PackageInputs {
     used:UInt64,
     project_first:UInt64,
     project_past:UInt64,
+    project_repository:StringId,
+    project_stable_branch:StringId,
     root_checked:bool,
     ready:bool,
+}
+
+export proc retain_project_identity(text:const SourceBytes in I, past:UInt64,
+    strings:StringTable in G, packages:PackageInputs in G) -> bool where {const owner I, owner G} {
+    if (text.size == 0:UInt64) return past == 0:UInt64;
+    if (past == 0:UInt64 || past >= text.size) return false;
+    val repository <- intern_string(strings, text, 0:UInt64, past);
+    if (repository == no_string()) return false;
+    val branch <- intern_string(strings, text, past, text.size);
+    if (branch == no_string()) return false;
+    packages.project_repository <- repository;
+    packages.project_stable_branch <- branch;
+    return true
 }
