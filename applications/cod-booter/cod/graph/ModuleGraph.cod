@@ -1853,7 +1853,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             child_return <- no_node(); action <- no_node(); action_body <- no_node(); normal_test <- no_node()
         });
         checked <- analyze_bound_operands(source, nodes, selected, names, work, interfaces, interface_count,
-            local_types, type_prefix, spellings, spelling_used, progress[0:UInt64].identity, facts, call_targets, owners, views, cases, members, entries, method_count, published_arguments, published_fields,
+            local_types, type_prefix, spellings, spelling_used, progress[0:UInt64].identity, facts, call_targets, owners, views, cases, members, aggregate, entries, method_count, published_arguments, published_fields,
             generic_bodies, generic_operations, generic_arguments, generic_counts, progress[0:UInt64].function_base + used, omitted_void, result);
         if (checked && text.size != 0:UInt64) { collect_text_outcomes(interfaces, facts, text, used) };
         checked <- checked && analyze_bound_declaration_completion(
@@ -2325,7 +2325,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     });
     val operands_ready <- check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, local, local_count, owners, fields, views,
-        members, cases, demand, entries, method_count, published_arguments, published_fields, generic_bodies,
+        members, aggregate_facts, cases, demand, entries, method_count, published_arguments, published_fields, generic_bodies,
         generic_operations, generic_arguments, generic_counts, method_base, omitted_void, call_targets, operands, returns);
     if (!operands_ready) {
         if (returns.rejected == 0:UInt64 || operands.diagnostic != 0:UInt8) {
@@ -3283,7 +3283,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         request_imported_product_fields(published_interfaces, interface_count, selected, imported_fields_site, used, imported_fields)
     };
     ref members = make ConcreteMembers {
-        array_count <- 0:UInt64; argument_count <- 0:UInt64;
+        array_count <- 0:UInt64; abstract_count <- 0:UInt64; argument_count <- 0:UInt64;
         product_count <- 0:UInt64; field_count <- 0:UInt64; initializer_count <- 0:UInt64;
         products = member_products; arrays = array_members; abstractions = abstract_members;
         arguments = member_arguments; fields = member_fields; initializers = initializer_writes;

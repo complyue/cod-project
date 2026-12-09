@@ -884,7 +884,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
                                    spellings:const SourceBytes in I, spelling_used:UInt64,
                                    module:UInt64, facts:OperandFacts in F, ref var call_targets:CallTargets in F,
                                    owners:CallOwners in O, views:const SuppliedViews in H,
-                                   cases:const ConstructorCaseFacts in H, members:ConcreteMembers in M,
+                                   cases:const ConstructorCaseFacts in H, members:ConcreteMembers in M, schemas:const AggregateFacts in A,
                                    entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G,
                                    published_fields:const GenericBodyOperations in G,
                                    ref var bodies:GenericObjectBodies in P, ref var operations:GenericBodyOperations in P,
@@ -893,7 +893,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
                                    ref var omitted_void:OmittedVoidNeeds in U,
                                    result:ModuleBindingResult in R) -> bool
     where {const owner S, const owner N, const owner X, const owner Y, owner W, const owner I, owner J,
-           owner F, owner O, const owner H, owner M, const owner G, owner P, owner U, owner R} {
+           owner F, owner O, const owner H, owner M, const owner A, const owner G, owner P, owner U, owner R} {
     val declaration <- first_extended_declaration(nodes, work, result.frontend.tree, true);
     if (declaration != no_node()) {
         binding_diagnostic(nodes, result, module_binding_failed(), unsupported_module_declaration(), declaration);
@@ -916,7 +916,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     });
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, local, local_count, owners, fields, views,
-        members, cases, executable,
+        members, schemas, cases, executable,
         entries, method_count, published_arguments, published_fields, bodies, operations, staged_arguments, counts, method_base, omitted_void, call_targets, operands, recovery) ||
         !complete_operand_owner_views(nodes, result.frontend.tree, bindings, work, views, cases, facts, call_targets, owners, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);

@@ -262,6 +262,7 @@ using "./NativeDeclarations.cod" SuppliedView { BoundHandleSymbolRead, AmbientHa
     ScalarSymbolRead, ScalarSymbolInstallation, BoundHostProcessExit, BoundHostWorkingDirectory, BoundRuntimeActorDone };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead, FixedAggregateFit };
 using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
+using "./GenericLayouts.cod" complete_generic_product_result;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms, direct_record_conformance, abstract_type_marker,
     local_sum_constructor, SumConstructorPosition,
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code, floating_literal_range,
@@ -13907,13 +13908,13 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
                 links:NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
                 interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64,
                 local_interfaces:const ModuleInterfaces in J, local_count:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
-                    views:const SuppliedViews in H, members:ConcreteMembers in M,
+                    views:const SuppliedViews in H, members:ConcreteMembers in M, schemas:const AggregateFacts in A,
                 cases:const ConstructorCaseFacts in C,
                 demand:const DeclarationDemands in D, generic:GenericCallWork in Q,
                 ref var call_targets:CallTargets in F, report:OperandCheckResult in R, recovery:ReturnRecovery in R,
                 at:UInt64, used:UInt64, revision:UInt64, outer:UInt64) -> bool
     where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I, const owner J,
-           owner O, const owner X, const owner H, owner M, const owner C, const owner D, owner Q, owner R} {
+           owner O, const owner X, const owner H, owner M, const owner A, const owner C, const owner D, owner Q, owner R} {
     ref selection = make CaseSites { subject <- no_node(); items <- no_node(); };
     if (!inspect_case(nodes, revision, used, at, selection)) return operand_problem(report, at, invalid_operand_tree());
     val subject <- selection.subject;
@@ -14047,7 +14048,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             if (reached) { match_case_arm(facts, coverage, subject, expression, member, mode); } else {};
             context <- enter_case_context(facts, outer, expression);
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields,
-                views, members, cases, demand, generic, call_targets, report, recovery,
+                views, members, schemas, cases, demand, generic, call_targets, report, recovery,
                                      cursor, item, used, revision, context, no_node())) return false;
             diagnostic <- finish_case_arm(nodes, names, links, facts, coverage, at, expression, member, borrowed, used, revision, arm, mode);
             if (diagnostic != 0:UInt8) return operand_problem(report, at, diagnostic);
@@ -14063,7 +14064,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             } else {};
             context <- enter_case_context(facts, outer, item);
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields,
-                views, members, cases, demand, generic, call_targets, report, recovery,
+                views, members, schemas, cases, demand, generic, call_targets, report, recovery,
                                      cursor, item, used, revision, context, no_node())) return false;
             diagnostic <- merge_case_breaks(nodes, names, facts, last_exit, at, expression, reached, used, revision);
             if (reached) {
@@ -18459,12 +18460,14 @@ func apply_static_array_result(links:const NameWork in L, facts:OperandFacts in 
     return 0:UInt8
 }
 
-func apply_generic_result(links:const NameWork in L, facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
-    contracts:const ModuleInterfaces in C, published:UInt64,
-    members:ConcreteMembers in M, owners:const PreparedGenericOwners in O, at:UInt64, first:UInt64, past:UInt64,
-    signature:const GenericCallSignature in S, argument_first:UInt64, arity:UInt64, argument:UInt64, local:bool,
+func apply_generic_result(names:const NameBindings in B, links:const NameWork in L, facts:OperandFacts in F,
+    interfaces:const ModuleInterfaces in I, contracts:const ModuleInterfaces in C, published:UInt64,
+    local_interfaces:const ModuleInterfaces in J, local_count:UInt64,
+    members:ConcreteMembers in M, schemas:const AggregateFacts in A, owners:const PreparedGenericOwners in O, at:UInt64, first:UInt64, past:UInt64,
+    signature:const GenericCallSignature in S, argument_first:UInt64, arity:UInt64, argument:UInt64, object:bool, local:bool,
     work:GenericCallWork in W) -> UInt8
-    where {const owner L, owner F, const owner I, const owner C, owner M, const owner O, const owner S, owner W} {
+    where {const owner B, const owner L, owner F, const owner I, const owner C, const owner J,
+        owner M, const owner A, const owner O, const owner S, owner W} {
     val role <- no_node();
     val mode <- ValueRecipe;
     val readonly <- false;
@@ -18480,8 +18483,15 @@ func apply_generic_result(links:const NameWork in L, facts:OperandFacts in F, in
         signature.body < past && signature.result + 1:UInt64 < signature.body &&
         (case interfaces[(signature.result + 1:UInt64):InterfaceRow].payload of { RecipeApplication -> true; _ -> false })) {
         ref matched_past = make UInt64 { no_node() };
-        val member <- selected_generic_member(interfaces, first, signature.body, signature.result + 1:UInt64,
-            members.products, members.arrays, members.arguments, argument_first, arity, published, false, matched_past);
+        val term <- signature.result + 1:UInt64;
+        val member <- selected_generic_member(interfaces, first, signature.body, term,
+            members.products, members.arrays, members.arguments, argument_first, arity,
+            if (local) { local_count } else { published }, false, matched_past);
+        if (member == no_node()) {
+            (member <- complete_generic_product_result(names, links, schemas, interfaces,
+                local_interfaces, local_count, contracts, published, work.module, object, members,
+                first, term, signature.body, argument_first, arity)):void
+        };
         if (member == no_node()) return unsupported_generic_type();
         val result_owner <- generic_owner_row(interfaces, first, past, role);
         if (result_owner == no_node() || owners[result_owner - first] == no_node()) return unproved_owner();
@@ -19257,9 +19267,9 @@ func select_action_generic_method(nodes:const ExprNodes in N, names:const NameBi
 func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, interfaces:const ModuleInterfaces in I, contracts:const ModuleInterfaces in C,
     contract_count:UInt64, local_interfaces:const ModuleInterfaces in J, local_count:UInt64,
-    members:ConcreteMembers in M, work:GenericCallWork in W, at:UInt64, used:UInt64, revision:UInt64,
+    members:ConcreteMembers in M, schemas:const AggregateFacts in A, work:GenericCallWork in W, at:UInt64, used:UInt64, revision:UInt64,
     header:UInt64, published:UInt64, tail:UInt64, supplier:UInt64, object:bool, local:bool) -> UInt8
-    where {const owner N, const owner B, const owner L, owner F, const owner I, const owner C, const owner J, owner M, owner W} {
+    where {const owner N, const owner B, const owner L, owner F, const owner I, const owner C, const owner J, owner M, const owner A, owner W} {
     if (header >= published || published > interfaces.size) return invalid_operand_tree();
     const ref products = members.products;
     const ref arrays = members.arrays;
@@ -19424,8 +19434,8 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
         first, past, argument_first, arity, at, supplier, first_receiver, used, revision);
     if (diagnostic != 0:UInt8) return diagnostic;
     if (object) { (facts[at].generic_operand <- (GenericInvocation:GenericOperand)):void };
-    diagnostic <- apply_generic_result(links, facts, interfaces, contracts, contract_count, members, owners, at, first, past, signature, argument_first, arity,
-        first_argument, local, work);
+    diagnostic <- apply_generic_result(names, links, facts, interfaces, contracts, contract_count, local_interfaces, local_count,
+        members, schemas, owners, at, first, past, signature, argument_first, arity, first_argument, object, local, work);
     if (diagnostic != 0:UInt8) return diagnostic;
     return case interfaces[header:InterfaceRow].payload of {
         GenericCallable { val first_promise <-, } -> check_call_promises(nodes, links, facts, members, interfaces, published,
@@ -19471,19 +19481,19 @@ func select_extension_call(nodes:const ExprNodes in N, links:const NameWork in L
 
 func check_bound_generic_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, interfaces:const ModuleInterfaces in I, published:UInt64,
-    local_interfaces:const ModuleInterfaces in J, local_count:UInt64, members:ConcreteMembers in M,
+    local_interfaces:const ModuleInterfaces in J, local_count:UInt64, members:ConcreteMembers in M, schemas:const AggregateFacts in A,
     work:GenericCallWork in W, at:UInt64, used:UInt64, revision:UInt64,
     header:UInt64, local_definition:UInt64, tail:UInt64, supplier:UInt64, object:bool) -> UInt8
-    where {const owner N, const owner B, const owner L, owner F, const owner I, const owner J, owner M, owner W} {
+    where {const owner N, const owner B, const owner L, owner F, const owner I, const owner J, owner M, const owner A, owner W} {
     if (local_definition != no_node()) {
         val recipe <- find_interface(local_interfaces, local_count, work.module, local_definition);
         if (recipe == (no_node():InterfaceRow)) return unsupported_generic_type();
         return check_generic_call(nodes, names, links, facts, local_interfaces, interfaces, published,
-            local_interfaces, local_count, members, work, at, used, revision,
+            local_interfaces, local_count, members, schemas, work, at, used, revision,
             recipe:UInt64, local_count, tail, supplier, object, true)
     };
     return check_generic_call(nodes, names, links, facts, interfaces, interfaces, published,
-        local_interfaces, local_count, members, work, at, used, revision,
+        local_interfaces, local_count, members, schemas, work, at, used, revision,
         header, published, tail, supplier, object, false)
 }
 
@@ -22677,11 +22687,11 @@ func check_imported_value_call(nodes:const ExprNodes in N, names:const NameBindi
 func check_composed_generic_call(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     links:NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
     views:const SuppliedViews in H, cases:const ConstructorCaseFacts in C, interfaces:const ModuleInterfaces in I,
-    published:UInt64, members:ConcreteMembers in M, generic:GenericCallWork in W, ref var call_targets:CallTargets in F, report:OperandCheckResult in R,
+    published:UInt64, members:ConcreteMembers in M, schemas:const AggregateFacts in A, generic:GenericCallWork in W, ref var call_targets:CallTargets in F, report:OperandCheckResult in R,
     at:UInt64, used:UInt64, revision:UInt64, header:UInt64, local_definition:UInt64, tail:UInt64,
     supplier:UInt64, source_only:bool, mixed_aggregate_loan:bool) -> UInt8
     where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, owner O,
-        const owner H, const owner C, const owner I, owner M, owner W, owner R} {
+        const owner H, const owner C, const owner I, owner M, const owner A, owner W, owner R} {
     ref imported_method = make UInt64 { no_node() };
     val issue <- select_extension_call(nodes, links, facts, interfaces, published, members, generic.module,
         at, used, revision, header, local_definition, tail, imported_method);
@@ -22699,20 +22709,20 @@ func check_composed_generic_call(source:const SourceBytes in S, nodes:const Expr
         _ -> false
     })) return unsupported_generic_type();
     return check_generic_call(nodes, names, links, facts, interfaces, interfaces, published,
-        interfaces, 0:UInt64, members, generic, at, used,
+        interfaces, 0:UInt64, members, schemas, generic, at, used,
         revision, header, published, tail, supplier, !source_only, false)
 }
 
 func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:NameWork in L,
                    selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
-                   fields:const CaughtFieldUses in X, views:const SuppliedViews in H, members:ConcreteMembers in M,
+                   fields:const CaughtFieldUses in X, views:const SuppliedViews in H, members:ConcreteMembers in M, schemas:const AggregateFacts in A,
                    cases:const ConstructorCaseFacts in C, interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64, local_interfaces:const ModuleInterfaces in J, local_count:UInt64,
                    generic:GenericCallWork in Q,
                        ref var call_targets:CallTargets in F, report:OperandCheckResult in R,
                        source_only:bool, mixed_aggregate_loan:bool, symbolic_handler:UInt64,
                    at:UInt64, used:UInt64, revision:UInt64, sealed_scope:UInt64) -> UInt8
     where {const owner S, const owner N, const owner B, owner L, const owner E, owner F,
-        owner O, const owner X, const owner H, owner M, const owner C, const owner I, const owner J, owner Q, owner R} {
+        owner O, const owner X, const owner H, owner M, const owner A, const owner C, const owner I, const owner J, owner Q, owner R} {
     const ref arrays = members.arrays;
     const ref products = members.products;
     const ref arguments = members.arguments;
@@ -23007,10 +23017,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             BoundGenericCall { val header <-, val local_definition <-, val tail <- arguments, val supplier <-, } -> {
                 if (header < published && local_definition < used)
                     return check_composed_generic_call(source, nodes, names, links, selected, facts, owners, views, cases,
-                        interfaces, published, members, generic, call_targets, report, at, used, revision,
+                        interfaces, published, members, schemas, generic, call_targets, report, at, used, revision,
                         header, local_definition, tail, supplier, source_only, mixed_aggregate_loan);
                 return check_bound_generic_call(nodes, names, links, facts, interfaces, published, local_interfaces,
-                    local_count, members, generic, at, used, revision, header, local_definition, tail, supplier, !source_only)
+                    local_count, members, schemas, generic, at, used, revision, header, local_definition, tail, supplier, !source_only)
             };
             _ -> {}
         }
@@ -24410,11 +24420,11 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
     names:const NameBindings in B, links:NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
     interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64,
     local_interfaces:const ModuleInterfaces in J, local_count:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
-    views:const SuppliedViews in H, members:ConcreteMembers in M, cases:const ConstructorCaseFacts in C,
+    views:const SuppliedViews in H, members:ConcreteMembers in M, schemas:const AggregateFacts in A, cases:const ConstructorCaseFacts in C,
     demand:const DeclarationDemands in D, generic:GenericCallWork in Q, ref var call_targets:CallTargets in F, report:OperandCheckResult in R,
     recovery:ReturnRecovery in R, scope:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I, const owner J,
-        owner O, const owner X, const owner H, owner M, const owner C, const owner D, owner Q, owner R} {
+        owner O, const owner X, const owner H, owner M, const owner A, const owner C, const owner D, owner Q, owner R} {
     val first <- names[scope].declaration;
     val test <- first;
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
@@ -24437,7 +24447,7 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
                 tail.previous
             } else { branch.consequent };
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields,
-                views, members, cases, demand, generic, call_targets, report, recovery, test + 1:UInt64,
+                views, members, schemas, cases, demand, generic, call_targets, report, recovery, test + 1:UInt64,
                 last + 1:UInt64, used, revision, facts[test].case_context, scope)) return false;
             if (!finish_pending_block(nodes, links, facts, branch.consequent, used, revision))
                 return operand_problem(report, test, invalid_operand_tree());
@@ -24638,14 +24648,14 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                          links:NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
                          interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64,
     local_interfaces:const ModuleInterfaces in J, local_count:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
-                             views:const SuppliedViews in H, members:ConcreteMembers in M,
+                             views:const SuppliedViews in H, members:ConcreteMembers in M, schemas:const AggregateFacts in A,
                          cases:const ConstructorCaseFacts in C,
                 demand:const DeclarationDemands in D, generic:GenericCallWork in Q,
                          ref var call_targets:CallTargets in F, report:OperandCheckResult in R, recovery:ReturnRecovery in R,
                          first:UInt64, past:UInt64, used:UInt64,
                              revision:UInt64, context:UInt64, sealed_scope:UInt64) -> bool
     where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I, const owner J,
-        owner O, const owner X, const owner H, owner M, const owner C, const owner D, owner Q, owner R} {
+        owner O, const owner X, const owner H, owner M, const owner A, const owner C, const owner D, owner Q, owner R} {
     val at <- first;
     val diagnostic <- 0:UInt8;
     val enclosing_case <- no_node();
@@ -24687,10 +24697,10 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                 if (at < demand.size) { set_text_call(facts, at, demand[at].text_call) };
                 if (at == enclosing_case) {
                     if (!check_case(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields, views,
-                        members, cases, demand, generic, call_targets, report, recovery, at, used, revision, context)) return false
+                        members, schemas, cases, demand, generic, call_targets, report, recovery, at, used, revision, context)) return false
                 } else {
                     diagnostic <- check_operand(source, nodes, names, links, selected, facts, owners,
-                        fields, views, members, cases, interfaces, published, spellings, spelling_used, local_interfaces, local_count,
+                        fields, views, members, schemas, cases, interfaces, published, spellings, spelling_used, local_interfaces, local_count,
                         generic, call_targets, report, demand.size != 0:UInt64,
                         at < demand.size && demand[at].mixed_aggregate_loan,
                         if (at < demand.size) { demand[at].callee } else { no_node() }, at, used, revision, sealed_scope);
@@ -24749,7 +24759,7 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                         };
                         if (names[at].runtime_state == ObservesReturnValue && is_scope_block(nodes, at)) {
                             if (!finish_inferred_return_patterns(source, nodes, names, links, selected, facts, interfaces,
-                                published, spellings, spelling_used, local_interfaces, local_count, owners, fields, views, members, cases, demand, generic, call_targets, report,
+                                published, spellings, spelling_used, local_interfaces, local_count, owners, fields, views, members, schemas, cases, demand, generic, call_targets, report,
                                 recovery, at, used, revision)) return false
                         };
                     }
@@ -25582,7 +25592,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
                                       published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64,
                                       local:ModuleInterfaces in J, local_count:UInt64,
                                   owners:CallOwners in O, fields:const CaughtFieldUses in X,
-                                      views:const SuppliedViews in H, members:ConcreteMembers in M,
+                                      views:const SuppliedViews in H, members:ConcreteMembers in M, schemas:const AggregateFacts in A,
                                   cases:const ConstructorCaseFacts in C,
                                   demand:const DeclarationDemands in D,
                                   entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G,
@@ -25594,7 +25604,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
                                   ref var call_targets:CallTargets in F, report:OperandCheckResult in R, recovery:ReturnRecovery in R) -> bool
     where {const owner S, const owner N, const owner T, const owner B, owner L, const owner E,
         owner F, const owner I, owner J,
-           owner O, const owner X, const owner H, owner M, const owner C, const owner D, const owner G, owner P, owner U, owner R} {
+           owner O, const owner X, const owner H, owner M, const owner A, const owner C, const owner D, const owner G, owner P, owner U, owner R} {
     const ref arrays = members.arrays;
     const ref products = members.products;
     const ref arguments = members.arguments;
@@ -25866,7 +25876,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         requests = requests; owners = mappings; inherited = inherited; module <- module; calls <- 0:UInt64; bindings <- 0:UInt64; inherited_used <- 0:UInt64; field_capacity <- 0:UInt64; lexical_fields <- imported_field_requirements; regional_roles <- false
     };
     val ready <- check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local, local_count, owners, fields, views,
-        members, cases, demand, generic, call_targets, report, recovery,
+        members, schemas, cases, demand, generic, call_targets, report, recovery,
         0:UInt64, tree.used, tree.used, tree.revision, no_node(), no_node());
     if (recovery.rejected != 0:UInt64) {
         if (!ready) {

@@ -147,6 +147,7 @@ export data ImportedProductField { site:UInt64, term:UInt64, member:UInt64, }
 export array ImportedProductFields[InterfaceRow]:ImportedProductField;
 export data ConcreteMembers {
     array_count:UInt64,
+    abstract_count:UInt64,
     argument_count:UInt64,
     product_count:UInt64,
     field_count:UInt64,

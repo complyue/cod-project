@@ -22,7 +22,7 @@ using "./GenericTypes.cod" {
     ConcreteMembers, Product, TypeKey, TypeKeys, MemberField, MemberInitializerWrite, same_type,
     TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType },
     matches_member_application, find_member_field, type_key_has_bits, intrinsic_array_declaration, array_recipe_past, array_recipe_body,
-    find_intrinsic_array_member, write_intrinsic_array_member,
+    find_intrinsic_array_member, write_intrinsic_array_member, type_argument_ordinal,
 };
 
 array ConstructorChecks[UInt64]:bool;
@@ -719,6 +719,7 @@ func read_type(names:const NameBindings in B, work:const NameWork in J, schemas:
     val member <- no_node();
     val intrinsic <- false;
     val arity <- 0:UInt64;
+    val ordinal <- no_node();
     ref required = make UInt64 { 0:UInt64 };
     val defaults_ready <- false;
     case rows[row:InterfaceRow].payload of {
@@ -747,14 +748,12 @@ func read_type(names:const NameBindings in B, work:const NameWork in J, schemas:
             return true
         };
         RecipeTypeParameter { val binder <-, val mode <-, } -> {
-            for (ordinal in 0:UInt64 .. cursor.arity) {
-                if (rows[(cursor.parameters + ordinal):InterfaceRow].declaration == binder) {
-                    (result <- members.arguments[cursor.arguments + ordinal]):void;
-                    if (mode != 0:UInt8) { (result.mode <- mode):void };
-                    return true
-                }
-            };
-            return false
+            if (cursor.arity == 0:UInt64) return false;
+            ordinal <- type_argument_ordinal(rows, cursor.parameters, cursor.past, binder);
+            if (ordinal >= cursor.arity) return false;
+            (result <- members.arguments[cursor.arguments + ordinal]):void;
+            if (mode != 0:UInt8) { (result.mode <- mode):void };
+            return true
         };
         RecipeApplication { val defining_module <-, val declaration <-, val arguments <-, val mode <-, } -> {
             intrinsic <- defining_module == 0:UInt64 && declaration == intrinsic_array_declaration();
@@ -779,9 +778,9 @@ func read_type(names:const NameBindings in B, work:const NameWork in J, schemas:
                 return false
             };
             layouts.argument_count <- first + arity;
-            for (ordinal in 0:UInt64 .. arguments) {
+            for (argument in 0:UInt64 .. arguments) {
                 if (!read_type(names, work, schemas, rows, local, imported, ranges, members, layouts, active_defaults, cursor,
-                    members.arguments[first + ordinal], depth + 1:UInt64)) return false
+                    members.arguments[first + argument], depth + 1:UInt64)) return false
             };
             if (intrinsic) {
                 if (members.arguments[first].mode != 0:UInt8 || members.arguments[first + 1:UInt64].mode != 0:UInt8)
@@ -1078,6 +1077,43 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
     return true
 }
 
+func record_member_counts(members:ConcreteMembers in M, layouts:const Layouts in W) -> void
+    where {owner M, const owner W} {
+    members.array_count <- layouts.array_count;
+    members.abstract_count <- layouts.abstract_count;
+    members.argument_count <- layouts.argument_count;
+    members.product_count <- layouts.product_count;
+    (members.field_count <- layouts.field_count):void
+}
+
+# Complete a closed result term of the selected method in the current visit.
+# Failure rejects the visit, as it does for a written member application.
+export func complete_generic_product_result(names:const NameBindings in B, work:const NameWork in J,
+    schemas:const AggregateFacts in A, rows:const ModuleInterfaces in I,
+    local:const ModuleInterfaces in L, local_count:UInt64, imported:const ModuleInterfaces in G, imported_count:UInt64,
+    module:UInt64, object_layout:bool, members:ConcreteMembers in M,
+    first:UInt64, term:UInt64, past:UInt64, argument_first:UInt64, arity:UInt64) -> UInt64
+    where {const owner B, const owner J, const owner A, const owner I, const owner L, const owner G, owner M} {
+    ref active_defaults = make ActiveDefaults(128:UInt64, make ActiveDefault { module <- 0:UInt64; first <- 0:UInt64 });
+    ref layouts = make Layouts {
+        product_count <- members.product_count; array_count <- members.array_count; abstract_count <- members.abstract_count;
+        argument_count <- members.argument_count; field_count <- members.field_count;
+        exhausted <- false; cyclic_default <- false; active_count <- 0:UInt64
+    };
+    const ref ranges = make RecipeRanges {
+        local_count <- local_count; imported_count <- imported_count; module <- module; object_layout <- object_layout
+    };
+    ref cursor = make TypeCursor {
+        next <- term; past <- past; parameters <- first; arguments <- argument_first; arity <- arity
+    };
+    ref result = make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+    if (!read_type(names, work, schemas, rows, local, imported, ranges, members, layouts, active_defaults, cursor, result, 0:UInt64) ||
+        result.category != ConcreteProductType || result.mode != 0:UInt8 ||
+        !members.products[result.identity].complete) return no_node();
+    record_member_counts(members, layouts);
+    return result.identity
+}
+
 # All requested member types share the same identities in this visit.
 # Local names and schemas are already bound and completed.
 export func complete_generic_constructions(names:const NameBindings in B, work:const NameWork in J, schemas:const AggregateFacts in A,
@@ -1142,10 +1178,7 @@ export func complete_generic_constructions(names:const NameBindings in B, work:c
             (members.imported_fields[field:InterfaceRow].member <- result.identity):void
         }
     };
-    members.array_count <- layouts.array_count;
-    members.argument_count <- layouts.argument_count;
-    members.product_count <- layouts.product_count;
-    members.field_count <- layouts.field_count;
+    record_member_counts(members, layouts);
     return apply_constructor_requests(local, local_count, imported, imported_count, module,
         members, requests, selected, object_layout, views, report)
 }
