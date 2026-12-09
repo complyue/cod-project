@@ -748,12 +748,12 @@ static void report_symbol(const cod_booter_symbol_diagnostic *diagnostic) {
 
 typedef cod_enum_CompilerStatusx2ecod_14_CompilerStatus compiler_status;
 
-static void report_dependency_notes(const cod_booter_diagnostic_event *event, size_t index) {
-    for (const cod_booter_dependency_note *note = event->first_note; note; note = note->next) {
+static void report_diagnostic_notes(const cod_booter_diagnostic_event *event, size_t index) {
+    for (const cod_booter_diagnostic_note *note = event->first_note; note; note = note->next) {
         if (note->finding - event->first_finding == index)
             fprintf(stderr, "%s:%" PRIu64 ":%" PRIu64 ": note: %s\n",
                 note->path, note->first.line, note->first.column,
-                note->dependent_call ? "selector field used in this call" : "selected source dependency here");
+                note->text);
     }
 }
 
@@ -768,13 +768,13 @@ static void report_command(const char *input, compiler_status status, cod_booter
             const cod_booter_package_diagnostic *package = (const cod_booter_package_diagnostic *)event;
             report_package(package);
             ++retained;
-            report_dependency_notes(event, 0);
+            report_diagnostic_notes(event, 0);
             package_failure |= package->kind != package_shadow;
         } else if (event->kind == cod_booter_symbol_report) {
             const cod_booter_symbol_diagnostic *symbol = (const cod_booter_symbol_diagnostic *)event;
             report_symbol(symbol);
             ++retained;
-            report_dependency_notes(event, 0);
+            report_diagnostic_notes(event, 0);
             has_source_reports = true;
             latest_source_stage = symbol->location.stage;
         } else {
@@ -782,7 +782,7 @@ static void report_command(const char *input, compiler_status status, cod_booter
             const char *path = (const char *)(batch->reports + batch->count);
             for (size_t i = 0; i < batch->count; ++i) {
                 report(path, status, &batch->reports[i]);
-                report_dependency_notes(event, i);
+                report_diagnostic_notes(event, i);
             }
             retained += batch->count;
             has_source_reports = true;
@@ -829,8 +829,8 @@ cod_native_status cod_native_LauncherDiagnostics_construct_impl(uint64_t limit, 
 void cod_native_LauncherDiagnostics_destroy_impl(uint64_t resource) {
     cod_booter_diagnostic_sink *sink = (cod_booter_diagnostic_sink *)(uintptr_t)resource;
     for (cod_booter_diagnostic_event *event = sink->first_event; event;) {
-        for (cod_booter_dependency_note *note = event->first_note; note;) {
-            cod_booter_dependency_note *next = note->next;
+        for (cod_booter_diagnostic_note *note = event->first_note; note;) {
+            cod_booter_diagnostic_note *next = note->next;
             free(note);
             note = next;
         }

@@ -1,3 +1,4 @@
+using "./ConstructorDiagnostics.cod" report_constructor_alternatives;
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedGenericConstruction };
 using "./ModuleExportStorage.cod" { write_payload_row, recipe_entry, InterfacePayload { GenericProduct, RecipeApplication } };
 using "./../semantics/CaseSchemas.cod" published_recipe_field;
@@ -213,7 +214,7 @@ using "./../semantics/DeclarationTypes.cod" {
 using "./ModuleWorkspace.cod" { plan_module_source, plan_module_workspace, SourceScratchPlan, ModuleWorkspacePlan };
 using "./../semantics/OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
 using "./../semantics/OperandChecking.cod" {
-    OperandFact, OperandFacts, CallTarget, CallTargets, complete_operand_owner_views, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
+    ConstructorAlternatives, ConstructorAlternative, ambiguous_value_call, OperandFact, OperandFacts, CallTarget, CallTargets, complete_operand_owner_views, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
     OmittedVoidNeeds, OmittedVoidNeed, apply_omitted_void_uses, unproved_result_contract, void_result,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, append_shallow_spare_interface, arithmetic_interface_capacity, append_arithmetic_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_source_value_families, uncovered_slice_projection, unproved_text_receiver, scalar_kind, local_place,
@@ -1811,9 +1812,11 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         members:ConcreteMembers in H, entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G, published_fields:const GenericBodyOperations in G,
                         ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
                         generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W, target:ABITypeLayouts in G,
+                        operand_report:OperandCheckResult in Q, return_report:ReturnRecovery in Q,
+                        ref var alternatives:ConstructorAlternatives in Q,
                         result:ModuleBindingResult in R, keys:const SourceBytes in G,
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
-    where {const owner S, owner D, owner V, owner W, owner H, owner L, owner R, owner G, const owner U} {
+    where {const owner S, owner D, owner V, owner W, owner H, owner L, owner Q, owner R, owner G, const owner U} {
     val delivered <- Complete;
     val initializer <- first_library_initialization(nodes, work, result.frontend.tree);
     if (initializer == no_node()) {
@@ -1857,7 +1860,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         });
         checked <- analyze_bound_operands(source, nodes, selected, names, work, interfaces, interface_count,
             local_types, type_prefix, spellings, spelling_used, progress[0:UInt64].identity, facts, call_targets, owners, views, cases, members, aggregate, entries, method_count, published_arguments, published_fields,
-            generic_bodies, generic_operations, generic_arguments, generic_counts, progress[0:UInt64].function_base + used, omitted_void, result);
+            generic_bodies, generic_operations, generic_arguments, generic_counts, progress[0:UInt64].function_base + used,
+            omitted_void, operand_report, return_report, alternatives, result);
         if (checked && text.size != 0:UInt64) { collect_text_outcomes(interfaces, facts, text, used) };
         checked <- checked && analyze_bound_declaration_completion(
             nodes, names, work, facts, call_targets, views, demand, text, constructions, sites, result, interfaces, interface_count);
@@ -2300,6 +2304,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                     ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
                                     generic_counts:GenericObjectCounts in W, method_base:UInt64,
                                 operands:OperandCheckResult in H, returns:ReturnRecovery in H,
+                                ref var alternatives:ConstructorAlternatives in H,
                                 ref var recovery:CompletionRecoverySites in H, state:CompletionRecovery in H,
                                 result:ModuleBindingResult in R)
     -> bool where {const owner S, const owner V, owner W, const owner G, const owner A, owner J, owner H, owner M, const owner C, owner D, owner R} {
@@ -2330,7 +2335,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     val operands_ready <- check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, local, local_count, owners, fields, views,
         members, aggregate_facts, cases, demand, entries, method_count, published_arguments, published_fields, generic_bodies,
-        generic_operations, generic_arguments, generic_counts, method_base, omitted_void, call_targets, operands, returns);
+        generic_operations, generic_arguments, generic_counts, method_base, omitted_void, call_targets, operands, returns, alternatives);
     if (!operands_ready) {
         if (returns.rejected == 0:UInt64 || operands.diagnostic != 0:UInt8) {
             binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node)
@@ -3138,6 +3143,26 @@ proc report_selector_projection_note(handle diagnostic:DiagnosticDestination in 
     }
 }
 
+proc report_constructor_conflict(source:const SourceBytes in S, lines:const SourceLines in S,
+    nodes:const ExprNodes in N, used:UInt64, revision:UInt64, at:UInt64,
+    names:const NameBindings in B, selected:const SelectedExports in N,
+    handle diagnostic:DiagnosticDestination in D, finding:UInt64,
+    visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64,
+    keys:const SourceBytes in G, key_used:UInt64, key_first:UInt64, key_past:UInt64, spellings:const SourceBytes in G,
+    local:const ModuleInterfaces in L, local_count:UInt64, published:const ModuleInterfaces in G, published_count:UInt64,
+    module:UInt64, values:const TypeKeys in V, alternatives:const ConstructorAlternatives in A) -> bool
+    where {const owner S, const owner N, const owner B, owner D, const owner G, const owner L, const owner V, const owner A} {
+    if (alternatives.size == 0:UInt64) return true;
+    ref shape = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node()
+    };
+    if (inspect_construction(nodes, revision, used, at, shape) != PositionalConstruction) return false;
+    return report_constructor_alternatives(source, lines, nodes, used, at, shape.requested, diagnostic,
+        finding, visits, visit_count, keys, key_used, key_first, key_past, spellings, local, local_count,
+        published, published_count, module, type_module(names, selected, shape.requested, module), values, alternatives)
+}
+
 proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in S,
                        handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in F,
                        selected:SelectedExports in F, progress:ModuleProgressRows in F,
@@ -3564,6 +3589,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             first_scope_suffix <- no_node();
             root_postpon_first <- no_node(); root_prefix_last <- no_node(); root_prefix_oldest <- no_node()
         };
+        ref alternatives = make ConstructorAlternatives(0:UInt64, make ConstructorAlternative {
+            method <- no_node(); arguments <- no_node(); arity <- 0:UInt64; competing <- false
+        });
         val exception_checked <- false;
         try {
             (exception_checked <- check_graph_exception_body(source, nodes, selected, names, work, spellings,
@@ -3573,7 +3601,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                 constructions, fields, facts, call_targets, owners, demand, sites, entries, method_count, published_arguments, published_fields,
                 generic_bodies, generic_operations, generic_arguments, generic_counts,
                 if (native) { progress[0:UInt64].function_base + used } else { no_node() },
-                operands, returns, completion_rows, completion, result)):void
+                operands, returns, alternatives, completion_rows, completion, result)):void
         } catch (error:const OutOfMemoryError) {
             if (returns.rejected == 0:UInt64 && completion.findings == 0:UInt64 && completion.summary_findings == 0:UInt64) {
                 throw;
@@ -3597,6 +3625,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                     result.frontend.diagnostic_first,
                     result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
                 if (delivered != Complete) return delivered;
+                if (operands.diagnostic == ambiguous_value_call() &&
+                    !report_constructor_conflict(source, lines, nodes, used, revision, operands.node, names, selected,
+                        diagnostic, run[0:UInt64].retained - 1:UInt64, visits, visit_count, keys, key_used, key_first,
+                        key_past, spellings, staged_interfaces, native_prefix, published_interfaces, interface_count,
+                        progress[0:UInt64].identity, members.arguments, alternatives)) return ScratchFailed;
                 if (operands.diagnostic == uncovered_slice_projection() &&
                     !report_selector_projection_note(diagnostic, published_interfaces, interface_count,
                         work[operands.node].imported_interface, visits, visit_count,
@@ -3622,6 +3655,17 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         select_entry_procedure_defaults(checked_selections, checked_used, published_interfaces, interface_count, procedure_defaults)
     } else { 0:UInt64 };
     if (native) {
+        ref native_operands = make OperandCheckResult {
+            actor_use <- false; managed_scopes <- false; regional_roles <- false; array_placement <- false;
+            diagnostic <- 0:UInt8; node <- no_node(); first_slice_field_call <- no_node();
+            call_targets_used <- 0:UInt64; selector_products <- false
+        };
+        ref native_returns = make ReturnRecovery {
+            maximum <- 0:UInt64; rejected <- 0:UInt64; operand_past <- no_node(); outstanding <- false; budget_stopped <- false
+        };
+        ref native_alternatives = make ConstructorAlternatives(0:UInt64, make ConstructorAlternative {
+            method <- no_node(); arguments <- no_node(); arity <- 0:UInt64; competing <- false
+        });
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
             work, published_interfaces, interface_count, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
             spellings, spelling_size,
@@ -3629,8 +3673,14 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             views, routines, text, policy_module, policy_symbol, symbol_needs, symbol_need_count, ambient_handles,
             procedure_defaults, procedure_defaults_used, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count, published_arguments, published_fields,
-            generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
+            generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, target,
+            native_operands, native_returns, native_alternatives, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) {
+            if (checked_unit == Rejected && result.diagnostic == ambiguous_value_call() &&
+                !report_constructor_conflict(source, lines, nodes, used, revision, result.diagnostic_node, names, selected,
+                    diagnostic, run[0:UInt64].retained - 1:UInt64, visits, visit_count, keys, key_used, key_first,
+                    key_past, spellings, staged_interfaces, native_prefix, published_interfaces, interface_count,
+                    progress[0:UInt64].identity, members.arguments, native_alternatives)) return ScratchFailed;
             if (checked_unit == Rejected && result.diagnostic == uncovered_slice_projection() &&
                 !report_selector_projection_note(diagnostic, published_interfaces, interface_count,
                     work[result.diagnostic_node].imported_interface, visits, visit_count,

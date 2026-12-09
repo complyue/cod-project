@@ -290,6 +290,37 @@ static cod_booter_diagnostic_event *retained_finding(cod_booter_diagnostic_sink 
     return NULL;
 }
 
+static uint8_t retain_diagnostic_note(cod_booter_diagnostic_sink *sink, cod_booter_diagnostic_event *event,
+    uint64_t finding, diagnostic_bytes path, diagnostic_bytes text,
+    cod_booter_position first, cod_booter_position past) {
+    const size_t header = sizeof(cod_booter_diagnostic_note);
+    if (path.size > (size_t)PTRDIFF_MAX - header - 2 ||
+        text.size > (size_t)PTRDIFF_MAX - header - 2 - path.size) {
+        sink->snapshot_failed = true;
+        return 1;
+    }
+    cod_booter_diagnostic_note *note = malloc(header + path.size + text.size + 2);
+    if (!note) {
+        sink->snapshot_failed = true;
+        return 1;
+    }
+    char *message = note->path + path.size + 1;
+    *note = (cod_booter_diagnostic_note){
+        .finding = finding,
+        .first = first,
+        .past = past,
+        .text = message,
+    };
+    memcpy(note->path, path.bytes, path.size);
+    note->path[path.size] = 0;
+    memcpy(message, text.bytes, text.size);
+    message[text.size] = 0;
+    if (event->last_note) event->last_note->next = note;
+    else event->first_note = note;
+    event->last_note = note;
+    return 0;
+}
+
 cod_native_status cod_native_append_dependency_note_impl(cod_native_DiagnosticDestination_borrow destination,
     uint64_t finding, cod_native_append_dependency_note_view2 path, uint64_t first, uint64_t past,
     uint64_t first_line, uint64_t first_column, uint64_t past_line, uint64_t past_column, uint8_t dependent_call,
@@ -302,28 +333,26 @@ cod_native_status cod_native_append_dependency_note_impl(cod_native_DiagnosticDe
     if (!event || !diagnostic_range(cod_native_append_dependency_note_view2_data(path), path.count, first, past, &importer) ||
         !importer.size)
         return COD_NATIVE_BOUNDARY_ERROR;
-    if (importer.size >= (size_t)PTRDIFF_MAX - sizeof(cod_booter_dependency_note)) {
-        sink->snapshot_failed = true;
-        *status = 1;
-        return COD_NATIVE_OK;
-    }
-    cod_booter_dependency_note *note = malloc(sizeof(*note) + importer.size + 1);
-    if (!note) {
-        sink->snapshot_failed = true;
-        *status = 1;
-        return COD_NATIVE_OK;
-    }
-    *note = (cod_booter_dependency_note){
-        .finding = finding,
-        .first = {first_line, first_column},
-        .past = {past_line, past_column},
-        .dependent_call = dependent_call != 0,
-    };
-    memcpy(note->path, importer.bytes, importer.size);
-    note->path[importer.size] = 0;
-    if (event->last_note) event->last_note->next = note;
-    else event->first_note = note;
-    event->last_note = note;
-    *status = 0;
+    const char *message = dependent_call ? "selector field used in this call" : "selected source dependency here";
+    diagnostic_bytes text = {(const uint8_t *)message, strlen(message)};
+    *status = retain_diagnostic_note(sink, event, finding, importer, text,
+        (cod_booter_position){first_line, first_column}, (cod_booter_position){past_line, past_column});
+    return COD_NATIVE_OK;
+}
+
+cod_native_status cod_native_append_text_note_impl(cod_native_DiagnosticDestination_borrow destination,
+    uint64_t finding, cod_native_append_text_note_view2 path, uint64_t first, uint64_t past,
+    cod_native_append_text_note_view5 text, uint64_t line, uint64_t column, uint8_t *status) {
+    cod_booter_diagnostic_sink *sink = snapshot_destination(destination);
+    if (!sink || !line || !column) return COD_NATIVE_BOUNDARY_ERROR;
+    diagnostic_bytes importer, description;
+    cod_booter_diagnostic_event *event = retained_finding(sink, finding);
+    if (!event ||
+        !diagnostic_range(cod_native_append_text_note_view2_data(path), path.count, first, past, &importer) ||
+        !diagnostic_range(cod_native_append_text_note_view5_data(text), text.count, 0, text.count, &description) ||
+        !importer.size || !description.size)
+        return COD_NATIVE_BOUNDARY_ERROR;
+    cod_booter_position site = {line, column};
+    *status = retain_diagnostic_note(sink, event, finding, importer, description, site, site);
     return COD_NATIVE_OK;
 }
