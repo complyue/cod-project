@@ -2974,7 +2974,8 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     val stored_controller <- no_node();
     if (rebind && place < state.aggregates.size) {
         case state.aggregates[place] of {
-            ProjectRegionRoot { val owner_site <-, val offset32 <-, val offset64 <-, val stored_extent <-, val polymorphic <-, }
+            ProjectRegionRoot { val owner_site <-, val offset32 <-, val offset64 <-, val stored_extent <-, val polymorphic <-,
+                val nullable <-, }
                 | polymorphic || stored_extent != 0:UInt64 -> {
                 root_controller <- region_controller(state, owner_site);
                 if (root_controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
@@ -2986,7 +2987,7 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
                     store_abstract_region_root(code, plan, state, retained_root, offset32, offset64, slot(input),
                         facts[input].identity_module, facts[input].identity)
                 } else {
-                    store_region_root(code, plan, state, retained_root, offset32, offset64, 0:UInt64, slot(input))
+                    store_region_root(code, plan, state, retained_root, offset32, offset64, 0:UInt64, slot(input), nullable)
                 };
                 emit(code, plan, copy_word(), slot(at), slot(input));
                 return
@@ -5676,7 +5677,7 @@ func access_graph_edge(code:NativeCommands in C, plan:NativePlan in P, state:Low
 }
 
 func store_region_root(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    controller:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, value:UInt64)
+    controller:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, value:UInt64, nullable:bool)
     -> void where {owner C, owner P, owner R} {
     val width <- new_slot(plan);
     val cell <- new_slot(plan);
@@ -5685,9 +5686,7 @@ func store_region_root(code:NativeCommands in C, plan:NativePlan in P, state:Low
     };
     prepare_region_root_cell(code, plan, state, cell, controller, width, offset32, offset64, scalar_bytes);
     if (scalar_bytes == 0:UInt64) {
-        val locator <- new_slot(plan);
-        command(code, plan, region_locator(), locator, controller, value, 0:UInt64);
-        access_graph_edge(code, plan, state, width, cell, locator, true);
+        access_graph_reference(code, plan, state, cell, value, controller, width, 0:UInt64, 0:UInt64, nullable);
         return
     };
     val opcode <- if (scalar_bytes == 1:UInt64) { store_byte() } else {
@@ -5717,7 +5716,7 @@ func store_abstract_region_root(code:NativeCommands in C, plan:NativePlan in P, 
 
 func project_region_root(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     at:UInt64, owner_site:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
-    extent32:UInt64, extent64:UInt64) -> void
+    extent32:UInt64, extent64:UInt64, nullable:bool) -> void
     where {owner C, owner P, owner R} {
     val controller <- region_controller(state, owner_site);
     if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
@@ -5727,7 +5726,7 @@ func project_region_root(code:NativeCommands in C, plan:NativePlan in P, state:L
     };
     prepare_region_root_cell(code, plan, state, slot(at), controller, width, offset32, offset64, scalar_bytes);
     if (extent32 != 0:UInt64) {
-        access_graph_reference(code, plan, state, slot(at), no_node(), controller, width, extent32, extent64, false)
+        access_graph_reference(code, plan, state, slot(at), no_node(), controller, width, extent32, extent64, nullable)
     };
     return
 }
@@ -7320,7 +7319,7 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                 (item <- next):void
             };
             InitializeRegionRoot { val operand <-, val offset32 <-, val offset64 <-, val scalar_bytes <-, val next <-,
-                                   val concrete_module <-, val concrete_type <-, } -> {
+                                   val concrete_module <-, val concrete_type <-, val nullable <-, } -> {
                 if (scalar_bytes == 0:UInt64) {
                     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand)
                 } else {
@@ -7328,7 +7327,7 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                 };
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
                 if (concrete_type == no_node()) {
-                    store_region_root(code, plan, state, controller, offset32, offset64, scalar_bytes, slot(operand))
+                    store_region_root(code, plan, state, controller, offset32, offset64, scalar_bytes, slot(operand), nullable)
                 } else {
                     store_abstract_region_root(code, plan, state, controller, offset32, offset64, slot(operand),
                         concrete_module, concrete_type)
@@ -10842,9 +10841,9 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 return
             };
             ProjectRegionRoot { val owner_site <-, val offset32 <-, val offset64 <-, val scalar_bytes <-, val extent32 <-, val extent64 <-,
-                                val polymorphic <-, } -> {
+                                val polymorphic <-, val nullable <-, } -> {
                 project_region_root(code, plan, state, at, owner_site, offset32, offset64,
-                    if (polymorphic) { 16:UInt64 } else { scalar_bytes }, extent32, extent64);
+                    if (polymorphic) { 16:UInt64 } else { scalar_bytes }, extent32, extent64, nullable);
                 return
             };
             MeasureRawLayout { val receiver <-, val size32 <-, val size64 <-, val stride <-, } -> {

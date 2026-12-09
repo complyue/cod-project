@@ -147,12 +147,12 @@ export data ObjectAggregateOperation =
     InitializeTextPlace { assignment:UInt64, operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, } |
     InitializeRegionRoot {
         operand:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, next:UInt64,
-        concrete_module:UInt64, concrete_type:UInt64,
+        concrete_module:UInt64, concrete_type:UInt64, nullable:bool,
     } |
     InitializeRegionLocal { declaration:UInt64, next:UInt64, } |
     ProjectRegionRoot {
         owner_site:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
-        stored_extent:UInt64, extent32:UInt64, extent64:UInt64, polymorphic:bool,
+        stored_extent:UInt64, extent32:UInt64, extent64:UInt64, polymorphic:bool, nullable:bool,
     } |
     InitializeBitsField {
         operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
@@ -313,7 +313,7 @@ func product_field_row(table:const ModuleInterfaces in I, prefix:UInt64, module:
 
 func prepare_stored_array_projection(layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
     published:UInt64, module:UInt64, field:UInt64, receiver:UInt64, owner_site:UInt64,
-    plans:ObjectAggregateSites in P, at:UInt64) -> bool where {const owner L, const owner I, owner P} {
+    plans:ObjectAggregateSites in P, at:UInt64, nullable:bool) -> bool where {const owner L, const owner I, owner P} {
     val offset <- field_word_offset(module, field, layouts, interfaces, published, true);
     ref layout = make BackedLayout {
         offset32 <- 0:UInt64; offset64 <- 0:UInt64; size32 <- 0:UInt64; size64 <- 0:UInt64;
@@ -321,7 +321,7 @@ func prepare_stored_array_projection(layouts:const AggregateFacts in L, interfac
     };
     if (offset == no_node() || !read_backed_field(module, field, layouts, interfaces, published, layout)) return false;
     plans[at] <- make ProjectStoredReference {
-        receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false;
+        receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- nullable;
         offset32 <- layout.offset32; offset64 <- layout.offset64; extent32 <- 16:UInt64; extent64 <- 16:UInt64
     };
     return true
@@ -728,7 +728,7 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                     plans[site] <- make InitializeRegionRoot {
                         operand <- operand; offset32 <- field_layout.offset32;
                         offset64 <- field_layout.offset64; scalar_bytes <- offset; next <- next;
-                        concrete_module <- 0:UInt64; concrete_type <- no_node()
+                        concrete_module <- 0:UInt64; concrete_type <- no_node(); nullable <- false
                     };
                     (site <- next):void
                 } else {
@@ -748,7 +748,7 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                 }
             };
             RegionReferenceInitializer { val acquisition <-, val field <-, val operand <-, val concrete <- value_type,
-                                         val polymorphic <-, } -> {
+                                         val polymorphic <-, val nullable <-, } -> {
                 if (!region_root || acquisition != at || operand >= site ||
                     !read_backed_field(type.defining_module, field, layouts, interfaces, prefixes.imported, field_layout))
                     return site;
@@ -763,7 +763,8 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                     operand <- operand; offset32 <- field_layout.offset32;
                     offset64 <- field_layout.offset64; scalar_bytes <- 0:UInt64; next <- next;
                     concrete_module <- concrete.defining_module;
-                    concrete_type <- if (polymorphic) { (concrete.identity) } else { no_node() }
+                    concrete_type <- if (polymorphic) { (concrete.identity) } else { no_node() };
+                    nullable <- nullable
                 };
                 (site <- next):void
             };
@@ -1831,7 +1832,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                         field_row <- product_field_row(interfaces, published, argument_type.defining_module,
                             argument_type.identity, facts[at].product_field);
                         if (field_row == no_node() || !prepare_stored_array_projection(layouts, interfaces, published,
-                            argument_type.defining_module, field_row, projection.receiver, facts[at].owner, plans, at)) return at
+                            argument_type.defining_module, field_row, projection.receiver, facts[at].owner, plans, at, false)) return at
                     } else {
                         if (!prepare_record_projection(interfaces, local_types, prefixes, argument_type, facts[at].product_field,
                             projection.receiver, plans, at)) return at
@@ -2050,7 +2051,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     scalar_bytes <- scalar_bytes;
                     stored_extent <- if (type.kind == closed_product_binding()) { (graph_target.size64) } else { extent * 8:UInt64 };
                     extent32 <- graph_target.size32; extent64 <- graph_target.size64;
-                    polymorphic <- polymorphic
+                    polymorphic <- polymorphic; nullable <- false
                 }):void
             };
             RegionReferenceInitializer -> {};
@@ -2149,18 +2150,19 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     extent32 <- graph_target.size32; extent64 <- graph_target.size64
                 }):void
             };
-            StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
+            StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, val nullable <-, } -> {
                 if (record.kind == named_region_schema()) {
                     if (!read_backed_field(record.defining_module, field, layouts, interfaces, published, root_field_layout) ||
                         root_field_layout.size32 != 4:UInt64 || root_field_layout.size64 != 8:UInt64) return at;
                     (plans[at] <- make ProjectRegionRoot {
                         owner_site <- owner_site; offset32 <- root_field_layout.offset32;
                         offset64 <- root_field_layout.offset64; scalar_bytes <- 0:UInt64;
-                        stored_extent <- 16:UInt64; extent32 <- 16:UInt64; extent64 <- 16:UInt64; polymorphic <- false
+                        stored_extent <- 16:UInt64; extent32 <- 16:UInt64; extent64 <- 16:UInt64;
+                        polymorphic <- false; nullable <- nullable
                     }):void
                 } else {
                     if (!prepare_stored_array_projection(layouts, interfaces, published, record.defining_module,
-                        field, receiver, facts[at].owner, plans, at)) return at
+                        field, receiver, facts[at].owner, plans, at, nullable)) return at
                 }
             };
             StoredExtentField { val receiver <-, val owner_site <-, val record <-, val field <-, val target <-, } -> {

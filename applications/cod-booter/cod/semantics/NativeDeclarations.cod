@@ -2174,7 +2174,8 @@ export func published_workspace_array(interfaces:const ModuleInterfaces in I, pu
 
 export func published_array_field_header(interfaces:const ModuleInterfaces in I, published:UInt64,
     field:UInt64, index:ArrayIndexDomain in D) -> UInt64 where {const owner I, owner D} {
-    if (field >= published || interfaces[field:InterfaceRow].field_mode != ReferenceFormal ||
+    if (field >= published || (interfaces[field:InterfaceRow].field_mode != ReferenceFormal &&
+        interfaces[field:InterfaceRow].field_mode != PointerFormal) ||
         interfaces[field:InterfaceRow].value_kind != array_type() || interfaces[field:InterfaceRow].target_readonly > 1:UInt8) return no_node();
     val header <- (find_interface(interfaces, published,
         interfaces[field:InterfaceRow].type_module, interfaces[field:InterfaceRow].type_identity)):UInt64;

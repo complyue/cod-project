@@ -1264,7 +1264,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         interfaces[next:InterfaceRow].name_past <- syntax_past(nodes, used, binding.name);
         interfaces[next:InterfaceRow].field_mode <- formal.mode;
         interfaces[next:InterfaceRow].target_readonly <- if (binding.readonly) { 1:UInt8 } else { 0:UInt8 };
-        if (formal.mode == ReferenceFormal && type.kind == array_type()) {
+        if ((formal.mode == ReferenceFormal || formal.mode == PointerFormal) && type.kind == array_type()) {
             if (raw_target) {
                 (interfaces[next:InterfaceRow].payload <- make RawArrayField {
                     fixed <- formal_binding_is_fixed(nodes, revision, used, field)
