@@ -1011,6 +1011,7 @@ export func prepare_action_constructor_writes(rows:const ModuleInterfaces in I, 
         _ -> false
     })) return false;
     const ref product = members.products[member];
+    const ref field_arguments = members.arguments;
     ref formals = make ConstructorFormals(arity, no_node());
     ref initialized = make ConstructorFieldReadiness(product.field_count, false);
     val parameters <- 0:UInt64;
@@ -1034,7 +1035,7 @@ export func prepare_action_constructor_writes(rows:const ModuleInterfaces in I, 
                 ordinal <- members.fields[field].ordinal;
                 if (ordinal >= initialized.size || (initialized[ordinal] && members.fields[field].fixed)) return false;
                 formal.term <- formals[parameter] + 1:UInt64;
-                if (!action_initializer_matches(rows, published, members.arguments, arguments, product,
+                if (!action_initializer_matches(rows, published, field_arguments, arguments, members.products[member],
                     members.fields[field].target.identity, formal, owner_role)) return false;
                 writes[next] <- make ConstructorFieldWrite { field <- field; parameter <- parameter };
                 initialized[ordinal] <- true;
