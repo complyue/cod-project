@@ -18683,7 +18683,7 @@ func check_composed_action_call(rows:const ModuleInterfaces in I, published:UInt
     ref method = make ComposedActionMethod {
         first <- 0:UInt64; body <- 0:UInt64; body_past <- 0:UInt64; past <- 0:UInt64; result <- no_node()
     };
-    if (!read_composed_action_method(rows, published, product, header, method)) return 186:UInt8;
+    if (!read_composed_action_method(rows, published, members.products[member], header, method)) return 186:UInt8;
     ref type = make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
     if (!scalar_generic_term(rows, method.first, method.body, method.result, members.arguments,
         product.arguments, product.arity, type)) return 186:UInt8;
@@ -18736,7 +18736,7 @@ func check_composed_action_call(rows:const ModuleInterfaces in I, published:UInt
     links[at].imported_failure_module <- obligations.failure_module;
     links[at].imported_failure <- obligations.failure;
     links[at].imported_failure_checked <- obligations.checked;
-    return retain_action_entry(work, product, member, at, method.first, method.body, method.body_past)
+    return retain_action_entry(work, members.products[member], member, at, method.first, method.body, method.body_past)
 }
 
 func check_action_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:NameWork in L,
@@ -19676,7 +19676,7 @@ func prepare_composed_action_actual(rows:const ModuleInterfaces in I, published:
     ref output = make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     };
-    if (!read_composed_action_method(rows, published, product, header, method) ||
+    if (!read_composed_action_method(rows, published, members.products[member], header, method) ||
         !scalar_generic_term(rows, method.first, method.body, method.result, members.arguments,
             product.arguments, product.arity, output) ||
         (output.category != ClosedActionType && output.category != ScalarType &&
@@ -20206,7 +20206,7 @@ func prepare_action_operand_entry(imported:const ModuleInterfaces in I, publishe
         else { (imported[header:InterfaceRow].entry_count) };
     if (entries >= limit - header) return invalid_operand_tree();
     val first <- header + 1:UInt64;
-    return retain_action_entry(work, product, member, argument, first, first + entries, first + entries)
+    return retain_action_entry(work, members.products[member], member, argument, first, first + entries, first + entries)
 }
 
 func prepare_direct_action_entry(imported:const ModuleInterfaces in I, published:UInt64,
