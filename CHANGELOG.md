@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Agree on business examples before compiling them
+
+<a id="h-mainline-workflow-20261209"></a>
+**H-MAINLINE-WORKFLOW-20261209.** The project user confirmed that development and design resolve concrete questions about a business example with the exact source, expected result and acceptance criteria. Mainline keeps each chat’s registered checkout, updates the backlog when status changes and works on one current PR per repository by default. An actual dependency can require simultaneous work, with acceptance and merge in dependency order. [Project rules](AGENTS.md#business-examples-and-design-review) · [Example review decision](codex://threads/01a25bfc-f81c-72a3-8168-68fd68d2ddd1) · [PR cadence decision](codex://threads/01a25bf5-d7c2-75f1-8e68-0caa8bc82320)
+
 ## 2026-12-09 — Retain typed booking and filing audit records
 
 <a id="k-booter-scalar-audit-entry-20261209"></a>
