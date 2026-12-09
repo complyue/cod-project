@@ -323,6 +323,7 @@ export data NameWorkSlot {
     nominal_action_header:InterfaceRow,
     nominal_action_entry:UInt64,
     generic_action_method:UInt64,
+    forwarding_context_owner:UInt64,
     action_incoming:UInt64,
     nominal_action_input:UInt64,
     nominal_action_result:UInt64,
@@ -2842,7 +2843,11 @@ func resolve_action_local(source:const SourceBytes in S, nodes:const ExprNodes i
         if (state.diagnostic != 0:UInt8) return
     } else { if (placement != no_node()) {
         resolve_owner(source, nodes, bindings, work, state, placement, state.used, true);
-        if (state.diagnostic != 0:UInt8) return
+        if (state.diagnostic != 0:UInt8) return;
+        val initializer <- ungrouped(nodes, state.syntax_revision, state.syntax_used, input);
+        if (initializer < state.syntax_used) {
+            (work[initializer].forwarding_context_owner <- bindings[placement].declaration):void
+        }
     } };
     resolve_expression(source, nodes, bindings, work, state, input);
     if (state.diagnostic != 0:UInt8) return;
