@@ -11,7 +11,7 @@ This guide is for programmers learning how to make those choices in CoD. Its sma
 and billing examples are independent unless a section explicitly reuses a definition. Statements
 shown outside a named callable run in a full lexical scope; procedural contexts and application
 dependencies are identified where needed. For a compact reference to the source forms used here, see the
-[syntax showcase](../toolchain/syntax/showcase.cod). Look up language terms in the [shared CoD glossary](CoDGlossary.md#general-context).
+[syntax showcase](https://github.com/e-wrks/cod-lang/blob/main/examples/syntax/showcase.cod). Look up language terms in the [shared CoD glossary](CoDGlossary.md#general-context).
 
 ## Design authority
 

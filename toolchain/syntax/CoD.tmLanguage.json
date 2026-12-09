@@ -2,7 +2,7 @@
   "name": "CoD",
   "scopeName": "source.cod",
   "fileTypes": ["cod"],
-  "comment": "Lexical preview of the selected source design and toolchain/syntax/showcase.cod, not a parser or a statement of seed support.",
+  "comment": "Lexical preview of the selected source design and the showcase at https://github.com/e-wrks/cod-lang/blob/main/examples/syntax/showcase.cod, not a parser or a statement of seed support.",
   "patterns": [
     { "include": "#doclets" },
     { "include": "#default-head" },
