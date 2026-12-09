@@ -33,7 +33,7 @@ typedef struct cod_llvm_dbmr_action_choice {
 /* Both compilers supply completed geometry and defining names. Array indices
    are root-local ordinals assigned by discovery in declaration field order. */
 typedef struct cod_llvm_dbmr_shape {
-  char kind; /* R root, P product, E enum, S scalar, N numeric brand, O opaque brand, A array, D action. */
+  char kind; /* R root, P product, E enum, S scalar, N numeric brand, O opaque brand, A array, D/U action. */
   bool backed;
   uint64_t bytes, alignment;
   cod_llvm_dbmr_text module, name, backing;
@@ -41,7 +41,7 @@ typedef struct cod_llvm_dbmr_shape {
   const cod_llvm_dbmr_member *members; /* Ordered by spelling. */
   const cod_llvm_dbmr_action_choice *actions; /* Ordered by tag. */
   size_t count;
-  size_t axis, element; /* A: index and inline element ordinals. D: result in element. */
+  size_t axis, element; /* A: index and element. U: input and result. D: result in element. */
 } cod_llvm_dbmr_shape;
 
 typedef struct cod_llvm_dbmr_encoding {
@@ -85,6 +85,11 @@ static inline void cod_llvm_dbmr_string(cod_llvm_dbmr_encoding *out, cod_llvm_db
 
 static inline bool cod_llvm_dbmr_record(char kind) { return kind == 'P' || kind == 'R'; }
 static inline bool cod_llvm_dbmr_brand(char kind) { return kind == 'N' || kind == 'O'; }
+static inline bool cod_llvm_dbmr_action(char kind) { return kind == 'D' || kind == 'U'; }
+
+static inline bool cod_llvm_dbmr_scalar_is(const cod_llvm_dbmr_shape *shape, const char *name, size_t length) {
+  return shape->kind == 'S' && shape->name.length == length && !memcmp(shape->name.bytes, name, length);
+}
 
 static inline bool cod_llvm_dbmr_valid_shapes(const cod_llvm_dbmr_shape *shapes, size_t count,
                                                 size_t identity_count, uint64_t width, bool action_profile) {
@@ -99,7 +104,7 @@ static inline bool cod_llvm_dbmr_valid_shapes(const cod_llvm_dbmr_shape *shapes,
       for (size_t j = 0; j < shape->count; ++j) {
         const cod_llvm_dbmr_field *field = &shape->fields[j];
         if (field->target >= target_limit || field->offset > shape->bytes) return false;
-        if (shapes[field->target].kind == 'D' && field->storage != 'V') return false;
+        if (cod_llvm_dbmr_action(shapes[field->target].kind) && field->storage != 'V') return false;
         if (field->storage != 'V' && field->storage != 'R' && field->storage != 'P') return false;
         if (field->storage != 'V' && !shape->backed) return false;
         if (field->storage == 'V' && shapes[field->target].kind == 'A') return false;
@@ -111,11 +116,14 @@ static inline bool cod_llvm_dbmr_valid_shapes(const cod_llvm_dbmr_shape *shapes,
           shape->bytes < 2 * sizeof(uint64_t) || shape->alignment < sizeof(uint64_t)) return false;
       const cod_llvm_dbmr_shape *element = &shapes[shape->element];
       if (element->kind != 'S' || !element->bytes || element->alignment > shape->alignment) return false;
-    } else if (shape->kind == 'D') {
+    } else if (cod_llvm_dbmr_action(shape->kind)) {
       if (!action_profile || shape->backed || shape->bytes != 16 || shape->alignment != 8 ||
           shape->element >= target_limit || (shape->count && !shape->actions)) return false;
       const char result = shapes[shape->element].kind;
       if (result != 'S' && !cod_llvm_dbmr_brand(result)) return false;
+      if (shape->kind == 'U' &&
+          (shape->axis >= target_limit || !cod_llvm_dbmr_scalar_is(&shapes[shape->axis], "UInt64", 6) ||
+           !cod_llvm_dbmr_scalar_is(&shapes[shape->element], "bool", 4))) return false;
       for (size_t j = 0; j < shape->count; ++j) {
         const cod_llvm_dbmr_action_choice *choice = &shape->actions[j];
         if (choice->receiver >= count || shapes[choice->receiver].kind != 'P' ||
@@ -182,8 +190,9 @@ static inline void cod_llvm_dbmr_encode(cod_llvm_dbmr_encoding *out, LLVMModuleR
       cod_llvm_dbmr_string(out, shape->module);
       cod_llvm_dbmr_string(out, shape->name);
       cod_llvm_dbmr_string(out, shape->backing);
-    } else if (shape->kind == 'D') {
+    } else if (cod_llvm_dbmr_action(shape->kind)) {
       cod_llvm_dbmr_string(out, shape->name);
+      if (shape->kind == 'U') cod_llvm_dbmr_word(out, shape->axis);
       cod_llvm_dbmr_word(out, shape->element);
     } else {
       cod_llvm_dbmr_string(out, shape->name);
@@ -332,7 +341,7 @@ static inline LLVMValueRef cod_llvm_emit_dbmr_schema_profile(LLVMModuleRef modul
   LLVMTypeRef visitor_type = LLVMFunctionType(word, visitor_inputs, 3, false);
   for (size_t i = 0; i < count; ++i) {
     if (!cod_llvm_dbmr_record(shapes[i].kind) && shapes[i].kind != 'E' &&
-        shapes[i].kind != 'A' && shapes[i].kind != 'D') continue;
+        shapes[i].kind != 'A' && !cod_llvm_dbmr_action(shapes[i].kind)) continue;
     visits[i] = LLVMAddFunction(module, "cod.dbmr.visit", visitor_type);
     LLVMSetLinkage(visits[i], LLVMInternalLinkage);
   }
@@ -345,7 +354,7 @@ static inline LLVMValueRef cod_llvm_emit_dbmr_schema_profile(LLVMModuleRef modul
     if (shapes[i].kind == 'E') cod_llvm_dbmr_visit_enum(b, context, visits[i], &shapes[i]);
     else if (shapes[i].kind == 'A')
       cod_llvm_dbmr_visit_array(b, context, visits[i], &shapes[i], &shapes[shapes[i].element], i, check);
-    else if (shapes[i].kind == 'D')
+    else if (cod_llvm_dbmr_action(shapes[i].kind))
       cod_llvm_dbmr_visit_action(b, context, visits[i], &shapes[i], shapes, visits, check, width);
     else cod_llvm_dbmr_visit_record(b, context, visits[i], &shapes[i], shapes, visits, check, width);
   }

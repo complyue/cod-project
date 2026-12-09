@@ -29,9 +29,12 @@ using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_
 using "./InitializationChecking.cod" publish_initialization_commands;
 using "./../semantics/GenericLayouts.cod" { stored_action_tag_offset, stored_action_size };
 using "./DbmrObjectPlan.cod" {
-    DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations, prepare_dbmr_projection
+    DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations,
+    prepare_dbmr_projection, prepare_dbmr_forwarder
 };
-using "./../graph/StableActionSelections.cod" PreparedProjectionActions;
+using "./../syntax/ParserStorage.cod" { ReceiverLocalSites, inspect_receiver_local };
+using "./../semantics/NameResolution.cod" ordinary_selection;
+using "./../graph/StableActionSelections.cod" PreparedDbmrActions;
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish, concrete_type_word };
 using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
 using "./../semantics/GenericBodyChecking.cod" GenericBodyOperation { ReturnGenericStaticArray, GenericStaticArrayElement, GenericStaticArrayText };
@@ -13848,7 +13851,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
                                 ref var code:NativeCommands in C, ordinary_capacity:UInt64, plan:NativePlan in P, base:UInt64, entry:bool,
                                 startup:bool, stable_dbmr:bool, initializers:const NativeInitializers in EC, initializer_used:UInt64,
                                 dbmr_schemas:const DbmrSchemaIds in EC, dbmr_schema_used:UInt64,
-                                projections:PreparedProjectionActions in C,
+                                dbmr_actions:PreparedDbmrActions in C,
                                 procedure_defaults:const EntryProcedureDefaults in U, procedure_defaults_used:UInt64) -> bool
     where {const owner N, const owner T, const owner B, const owner SE, const owner L, const owner EC, const owner F, const owner S,
         const owner V, const owner E, const owner K, const owner Q, owner G, owner C, owner P, const owner U} {
@@ -13952,14 +13955,32 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         plan.diagnostic <- native_unsupported();
         return false
     };
+    const ref projections = dbmr_actions.projections;
+    const ref forwarders = dbmr_actions.forwarders;
     if (projections.size != 0:UInt64 && aggregates.size != 0:UInt64) {
         val limit <- if (projections.size < aggregates.size) { projections.size } else { aggregates.size };
+        ref receiver_local = make ReceiverLocalSites {
+            binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false
+        };
+        val selection <- no_node();
         for (at in 0:UInt64 .. limit) {
             case aggregates[at] of {
                 InitializeStoredAction { val operand <-, val receiver32 <-, val bytes <-, } |
                     receiver32 != 0:UInt64 && bytes == 8:UInt64 ->
                     prepare_dbmr_projection(projections[at], base + at, interfaces, published, members, selected,
                         facts[operand].identity, links[at].generic_action_method, facts[at].action_field);
+                ForwardNamedReceiver { val entry_site <-, } | entry_site < forwarders.size -> {
+                    if (inspect_receiver_local(nodes, tree.revision, tree.used, at, receiver_local) &&
+                        receiver_local.initializer < at && names[receiver_local.initializer].kind == ordinary_selection()) {
+                        selection <- names[receiver_local.initializer].declaration;
+                        if (selection < selected.size) {
+                            prepare_dbmr_forwarder(forwarders[entry_site], interfaces, published,
+                                facts[at].forwarding_method, base + entry_site, selected[selection:AstRow])
+                        }
+                    } else {
+                        (forwarders[entry_site].unavailable <- true):void
+                    }
+                };
                 _ -> {}
             }
         }
@@ -13973,7 +13994,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         operations = dbmr_operations; pending = make DbmrSchemaIds(0:UInt64, no_node());
         used <- 0:UInt64; next_schema <- dbmr_schema_used; overhead <- 0:UInt64
     };
-    val dbmr_problem <- prepare_dbmr_operations(cases, interfaces, local_types, members, selected, projections, published, type_prefix, module, stable_dbmr,
+    val dbmr_problem <- prepare_dbmr_operations(cases, interfaces, local_types, members, selected, dbmr_actions, published, type_prefix, module, stable_dbmr,
         dbmr_schemas, first_dbmr, schema_commands, dbmr);
     if (dbmr_problem != no_node()) {
         plan.node <- dbmr_problem;

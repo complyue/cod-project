@@ -1,5 +1,5 @@
 using "./ModuleExportStorage.cod" {
-    ModuleInterfaces, InterfaceRow, find_interface, BackedLayout, RecipeResultMode { ValueRecipe },
+    ModuleInterfaces, InterfaceRow, find_interface, RecipeResultMode { ValueRecipe },
     AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord },
     InterfacePayload { ReceiverCallMethod, RecipeReceiver, RecipeResult, RecipeNominal, RecipeBuiltin, RecipeActionSymbol }
 };
@@ -42,9 +42,20 @@ export data RecordActionSelection {
 export data PreparedProjectionAction {
     entry:UInt64, member:UInt64, family:UInt64, method:UInt64, field:UInt64,
     receiver_export:UInt64, result_module:UInt64, result:UInt64, result_export:UInt64,
-    layout:BackedLayout, projection:BackedLayout, readonly:bool, fixed:bool,
+    size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
+    offset32:UInt64, offset64:UInt64, readonly:bool, fixed:bool,
 }
 export array PreparedProjectionActions[UInt64]:PreparedProjectionAction;
+
+export data PreparedForwardingAction {
+    entry:UInt64, method:UInt64, family:UInt64, selected_export:UInt64, unavailable:bool,
+}
+export array PreparedForwardingActions[UInt64]:PreparedForwardingAction;
+
+export data PreparedDbmrActions {
+    const ref projections:PreparedProjectionActions,
+    const ref forwarders:PreparedForwardingActions,
+}
 
 # Read the completed signature shared by stable tag publication and DBMR
 # admission. The two consumers still check their own layout and entry needs.
@@ -99,7 +110,7 @@ export func read_record_action_selection(rows:const ModuleInterfaces in I,
 }
 
 
-func action_symbol_present(rows:const ModuleInterfaces in I,
+export func action_symbol_present(rows:const ModuleInterfaces in I,
     first:UInt64, past:UInt64, module:UInt64, symbol_identity:UInt64, is_procedure:bool) -> bool where {const owner I} {
     for (term in first .. past) {
         if (case rows[term:InterfaceRow].payload of {

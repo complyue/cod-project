@@ -1600,7 +1600,7 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_construction *state, cons
   cod_llvm_command geometry = cod_llvm_word_record(unit->records, (*at)++);
   if (head.opcode != COD_LLVM_DBMR_SHAPE || geometry.opcode != COD_LLVM_DBMR_GEOMETRY ||
       head.a > CHAR_MAX || head.d > 1 || head.c > end - *at) return false;
-  if (head.a == 'D' && head.b >= (UINT64_C(1) << 63)) {
+  if (cod_llvm_dbmr_action((char)head.a) && head.b >= (UINT64_C(1) << 63)) {
     static const char *const contracts[] = {"proc ()", "proc () from (@print)"};
     const uint64_t contract = head.b - (UINT64_C(1) << 63);
     if (contract >= sizeof(contracts) / sizeof(*contracts)) return false;
@@ -1615,16 +1615,18 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_construction *state, cons
   const bool record = cod_llvm_dbmr_record(shape->kind);
   const bool brand = cod_llvm_dbmr_brand(shape->kind);
   const bool array = shape->kind == 'A';
-  const bool action = shape->kind == 'D';
+  const bool action = cod_llvm_dbmr_action(shape->kind);
   uint64_t action_arity = 0;
   if (brand && (shape->count || shape->backed)) return false;
   if (array && (shape->count || !shape->backed)) return false;
   if (action) {
     if (!choices || shape->backed || *at == end) return false;
     cod_llvm_command definition = cod_llvm_word_record(unit->records, (*at)++);
-    if (definition.opcode != COD_LLVM_DBMR_ACTION_CONTRACT || definition.a < 2 || definition.a > UINT_MAX ||
-        definition.b >= count || definition.c || definition.d) return false;
+    const bool unary = shape->kind == 'U';
+    if (definition.opcode != COD_LLVM_DBMR_ACTION_CONTRACT || definition.a != (unary ? 3 : 2) ||
+        definition.b >= count || (unary ? definition.c >= count : definition.c != 0) || definition.d) return false;
     action_arity = definition.a;
+    shape->axis = (size_t)definition.c;
     shape->element = (size_t)definition.b;
     shape->actions = choices;
   } else if (record || shape->kind == 'E' || brand || array) {
@@ -2439,7 +2441,7 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
         continue;
       }
       if (command.opcode == COD_LLVM_NATIVE_ENTRY_PARAMETER) return false;
-      if (command.opcode == COD_LLVM_NATIVE_ARGUMENT) {
+      if (command.opcode == COD_LLVM_NATIVE_ARGUMENT || command.opcode == COD_LLVM_ARGUMENT) {
         if (arguments == UINT_MAX) return false;
         ++arguments;
       } else {
@@ -2457,6 +2459,13 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
           limits->native_calls = true;
           if (arguments + native_here_tail > limits->arity) limits->arity = arguments + native_here_tail;
           if (offers + 1 > limits->arity) limits->arity = (unsigned)offers + 1;
+        } else if (command.opcode == COD_LLVM_INVOKE_ACTION || command.opcode == COD_LLVM_INVOKE ||
+                   command.opcode == COD_LLVM_INVOKE_HERE) {
+          if (command.opcode == COD_LLVM_INVOKE_HERE) {
+            if (arguments == UINT_MAX) return false;
+            ++arguments;
+          }
+          if (arguments > limits->arity) limits->arity = arguments;
         }
         arguments = 0;
       }
