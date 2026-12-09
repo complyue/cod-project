@@ -102,7 +102,7 @@ using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
     GenericObjectBodies, GenericBodyOperations, GenericManagedProduct, GenericBodyOperation { NoGenericOperation, InvokeGenericHere,
-        AllocateGenericProduct, CopyGenericRegionString, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, BindGenericAction, CaptureGenericReceiverAction, InvokeGenericReceiverAction, InvokeGenericLoanCall, InvokeGenericFamily, GenericFamilyArgument, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, CompareGenericWords, ComputeGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, CopyGenericRegionString, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, BindGenericAction, CaptureGenericReceiverAction, InvokeGenericReceiverAction, ProjectGenericActionResult, InvokeGenericLoanCall, InvokeGenericFamily, GenericFamilyArgument, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, CompareGenericWords, ComputeGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -1263,15 +1263,20 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (facts[argument].kind == stored_action_loan() && facts[actual].kind == action_receiver_loan()) {
         val declaration <- names[actual].declaration;
-        if (declaration >= actual || links[declaration].nominal_action_entry == no_node()) {
+        if (declaration >= actual) {
+            plan.diagnostic <- invalid_native_module();
+            return
+        };
+        val nominal <- links[declaration].nominal_action_entry;
+        val entry <- if (nominal == no_node()) { (facts[argument].object_callee) } else {
+            if (links[declaration].nominal_action_local) { plan.function_base + nominal } else { nominal }
+        };
+        if (entry == no_node()) {
             plan.diagnostic <- invalid_native_module();
             return
         };
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
-        val entry <- if (links[declaration].nominal_action_local) {
-            plan.function_base + links[declaration].nominal_action_entry
-        } else { links[declaration].nominal_action_entry };
         val tag <- new_slot(plan);
         emit(code, plan, stored_action_tag(), tag, entry);
         emit(code, plan, allocate_words(), slot(argument), 2:UInt64);
@@ -8403,11 +8408,10 @@ func lower_generic_family_call(operations:const GenericBodyOperations in O, code
     propagate_invocation_failure(code, plan, state, target, no_node())
 }
 
-func capture_generic_receiver_action(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    base:UInt64, output:UInt64, offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64)
-    -> void where {owner C, owner P, owner R} {
+func resolve_generic_action_field(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    base:UInt64, width:UInt64, offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64)
+    -> UInt64 where {owner C, owner P, owner R} {
     val controller <- base + 1:UInt64;
-    val width <- new_slot(plan);
     val extent <- new_slot(plan);
     val receiver <- new_slot(plan);
     val field <- new_slot(plan);
@@ -8415,20 +8419,49 @@ func capture_generic_receiver_action(code:NativeCommands in C, plan:NativePlan i
     choose_graph_word(code, plan, state, extent, width, extent32, extent64);
     command(code, plan, region_address(), receiver, controller, base, extent);
     graph_field_address(code, plan, state, field, receiver, width, offset32, offset64);
+    return field
+}
+
+func capture_generic_receiver_action(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    base:UInt64, output:UInt64, offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    val width <- new_slot(plan);
+    val field <- resolve_generic_action_field(code, plan, state, base, width, offset32, offset64, extent32, extent64);
     load_stored_action(code, plan, state, field, width, base + output)
 }
 
+func project_generic_action_result(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    base:UInt64, output:UInt64, offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64,
+    bytes:UInt64) -> void where {owner C, owner P, owner R} {
+    val width <- new_slot(plan);
+    val field <- resolve_generic_action_field(code, plan, state, base, width, offset32, offset64, extent32, extent64);
+    if (bytes == 0:UInt64) {
+        access_graph_edge(code, plan, state, width, field, base + output, false)
+    } else {
+        transfer_record_scalar(code, plan, state, field, base + output, base + 1:UInt64, bytes, false)
+    }
+}
+
 func invoke_generic_receiver_action(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    base:UInt64, action_slot:UInt64, argument:UInt64, output:UInt64)
+    base:UInt64, action_slot:UInt64, argument:UInt64, output:UInt64, borrowed_argument:bool)
     -> void where {owner C, owner P, owner R} {
     val selection <- base + action_slot;
     val receiver <- descriptor_load(code, plan, selection, 0:UInt64);
     val tag <- descriptor_load(code, plan, selection, 1:UInt64);
+    val controller <- base + 1:UInt64;
+    val owner_view <- no_node();
+    if (borrowed_argument) {
+        owner_view <- new_slot(plan);
+        val chain <- new_slot(plan);
+        emit(code, plan, word_constant(), chain, 0:UInt64);
+        write_storage_owner_view(code, plan, owner_view, controller, chain, no_node())
+    };
     emit(code, plan, pass_argument(), receiver, 0:UInt64);
-    emit(code, plan, pass_argument(), base + 1:UInt64, 0:UInt64);
+    emit(code, plan, pass_argument(), controller, 0:UInt64);
     if (argument != no_node()) {
         emit(code, plan, pass_argument(), base + argument, 0:UInt64)
     };
+    if (owner_view != no_node()) { emit(code, plan, pass_argument(), owner_view, 0:UInt64) };
     command(code, plan, invoke_stored_action(), tag, base + output, call_category(), call_site());
     propagate_invocation_failure(code, plan, state, base + output, no_node())
 }
@@ -8592,8 +8625,10 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
             CaptureGenericReceiverAction { val output <-, val offset32 <-, val offset64 <-,
                 val extent32 <-, val extent64 <-, } ->
                 capture_generic_receiver_action(code, plan, state, frame.base, output, offset32, offset64, extent32, extent64);
-            InvokeGenericReceiverAction { val action_slot <-, val argument <-, val output <-, } ->
-                invoke_generic_receiver_action(code, plan, state, frame.base, action_slot, argument, output);
+            InvokeGenericReceiverAction { val action_slot <-, val argument <-, val output <-, val borrowed_argument <-, } ->
+                invoke_generic_receiver_action(code, plan, state, frame.base, action_slot, argument, output, borrowed_argument);
+            ProjectGenericActionResult { val output <-, val offset32 <-, val offset64 <-, val extent32 <-, val extent64 <-, val bytes <-, } ->
+                project_generic_action_result(code, plan, state, frame.base, output, offset32, offset64, extent32, extent64, bytes);
             TransferGenericValue { val destination <-, val input <-, val words <-, } -> {
                 recipe <- case state.aggregates[frame.copy_first + at] of {
                     GenericOperationCopy { val layout <-, } -> layout;
@@ -12583,7 +12618,8 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
     val extra_allocator <- allocates && placements == 0:UInt64;
     command(code, plan, declare_function(), ordinal,
         formals + placements + (if (extra_allocator || fitted_result) { 1:UInt64 } else { 0:UInt64 }) +
-        (if (has_here) { 1:UInt64 } else { 0:UInt64 }), 0:UInt64, 0:UInt64);
+        (if (has_here) { 1:UInt64 } else { 0:UInt64 }), 0:UInt64,
+        if (bodies[selected].body.action_entry) { 2:UInt64 } else { 0:UInt64 });
     val entry <- new_block(plan);
     val exited <- new_block(plan);
     reset_activation(state, 0:UInt64, exited, exited, returned_word(), no_node());

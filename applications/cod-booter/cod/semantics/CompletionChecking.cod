@@ -2436,7 +2436,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_checked_invocation(nodes, links, revision, used, at, call);
-    if (invocation == OrdinaryInvocation && links[at].composed_action_method != no_node() &&
+    if (invocation == OrdinaryInvocation && links[at].generic_action_method != no_node() &&
         facts[at].action_declaration < at) {
         if (delayed) return unproved_deferred_error();
         return check_call_completion(nodes, names, links, facts, sites, at, links[at].imported_failure_module,

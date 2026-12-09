@@ -1582,7 +1582,7 @@ func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:
         }):void;
         return true
     };
-    if (declaration < at && links[at].composed_action_method != no_node()) {
+    if (declaration < at && links[at].generic_action_method != no_node()) {
         val entry <- facts[at].object_callee;
         if (entry == no_node()) return false;
         (plans[at] <- make InvokeNominalAction {

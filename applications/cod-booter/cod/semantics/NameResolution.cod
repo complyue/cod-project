@@ -318,7 +318,7 @@ export data NameWorkSlot {
     nominal_action_local:bool,
     nominal_action_header:InterfaceRow,
     nominal_action_entry:UInt64,
-    composed_action_method:UInt64,
+    generic_action_method:UInt64,
     action_incoming:UInt64,
     nominal_action_input:UInt64,
     nominal_action_failure:UInt64,
