@@ -236,6 +236,12 @@ For a regional `deque[UInt64]`, both compilers select the deque and link layouts
 
 A placed ordinary record can also hold a required reference to a local nominal bits product, as Page does with Dictionary. The field uses one offset at the actual owner's selected width. Two pages can share their original dictionary or select private dictionaries while keeping independent byte backing. Inline scalar reads and writes follow the checked target access even when the field binding is fixed. Page traversal remains a separate workload. [Page reuse policy](../../../design/ReuseImplementationPlan.md#4-integrate-traversal-and-region-operations)
 
+#### Constructors with scalar operands
+
+The checked booter can infer a regional product member from multiple typed scalar operands or select a constructor for an explicitly written member. It reserves the destination first, prepares the operands once in written order, then runs the checked field initializers in their written order. The prepared scalar bits and the destination locator survive backing movement during a later operand. Reservation refusal skips operand preparation. An exception from the first operand skips the remaining operands and the field writes.
+
+The [audit record workload](../workloads/audit-entry-construction/__main__.cod) uses one imported constructor for the quote and booking outcome and for the report ID and assigned shelf. Its typed readers see 80 and 1080, and 171080 and 17 after backing growth at both pointer widths. Explicit and inferred construction agree. The fixed-member check rejects interchanging the quote and booking outcome. This profile covers straight-line transfers from scalar formals to the complete member's fields. Construction reached only through a generic body still has separate checking limits. [Constructor contract](https://github.com/e-wrks/cod-lang/blob/c3e352c/spec/Storage.md#member-type-inference-in-make-by-ctor)
+
 ### Growable lexical backing for scalar arrays
 
 On Linux, the seed and booter object route can use a growable span for the checked private scalar-array profile. A fixed direct C entry owns one activation-local anchor outside the span. Its selected local procedure receives the array locator and the actual owner. An indexed transfer keeps the selected element offset across an allocating right-hand call, then resolves it against the current base. A deferred read uses the same live owner. Ordinary cleanup runs before releasing the span.
