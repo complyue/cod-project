@@ -745,10 +745,10 @@ func parse_binding(source:const SourceBytes in S, tokens:const Tokens in T, node
     if (readonly) { (result.next <- result.next + 1:UInt64):void; } else {};
     val type_start <- result.next;
     if (functor_holder && type_start >= past) { result.diagnostic <- expected_type(); return false };
-    val functor_formal <- !field && type_start < past && func_word(source, tokens[type_start]) &&
+    val explicit_functor <- type_start < past && func_word(source, tokens[type_start]) &&
         punct_at(source, tokens, type_start + 1:UInt64, past) == LEFT_PAREN;
-    if (functor_formal) { (result.next <- type_start + 1:UInt64):void };
-    val parsed <- if (functor_holder || functor_formal) {
+    if (explicit_functor) { (result.next <- type_start + 1:UInt64):void };
+    val parsed <- if (functor_holder || explicit_functor) {
         parse_functor_type(source, tokens, nodes, result, past, tokens[type_start].first)
     } else { parse_named_type(source, tokens, nodes, result, past) };
     if (!parsed &&

@@ -6940,7 +6940,7 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     # enclosing namespace, ending before the first label.
     val owner_past <- if (field) { (state.first) } else { (state.used) };
     if (syntax_is_action_type(nodes, state.syntax_used, binding.annotation) ||
-        (!field && syntax_is_functor_type(nodes, state.syntax_used, binding.annotation))) {
+        syntax_is_functor_type(nodes, state.syntax_used, binding.annotation)) {
         if (generic_field) {
             resolve_action_field_type(source, nodes, bindings, work, state, binding.annotation, owner_past)
         } else {
