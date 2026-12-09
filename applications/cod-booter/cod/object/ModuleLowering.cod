@@ -1261,6 +1261,18 @@ func snapshot_action_selection(code:NativeCommands in C, plan:NativePlan in P,
     emit(code, plan, store_target(), descriptor_word(code, plan, destination, 1:UInt64), tag)
 }
 
+func construct_named_receiver(facts:const OperandFacts in F, code:NativeCommands in C,
+    plan:NativePlan in P, state:LoweringState in R, at:UInt64, entry_site:UInt64, location:UInt64) -> void
+    where {const owner F, owner C, owner P, owner R} {
+    val owner <- extent_region_controller(facts, code, plan, state, facts[at].allocation_owner);
+    if (plan.diagnostic != 0:UInt8) return;
+    # The empty receiver occupies one byte under either graph width.
+    val size <- new_slot(plan);
+    emit(code, plan, word_constant(), size, 1:UInt64);
+    val locator <- reserve_regional_locator(code, plan, state, owner, size, 1:UInt64, location);
+    snapshot_action_selection(code, plan, slot(at), locator, plan.function_base + entry_site)
+}
+
 func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, argument:UInt64, actual:UInt64) -> void
@@ -1273,14 +1285,9 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         }
     } else { no_node() };
     if (forwarder != no_node()) {
-        val receiver_owner <- extent_region_controller(facts, code, plan, state, facts[argument].allocation_owner);
-        if (plan.diagnostic != 0:UInt8) return;
-        # The empty receiver occupies one byte under either graph width.
-        val receiver_size <- new_slot(plan);
-        emit(code, plan, word_constant(), receiver_size, 1:UInt64);
-        val receiver_locator <- reserve_regional_locator(code, plan, state, receiver_owner, receiver_size, 1:UInt64,
+        construct_named_receiver(facts, code, plan, state, argument, forwarder,
             syntax_first(nodes, state.syntax_used, actual));
-        snapshot_action_selection(code, plan, slot(argument), receiver_locator, plan.function_base + forwarder);
+        if (plan.diagnostic != 0:UInt8) return;
         if (facts[argument].owner_chain != no_node()) {
             prepare_call_owner(nodes, facts, code, plan, state, argument)
         };
@@ -10987,6 +10994,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 val offset32 <-, val offset64 <-, val bytes <-, val result32 <-, val result64 <-, } -> {
                 invoke_action_receiver(code, plan, state, at, receiver, owner_site, receiver32, receiver64,
                     offset32, offset64, bytes, result32, result64);
+                return
+            };
+            ForwardNamedReceiver { val entry_site <-, } -> {
+                construct_named_receiver(facts, code, plan, state, at, entry_site, syntax_first(nodes, state.syntax_used, at));
                 return
             };
             BindActionView { val input <-, } -> {

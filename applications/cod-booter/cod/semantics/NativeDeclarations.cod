@@ -8740,7 +8740,8 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (indexed_owners || scalar_source_body) {
         if (!signature_formals(nodes, revision, used, callable.signature, parameter)) return no_node();
     } else {};
-    val unary <- if (kind == callable_binding() && shape == ModuleCallable && callable.function_form &&
+    val forwarding <- kind == callable_binding() && shape == ModuleCallable && forwarding_callable_definition(nodes, form);
+    val unary <- if (kind == callable_binding() && shape == ModuleCallable && (callable.function_form || forwarding) &&
         work[form].next_method == no_node() && (native_loan_scalar_result(result_kind) || brand_type(result_kind))) {
         source_unary_value_formal(nodes, names, selected, work, callable.signature, used, revision)
     } else { no_node() };
@@ -8814,6 +8815,10 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
             if (source_array_reader || scalar_source_body || scoped_routine || source_loan_procedure || unary != no_node()) {
                 (contracts[count:InterfaceRow].failure_identity <- no_node()):void
             };
+            if (unary != no_node() && forwarding &&
+                (!find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, native_failure) ||
+                    !stage_checked_source_failure(nodes, names, selected, contracts[count:InterfaceRow], native_failure,
+                        defining_module, used, revision))) return no_node();
             if (result_kind == enum_type() || result_kind == sum_type() || brand_type(result_kind)) {
                 contracts[count:InterfaceRow].type_module <- type_module(names, selected, result_marker, defining_module);
                 (contracts[count:InterfaceRow].type_identity <- type_identity(names, selected, result_marker)):void;

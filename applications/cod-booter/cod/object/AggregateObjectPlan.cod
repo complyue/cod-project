@@ -1771,7 +1771,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 controller_word <- facts[self_owner].owner_chain; size32 <- graph_target.size32; size64 <- graph_target.size64
             }):void
         };
-        if (facts[at].action_declaration != no_node() &&
+        if (method == (no_node()):InterfaceRow && facts[at].action_declaration != no_node() &&
             !prepare_action_receiver(nodes, revision, facts, links, layouts, members, interfaces, published, plans, at, used))
             return at;
         if (action_record_result(facts, at) &&

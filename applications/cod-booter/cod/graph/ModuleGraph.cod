@@ -179,7 +179,7 @@ using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanP
     ScalarSymbolRead, ScalarSymbolInstallation };
 using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelection }, IntegerContext { NoIntegerContext }, unsupported_generic_type };
 using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
-using "./../semantics/NameResolution.cod" action_signature_type;
+using "./../semantics/NameResolution.cod" { action_signature_type, action_local_binding };
 using "./../semantics/GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, GenericFormalPlacement, ConstructGenericManagedArray, ConstructGenericManagedProduct,
@@ -3231,13 +3231,14 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val vector_claim <- managed_vector_claim(views, result.frontend.tree.root);
     val has_member_requests <- result.has_closed_application || imported_fields_site != no_node() || vector_claim != no_node();
     val member_capacity <- 0:UInt64;
-    val action_signatures <- false;
+    val needs_action_arguments <- false;
     if (has_member_requests) {
         if (interface_allowance > no_node() - interface_count) return ScratchFailed;
         (member_capacity <- interface_allowance + interface_count):void
     } else {
         for (site in 0:UInt64 .. used) {
-            action_signatures <- action_signatures || names[site].kind == action_signature_type();
+            needs_action_arguments <- needs_action_arguments || names[site].kind == action_signature_type() ||
+                names[site].kind == action_local_binding();
             if (member_capacity == 0:UInt64 &&
                 (names[site].kind == generic_method_binding() || selected[site:AstRow].kind == generic_callable_export())) {
                 (member_capacity <- used):void
@@ -3269,7 +3270,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     });
     # Closed action ceilings need canonical term storage even in a visit
     # that constructs no generic product or array.
-    val argument_capacity <- if (member_capacity == 0:UInt64 && action_signatures) { used } else { member_capacity };
+    val argument_capacity <- if (member_capacity == 0:UInt64 && needs_action_arguments) { used } else { member_capacity };
     ref member_arguments = make TypeKeys(argument_capacity, make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     });
@@ -3324,7 +3325,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     # An ordinary typed callable can invoke its selection without any local
     # record construction. Its invocation still needs an object operation.
     val object_cases <- native &&
-        (has_member_requests || action_signatures ||
+        (has_member_requests || needs_action_arguments ||
          needs_object_aggregate_plan(nodes, names, selected, work, aggregate_facts,
              published_interfaces, interface_count, used, revision));
     val source_cases <- !native && (imported_fields_site != no_node() || source_call_profile != no_node() ||
