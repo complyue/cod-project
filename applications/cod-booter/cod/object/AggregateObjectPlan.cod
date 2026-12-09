@@ -47,7 +47,7 @@ using "./../semantics/OperandChecking.cod" {
     prepared_product_argument, prepared_slice_product_argument, CallTargets, selected_arithmetic_call, erased_extent, fitted_extent, absent_target,
     source_array_loan, source_product_loan, source_sum_target, generic_member_loan, fixed_scalar_storage_type,
     raw_layout_use, raw_layout_alignment, raw_layout_counted, has_raw_array_layout, void_result, immutable_text_kind,
-    requires_regional_owner, action_receiver_loan, stored_action_loan,
+    requires_regional_owner, action_receiver_loan, stored_action_loan, independent_value,
 };
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
@@ -84,7 +84,8 @@ export data ObjectAggregateOperation =
         operand:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
     } |
-    ConstructMemberFromPreparedArguments { arguments:UInt64, first_write:UInt64, layout:BackedLayout, } |
+    ConstructMemberFromPreparedArguments { arguments:UInt64, first_write:UInt64, count:UInt64, layout:BackedLayout, } |
+    InitializeConstructorScalar { operand:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, bytes:UInt64, } |
     CaptureActionReceiver { input:UInt64, } |
     BindActionView { input:UInt64, } |
     ForwardNamedReceiver { entry_site:UInt64, callee:UInt64, } |
@@ -498,7 +499,10 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             ConstructMember { val count <-, } ->
                 (commands <- add_commands(commands, count * 7:UInt64 + 96:UInt64)):void;
             ConstructMemberFromArgument -> { (commands <- add_commands(commands, 96:UInt64)):void };
-            ConstructMemberFromPreparedArguments -> { (commands <- add_commands(commands, 96:UInt64)):void };
+            ConstructMemberFromPreparedArguments { val count <-, } -> {
+                if (count > (no_node() - 96:UInt64) / 32:UInt64) return no_node();
+                (commands <- add_commands(commands, 96:UInt64 + count * 32:UInt64)):void
+            };
             CaptureActionReceiver -> { (commands <- add_commands(commands, 2:UInt64)):void };
             InvokeActionReceiver -> { (commands <- add_commands(commands, 48:UInt64)):void };
             BindActionView -> { (commands <- add_commands(commands, 2:UInt64)):void };
@@ -1575,17 +1579,28 @@ func prepare_member_arguments(facts:const OperandFacts in F, members:const Concr
     val field <- no_node();
     val argument <- no_node();
     val next <- no_node();
+    val bytes <- 0:UInt64;
     for (row in first .. past) {
         field <- members.initializers[row].field;
         argument <- members.initializers[row].argument;
         next <- if (row + 1:UInt64 == past) { no_node() } else { write_base + row + 1:UInt64 };
-        if (field >= members.field_count || argument >= at || facts[argument].kind != stored_action_loan() ||
-            !prepare_stored_action_field(facts, members, plans, write_base + row, argument, next,
-                members.fields[field].backed.offset32, members.fields[field].backed.offset64, no_node(), false))
-            return false
+        if (field >= members.field_count || argument >= at) return false;
+        if (facts[argument].kind == stored_action_loan()) {
+            if (!prepare_stored_action_field(facts, members, plans, write_base + row, argument, next,
+                members.fields[field].backed.offset32, members.fields[field].backed.offset64, no_node(), false)) return false
+        } else {
+            bytes <- members.fields[field].backed.size32;
+            if (!scalar_kind(facts[argument].kind) || facts[argument].reception != independent_value() ||
+                bytes != members.fields[field].backed.size64 ||
+                (bytes != 1:UInt64 && bytes != 4:UInt64 && bytes != 8:UInt64)) return false;
+            (plans[write_base + row] <- make InitializeConstructorScalar {
+                operand <- argument; next <- next; offset32 <- members.fields[field].backed.offset32;
+                offset64 <- members.fields[field].backed.offset64; bytes <- bytes
+            }):void
+        }
     };
     (plans[at] <- make ConstructMemberFromPreparedArguments {
-        arguments <- arguments; first_write <- write_base + first; layout <- product.backed
+        arguments <- arguments; first_write <- write_base + first; count <- past - first; layout <- product.backed
     }):void;
     return true
 }

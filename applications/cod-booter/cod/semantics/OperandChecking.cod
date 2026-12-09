@@ -1,6 +1,6 @@
 using "./GenericTypes.cod" { bind_fixed_constructor_parameters, constructor_result_row, more_specific_functor_formals, reset_type_arguments, generic_receiver_formal, value_action_slot, same_contract_type };
 using "./GenericTypes.cod" MemberInitializerWrite;
-using "./GenericBodyChecking.cod" { BoundBodyAction, ConstructorFieldWrite, ConstructorFieldWrites, prepare_action_constructor_writes };
+using "./GenericBodyChecking.cod" { BoundBodyAction, ConstructorFieldWrite, ConstructorFieldWrites, prepare_argument_constructor_writes };
 using "./GenericTypes.cod" type_argument_domain_choice;
 using "./NameResolution.cod" { action_signature_type, nominal_receiver_method_binding, implicit_receiver_binding };
 using "./GenericInterfaces.cod" action_member_recipe;
@@ -19838,10 +19838,41 @@ func collect_scalar_constructor_alternatives(ranks:const ScalarGenericRanks in T
     }
 }
 
+func match_fixed_scalar_constructor(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, rows:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M,
+    first:UInt64, past:UInt64, signature:const GenericCallSignature in H, member:UInt64, module:UInt64,
+    argument_first:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner L, const owner F, const owner I, const owner M, const owner H} {
+    ref types = make TypeKeys(signature.count, make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    });
+    val issue <- bind_fixed_constructor_types(rows, published, members, first, past, signature.result + 1:UInt64, member, types);
+    if (issue != 0:UInt8) return issue;
+    ref key = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    val argument <- argument_first;
+    val actual <- no_node();
+    for (row in first .. past) {
+        if (case rows[row:InterfaceRow].payload of { RecipeFormal -> true; _ -> false }) {
+            if (argument >= used) return wrong_argument_count();
+            actual <- ordinary_argument_value(nodes, used, revision, argument);
+            if (actual >= argument || !scalar_generic_term(rows, first, past, row + 1:UInt64, types, 0:UInt64, types.size, key))
+                return unsupported_generic_type();
+            if (!generic_prepared_type(facts, actual, key, module) &&
+                !(key.category == ScalarType && accepts_numeric_widening(facts[actual].kind, declared_scalar(key.type_kind))))
+                return wrong_operand_type();
+            (argument <- links[argument].next):void
+        }
+    };
+    return if (argument == no_node()) { 0:UInt8 } else { wrong_argument_count() }
+}
+
 func select_scalar_generic_method(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
     rows:const ModuleInterfaces in I, published:UInt64, head:UInt64, argument_first:UInt64,
-    at:UInt64, used:UInt64, revision:UInt64, family:UInt64, selected:UInt64 in S, ref var alternatives:ConstructorAlternatives in R) -> UInt8
-    where {const owner N, const owner L, const owner F, const owner I, owner S, owner R} {
+    at:UInt64, used:UInt64, revision:UInt64, family:UInt64, members:const ConcreteMembers in M,
+    member:UInt64, home:UInt64, selected:UInt64 in S, ref var alternatives:ConstructorAlternatives in R) -> UInt8
+    where {const owner N, const owner L, const owner F, const owner I, const owner M, owner S, owner R} {
     val count <- scalar_generic_argument_count(links, argument_first, at);
     if (count == no_node() || count == 0:UInt64) return wrong_argument_count();
     val argument <- argument_first;
@@ -19881,7 +19912,9 @@ func select_scalar_generic_method(nodes:const ExprNodes in N, links:const NameWo
     val past <- 0:UInt64;
     val rank <- (InapplicableImport:ImportedValueRank);
     val first_profile <- true;
+    val matching_arity <- false;
     val parameters <- no_node();
+    val fits <- 0:UInt8;
     val best <- no_node();
     val goal_rank <- (InapplicableImport:ImportedValueRank);
     for (candidate in 0:UInt64 .. count_methods) {
@@ -19895,7 +19928,14 @@ func select_scalar_generic_method(nodes:const ExprNodes in N, links:const NameWo
         signature.body <- no_node();
         if (!read_generic_signature(rows, method, past, family, signature) || signature.here_formal != no_node())
             return unsupported_generic_type();
-        if (signature.formal_count == count) {
+        (matching_arity <- matching_arity || signature.formal_count == count):void;
+        fits <- 0:UInt8;
+        if (signature.formal_count == count && member != no_node()) {
+            fits <- match_fixed_scalar_constructor(nodes, links, facts, rows, published, members,
+                method + 1:UInt64, past, signature, member, home, argument_first, used, revision);
+            if (fits != 0:UInt8 && fits != wrong_operand_type()) return fits
+        };
+        if (signature.formal_count == count && fits == 0:UInt8) {
             if (first_profile) { (parameters <- signature.count):void };
             if (parameters != signature.count) return unsupported_generic_type();
             rank <- scalar_generic_rank(rows, method + 1:UInt64, past, input, binders, formals,
@@ -19920,11 +19960,11 @@ func select_scalar_generic_method(nodes:const ExprNodes in N, links:const NameWo
             (method <- (find_interface(rows, published, module, next)):UInt64):void
         }
     };
-    if (best == no_node()) return if (first_profile) { wrong_argument_count() } else { wrong_operand_type() };
+    if (best == no_node()) return if (matching_arity) { wrong_operand_type() } else { wrong_argument_count() };
     for (candidate in 0:UInt64 .. count_methods) {
         if (candidate != best && ranks[candidate].grade == goal_rank &&
             !more_specific_scalar_generic(formals, best * count, candidate * count, count)) {
-            if (family != no_node()) {
+            if (family != no_node() && member == no_node()) {
                 collect_scalar_constructor_alternatives(ranks, formals, count, goal_rank, alternatives)
             };
             return ambiguous_value_call()
@@ -20844,7 +20884,7 @@ func reset_action_owners(ref var owners:PreparedGenericOwners in O, count:UInt64
     (owners = make PreparedGenericOwners(count, make PreparedGenericOwner { site <- no_node() }) in O):void
 }
 
-data SelectedActionGenericMethod { method:UInt64, arguments:UInt64, arity:UInt64, }
+data SelectedGenericMethod { method:UInt64, arguments:UInt64, arity:UInt64, }
 
 func retain_action_constructor_alternative(members:ConcreteMembers in M, types:const TypeKeys in T,
     alternative:ConstructorAlternative in R, method:UInt64) -> void
@@ -20882,7 +20922,7 @@ func select_action_generic_method(nodes:const ExprNodes in N, names:const NameBi
     source:const ModuleInterfaces in S, published:UInt64, local_count:UInt64,
     defining:const ModuleInterfaces in D, defining_count:UInt64, members:ConcreteMembers in M,
     module:UInt64, header:UInt64, arguments:UInt64, at:UInt64, used:UInt64, revision:UInt64, context_owner:UInt64,
-    family:UInt64, fixed_member:UInt64, actuals:PreparedActionActuals in A, chosen:SelectedActionGenericMethod in R, selected_named:NamedActionDemands in V,
+    family:UInt64, fixed_member:UInt64, actuals:PreparedActionActuals in A, chosen:SelectedGenericMethod in R, selected_named:NamedActionDemands in V,
     ref var selected_owners:PreparedGenericOwners in O, ref var alternatives:ConstructorAlternatives in C, object:bool) -> UInt8
     where {const owner N, const owner B, const owner E, const owner L, const owner F, const owner I, const owner S, const owner D,
         owner M, owner A, owner R, owner V, owner O, owner C} {
@@ -21020,8 +21060,8 @@ func prepare_generic_action_arguments(nodes:const ExprNodes in N, names:const Na
 
 array ConstructorArguments[UInt64]:UInt64;
 
-func check_action_constructor_writes(rows:const ModuleInterfaces in I, published:UInt64, members:ConcreteMembers in M,
-    chosen:const SelectedActionGenericMethod in S, member:UInt64, owner_role:UInt64, first_argument:UInt64, count:UInt64,
+func check_argument_constructor_writes(rows:const ModuleInterfaces in I, published:UInt64, members:ConcreteMembers in M,
+    chosen:const SelectedGenericMethod in S, member:UInt64, owner_role:UInt64, first_argument:UInt64, count:UInt64,
     links:const NameWork in L, facts:OperandFacts in F, at:UInt64) -> UInt8
     where {const owner I, owner M, const owner S, const owner L, owner F} {
     val first <- chosen.method + 1:UInt64;
@@ -21032,7 +21072,7 @@ func check_action_constructor_writes(rows:const ModuleInterfaces in I, published
     ref writes = make ConstructorFieldWrites(past - first,
         make ConstructorFieldWrite { field <- no_node(); parameter <- no_node() });
     ref used = make UInt64 { 0:UInt64 };
-    if (!prepare_action_constructor_writes(rows, published, members, member, members.arguments, formal, owner_role, count, writes, used))
+    if (!prepare_argument_constructor_writes(rows, published, members, member, members.arguments, formal, owner_role, count, writes, used))
         return unproved_generic_body();
     val begin <- members.initializer_count;
     if (begin > members.initializers.size || used > members.initializers.size - begin) return operand_storage_exhausted();
@@ -21078,7 +21118,7 @@ func check_action_product_constructor(nodes:const ExprNodes in N, names:const Na
     const ref unknown = make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     };
-    ref chosen = make SelectedActionGenericMethod { method <- no_node(); arguments <- no_node(); arity <- 0:UInt64 };
+    ref chosen = make SelectedGenericMethod { method <- no_node(); arguments <- no_node(); arity <- 0:UInt64 };
     ref owners = make PreparedGenericOwners(0:UInt64, make PreparedGenericOwner { site <- no_node() });
     ref actuals = make PreparedActionActuals(at - first_argument, make PreparedActionActual {
         recipe <- no_node(); owner_site <- no_node(); throwing <- no_node(); incoming <- no_node();
@@ -21125,7 +21165,7 @@ func check_action_product_constructor(nodes:const ExprNodes in N, names:const Na
             _ -> {}
         }
     };
-    issue <- check_action_constructor_writes(rows, published, members, chosen, member, role, first_argument, count, links, facts, at);
+    issue <- check_argument_constructor_writes(rows, published, members, chosen, member, role, first_argument, count, links, facts, at);
     if (issue != 0:UInt8) return issue;
     return prepare_generic_action_arguments(nodes, names, links, facts, members, work, local, local_count,
         defining, defining_count, actuals, named, first_argument, count, used, revision, object)
@@ -21157,7 +21197,46 @@ func retain_scalar_constructor_alternatives(nodes:const ExprNodes in N, links:co
     }
 }
 
-func check_inferred_scalar_constructor(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+func prepare_scalar_constructor_operands(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
+    rows:const ModuleInterfaces in I, types:const TypeKeys in T, chosen:const SelectedGenericMethod in C,
+    module:UInt64, first_argument:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner L, owner F, const owner I, const owner T, const owner C} {
+    val first <- chosen.method + 1:UInt64;
+    val past <- first + rows[chosen.method:InterfaceRow].entry_count;
+    ref key = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    val argument <- first_argument;
+    val actual <- no_node();
+    val kind <- 0:UInt8;
+    val widening <- 0:UInt8;
+    val issue <- 0:UInt8;
+    for (row in first .. past) {
+        if (case rows[row:InterfaceRow].payload of { RecipeFormal -> true; _ -> false }) {
+            if (argument >= used) return wrong_argument_count();
+            actual <- ordinary_argument_value(nodes, used, revision, argument);
+            if (actual >= argument || !scalar_generic_term(rows, first, past, row + 1:UInt64,
+                types, chosen.arguments, chosen.arity, key)) return unsupported_generic_type();
+            kind <- if (key.category == ScalarType) { declared_scalar(key.type_kind) } else { (key.type_kind) };
+            if (!scalar_kind(kind)) return unsupported_generic_type();
+            widening <- 0:UInt8;
+            if (!generic_prepared_type(facts, actual, key, module)) {
+                if (key.category != ScalarType || !accepts_numeric_widening(facts[actual].kind, kind))
+                    return wrong_operand_type();
+                (widening <- kind):void
+            };
+            issue <- require_typed_bits(nodes, facts, actual, facts[actual].kind);
+            if (issue != 0:UInt8) return issue;
+            set_fact(facts, argument, kind, independent_value(), no_node(), key.identity, 0:UInt8);
+            facts[argument].identity_module <- key.module;
+            facts[argument].arithmetic_argument_kind <- widening;
+            (argument <- links[argument].next):void
+        }
+    };
+    return if (argument == no_node()) { 0:UInt8 } else { wrong_argument_count() }
+}
+
+func check_scalar_product_constructor(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, rows:const ModuleInterfaces in I, published:UInt64,
     local:const ModuleInterfaces in J, local_count:UInt64, defining:const ModuleInterfaces in D, defining_count:UInt64,
     members:ConcreteMembers in M, schemas:const AggregateFacts in A, module:UInt64, family_module:UInt64, family:UInt64,
@@ -21175,13 +21254,12 @@ func check_inferred_scalar_constructor(nodes:const ExprNodes in N, names:const N
     if (header >= published) return unsupported_generic_type();
     ref method = make UInt64 { no_node() };
     val issue <- select_scalar_generic_method(nodes, links, facts, rows, published, header, first_argument,
-        at, used, revision, family, method, alternatives);
-    if (issue == ambiguous_value_call()) {
+        at, used, revision, family, members, member, module, method, alternatives);
+    if (issue == ambiguous_value_call() && member == no_node()) {
         retain_scalar_constructor_alternatives(nodes, links, facts, rows, members, alternatives,
             first_argument, at, used, revision, module)
     };
     if (issue != 0:UInt8) return issue;
-    if (links[first_argument].next != no_node()) return unsupported_generic_type();
     if ((case rows[method:InterfaceRow].payload of {
         GenericCallable { val function_form <-, } -> !function_form;
         _ -> false
@@ -21195,24 +21273,42 @@ func check_inferred_scalar_constructor(nodes:const ExprNodes in N, names:const N
     };
     if (result == no_node() || parameters == no_node()) return unsupported_generic_type();
     ref substitution = make UInt64 { no_node() };
-    issue <- infer_value_type_arguments(nodes, links, facts, rows, members, first, past, parameters, first_argument,
-        at, used, revision, module, true, substitution);
-    if (issue != 0:UInt8) return issue;
-    member <- complete_generic_product_result(names, links, schemas, rows, local, local_count, defining, defining_count,
-        module, object, members, first, result + 1:UInt64, past, substitution, parameters);
+    if (member == no_node()) {
+        issue <- infer_value_type_arguments(nodes, links, facts, rows, members, first, past, parameters, first_argument,
+            at, used, revision, module, true, substitution);
+        if (issue != 0:UInt8) return issue;
+        (member <- complete_generic_product_result(names, links, schemas, rows, local, local_count, defining, defining_count,
+            module, object, members, first, result + 1:UInt64, past, substitution, parameters)):void
+    } else {
+        ref bindings = make TypeKeys(parameters, make TypeKey {
+            category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+        });
+        issue <- bind_fixed_constructor_types(rows, published, members, first, past, result + 1:UInt64, member, bindings);
+        if (issue != 0:UInt8) return issue;
+        substitution <- retain_type_arguments(members, bindings);
+        if (substitution == no_node()) return operand_storage_exhausted()
+    };
     if (member == no_node() || members.products[member].root_schema != no_node() ||
         members.products[member].module != family_module || members.products[member].declaration != family)
         return unsupported_generic_type();
-    val operand <- ordinary_argument_value(nodes, used, revision, first_argument);
-    ref field = make UInt64 { no_node() };
-    issue <- product_constructor_field(nodes, facts, rows, published, members, method, member,
-        module, owner_site, operand, parameters, field);
+    val owner_role <- case rows[result:InterfaceRow].payload of {
+        RecipeResult { val mode <-, val owner_role <-, val readonly <-, } | mode == ReferenceRecipe && !readonly -> owner_role;
+        _ -> no_node()
+    };
+    if (owner_role == no_node()) return unproved_owner();
+    issue <- check_owner_access(nodes, owner_site, true);
     if (issue != 0:UInt8) return issue;
-    issue <- require_typed_bits(nodes, facts, operand, facts[operand].kind);
+    const ref chosen = make SelectedGenericMethod {
+        method <- method; arguments <- substitution; arity <- parameters
+    };
+    const ref types = members.arguments;
+    issue <- prepare_scalar_constructor_operands(nodes, links, facts, rows, types, chosen, module,
+        first_argument, used, revision);
     if (issue != 0:UInt8) return issue;
-    facts[at].product_constructor <- rows[method:InterfaceRow].declaration;
-    (facts[at].constructor_field <- field):void;
-    return 0:UInt8
+    val count <- scalar_generic_argument_count(links, first_argument, at);
+    if (count == no_node()) return wrong_argument_count();
+    return check_argument_constructor_writes(rows, published, members, chosen, member, owner_role,
+        first_argument, count, links, facts, at)
 }
 
 func check_prepared_product_construction(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -21243,15 +21339,15 @@ func check_prepared_product_construction(nodes:const ExprNodes in N, names:const
     if (!first_sequence_entry(nodes, revision, at, arguments, ArgumentSequence, first_argument) ||
         first_argument >= at) return wrong_argument_count();
     val operand <- ordinary_argument_value(nodes, used, revision, first_argument);
-    val scalar_argument <- member == no_node() && operand < at && scalar_kind(facts[operand].kind);
+    val scalar_argument <- operand < at && scalar_kind(facts[operand].kind);
     val problem <- 0:UInt8;
     if (scalar_argument) {
         problem <- if (family_module == work.module) {
-            check_inferred_scalar_constructor(nodes, names, links, facts, local_interfaces, local_count,
+            check_scalar_product_constructor(nodes, names, links, facts, local_interfaces, local_count,
                 local_interfaces, local_count, interfaces, published, members, schemas, work.module, family_module,
                 family, resolved, alternatives, owner_site, first_argument, at, used, revision, !source_only)
         } else {
-            check_inferred_scalar_constructor(nodes, names, links, facts, interfaces, published,
+            check_scalar_product_constructor(nodes, names, links, facts, interfaces, published,
                 local_interfaces, local_count, interfaces, published, members, schemas, work.module, family_module,
                 family, resolved, alternatives, owner_site, first_argument, at, used, revision, !source_only)
         }
@@ -21516,7 +21612,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
             all_generic_methods_take_action(interfaces, header, published))) {
         if (supplier != no_node() || invocation_argument_order(nodes, links, used, at) != FormalArgumentOrder)
             return unsupported_generic_type();
-        ref selected_method = make SelectedActionGenericMethod {
+        ref selected_method = make SelectedGenericMethod {
             method <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
         };
         ref selected_owners = make PreparedGenericOwners(0:UInt64, make PreparedGenericOwner { site <- no_node() });
@@ -21611,7 +21707,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
             method <- no_node(); arguments <- no_node(); arity <- 0:UInt64; competing <- false
         });
         val issue <- select_scalar_generic_method(nodes, links, facts, interfaces, published, header, first_argument,
-            at, used, revision, no_node(), scalar_method, no_scalar_conflicts);
+            at, used, revision, no_node(), members, no_node(), work.module, scalar_method, no_scalar_conflicts);
         if (issue != 0:UInt8) return issue
     };
     val method <- if (has_receiver && bound == no_node()) {

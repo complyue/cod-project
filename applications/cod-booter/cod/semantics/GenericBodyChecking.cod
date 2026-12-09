@@ -1000,9 +1000,26 @@ func constructor_parameter(rows:const ModuleInterfaces in I, formals:const Const
     return no_node()
 }
 
+func scalar_constructor_transfer(rows:const ModuleInterfaces in I, arguments:const TypeKeys in A,
+    formal:const BoundBodyAction in F, field:const MemberField in M) -> bool
+    where {const owner I, const owner A, const owner F, const owner M} {
+    if (field.raw_target || formal.term >= formal.past ||
+        (field.mode != ValueFormal && field.mode != ExplicitValueFormal)) return false;
+    if (!(case rows[(formal.term - 1:UInt64):InterfaceRow].payload of {
+        RecipeFormal { val mode <-, val owner_role <-, val raw_target <-, } ->
+            !raw_target && owner_role == no_node() && (mode == ValueFormal || mode == ExplicitValueFormal);
+        _ -> false
+    })) return false;
+    ref key = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    return close_action_atom(rows, arguments, formal, formal.term, key) &&
+        key.mode == 0:UInt8 && same_contract_type(field.target, key)
+}
+
 # The field and parameter are chosen by the written initializer. The
 # completed field and formal contracts establish the write before lowering.
-export func prepare_action_constructor_writes(rows:const ModuleInterfaces in I, published:UInt64,
+export func prepare_argument_constructor_writes(rows:const ModuleInterfaces in I, published:UInt64,
     members:const ConcreteMembers in M, member:UInt64, arguments:const TypeKeys in A,
     formal:BoundBodyAction in F, owner_role:UInt64, arity:UInt64, writes:ConstructorFieldWrites in W, used:UInt64 in C) -> bool
     where {const owner I, const owner M, const owner A, owner F, owner W, owner C} {
@@ -1027,16 +1044,20 @@ export func prepare_action_constructor_writes(rows:const ModuleInterfaces in I, 
                 (parameters <- parameters + 1:UInt64):void
             };
             RecipeArgumentInitializer { val name <- field, val binding <- argument, val binds_target <-, } -> {
-                if (!binds_target || parameters != arity || next >= writes.size) return false;
+                if (parameters != arity || next >= writes.size) return false;
                 field <- find_member_field(members.fields, product.first_field, name);
                 parameter <- constructor_parameter(rows, formals, parameters, binding);
-                if (field == no_node() || parameter >= parameters || members.fields[field].target.type_kind != action_signature_type())
-                    return false;
+                if (field == no_node() || parameter >= parameters) return false;
                 ordinal <- members.fields[field].ordinal;
                 if (ordinal >= initialized.size || (initialized[ordinal] && members.fields[field].fixed)) return false;
                 formal.term <- formals[parameter] + 1:UInt64;
-                if (!action_initializer_matches(rows, published, field_arguments, arguments, members.products[member],
-                    members.fields[field].target.identity, formal, owner_role)) return false;
+                if (binds_target) {
+                    if (members.fields[field].target.type_kind != action_signature_type() ||
+                        !action_initializer_matches(rows, published, field_arguments, arguments, members.products[member],
+                            members.fields[field].target.identity, formal, owner_role)) return false
+                } else {
+                    if (!scalar_constructor_transfer(rows, arguments, formal, members.fields[field])) return false
+                };
                 writes[next] <- make ConstructorFieldWrite { field <- field; parameter <- parameter };
                 initialized[ordinal] <- true;
                 (next <- next + 1:UInt64):void
@@ -1853,7 +1874,7 @@ func finish_body_product_constructor(rows:const ModuleInterfaces in I, members:c
     ref writes = make ConstructorFieldWrites(past - first,
         make ConstructorFieldWrite { field <- no_node(); parameter <- no_node() });
     ref used = make UInt64 { 0:UInt64 };
-    if (!prepare_action_constructor_writes(rows, cursor.published, members, member, types, formal,
+    if (!prepare_argument_constructor_writes(rows, cursor.published, members, member, types, formal,
         body_constructor_role(rows, result), count, writes, used)) return false;
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size || product.object_words == 0:UInt64 || product.object_words == no_node()) return false;
