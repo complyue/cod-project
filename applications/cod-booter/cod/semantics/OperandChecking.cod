@@ -16534,10 +16534,11 @@ func action_receiver_scalar_projection(rows:const ModuleInterfaces in I, publish
     where {const owner I, const owner M, owner R} {
     ref chosen = make ActionMethodSelection {
         method <- no_node(); first <- no_node(); past <- no_node(); field <- no_node();
-        result <- no_node(); owner_role <- no_node(); readonly <- false
+        result <- no_node(); owner_role <- no_node(); readonly <- false; family_effects <- false
     };
     val issue <- select_action_method(rows, published, members, member, receiver_readonly, chosen);
     if (issue != 0:UInt8) return issue;
+    if (chosen.family_effects) return 186:UInt8;
     if (!(case rows[chosen.result:InterfaceRow].payload of {
         RecipeResult { val mode <-, val owner_role <-, } -> mode == ValueRecipe && owner_role == no_node();
         _ -> false
@@ -16551,6 +16552,7 @@ func action_receiver_scalar_projection(rows:const ModuleInterfaces in I, publish
     };
     if (!scalar_generic_term(rows, chosen.first, chosen.past, chosen.result + 1:UInt64, members.arguments,
         members.products[member].arguments, members.products[member].arity, declared) ||
+        !scalar_kind(declared_scalar(declared.type_kind)) ||
         !same_underlying_type(members.fields[field].target, declared)) return wrong_operand_type();
     output <- field;
     return 0:UInt8
@@ -17623,7 +17625,7 @@ func check_product_constructor(nodes:const ExprNodes in N, facts:OperandFacts in
 }
 
 data ActionMethodSelection {
-    method:UInt64, first:UInt64, past:UInt64, field:UInt64, result:UInt64, owner_role:UInt64, readonly:bool,
+    method:UInt64, first:UInt64, past:UInt64, field:UInt64, result:UInt64, owner_role:UInt64, readonly:bool, family_effects:bool,
 }
 
 func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M,
@@ -17673,6 +17675,7 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
             };
             _ -> { return invalid_operand_tree() }
         };
+        if (effects != 0:UInt64) { (chosen.family_effects <- true):void };
         if (niladic && (!receiver_readonly || readonly)) {
             first <- head + 1:UInt64;
             # The effect rows belong to invocation. They aren't part of
@@ -17728,10 +17731,11 @@ func check_action_result(rows:const ModuleInterfaces in I, published:UInt64, mem
     where {const owner I, const owner M, const owner T, const owner A, owner R} {
     ref chosen = make ActionMethodSelection {
         method <- no_node(); first <- no_node(); past <- no_node(); field <- no_node();
-        result <- no_node(); owner_role <- no_node(); readonly <- false
+        result <- no_node(); owner_role <- no_node(); readonly <- false; family_effects <- false
     };
     val issue <- select_action_method(rows, published, members, member, receiver_readonly, chosen);
     if (issue != 0:UInt8) return issue;
+    if (chosen.family_effects) return 186:UInt8;
     const ref product = members.products[member];
     val field <- find_member_field(members.fields, product.first_field, chosen.field);
     if (field == no_node() || members.fields[field].raw_target) return unsupported_generic_type();
@@ -18000,12 +18004,16 @@ func check_action_binding(nodes:const ExprNodes in N, names:const NameBindings i
         facts[at].action_declaration <- at;
         return 0:UInt8
     };
-    if (binding.annotation == no_node() || !inspect_action_signature(nodes, revision, used, binding.annotation, signature))
+    val inferred <- binding.annotation == no_node();
+    if (!inferred && !inspect_action_signature(nodes, revision, used, binding.annotation, signature))
         return wrong_operand_type();
-    val owner <- names[signature.owner_name].declaration;
+    if (inferred && facts[input].kind != generic_member_loan()) return wrong_operand_type();
+    val owner <- if (inferred) { (facts[input].owner) } else { (names[signature.owner_name].declaration) };
     facts[at].action_declaration <- at;
-    if (names[signature.owner_name].kind != owned_region_binding() || owner != facts[input].owner ||
-        (signature.result_mode == ReferenceFormal && names[signature.result_owner].declaration != owner))
+    if (owner >= used || (if (inferred) { region_placement_access(nodes, owner) == NotRegionHolder } else {
+        names[signature.owner_name].kind != owned_region_binding() || owner != facts[input].owner ||
+        (signature.result_mode == ReferenceFormal && names[signature.result_owner].declaration != owner)
+    }))
         return unproved_owner();
     if ((facts[input].kind == source_product_loan() || facts[input].kind == product_kind()) &&
         facts[input].reception == borrowed_ref() && facts[input].reservation == no_node()) {
@@ -18019,14 +18027,16 @@ func check_action_binding(nodes:const ExprNodes in N, names:const NameBindings i
     val member <- facts[input].identity;
     if (member >= members.product_count || !members.products[member].complete) return unsupported_generic_type();
     ref written = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-    if (!describe_type(nodes, names, selected, signature.result_type, 0:UInt64, revision, used, written))
+    if (!inferred && !describe_type(nodes, names, selected, signature.result_type, 0:UInt64, revision, used, written))
         return wrong_operand_type();
     ref field = make UInt64 { no_node() };
     val receiver_readonly <- facts[input].target_readonly != 0:UInt8;
     val issue <- if (members.products[member].module == module) {
-        check_action_result(local_interfaces, local_count, members, member, module, receiver_readonly, written, signature, field)
+        if (inferred) { action_receiver_scalar_projection(local_interfaces, local_count, members, member, receiver_readonly, field) }
+        else { check_action_result(local_interfaces, local_count, members, member, module, receiver_readonly, written, signature, field) }
     } else {
-        check_action_result(interfaces, published, members, member, module, receiver_readonly, written, signature, field)
+        if (inferred) { action_receiver_scalar_projection(interfaces, published, members, member, receiver_readonly, field) }
+        else { check_action_result(interfaces, published, members, member, module, receiver_readonly, written, signature, field) }
     };
     if (issue != 0:UInt8) return issue;
     set_fact(facts, at, action_receiver_loan(), borrowed_ref(), owner, member, 0:UInt8);
@@ -20855,15 +20865,19 @@ func prove_distinct_null_owner(nodes:const ExprNodes in N, left:UInt64, right:UI
         (right_region && is_scope_block(nodes, left))
 }
 
-func regional_case_loan_owner(names:const NameBindings in B, facts:const OperandFacts in F,
+func retained_regional_loan_owner(names:const NameBindings in B, facts:const OperandFacts in F,
     cases:const ConstructorCaseFacts in C, operand:UInt64) -> UInt64
     where {const owner B, const owner F, const owner C} {
     val declaration <- names[operand].declaration;
     val holder <- facts[operand].owner;
     if (names[operand].kind != local_binding() || declaration >= operand || holder >= declaration ||
         facts[operand].kind != source_product_loan() || facts[operand].reception != borrowed_ref() ||
-        facts[operand].target_presence != present_target() || facts[operand].reservation != no_node() ||
-        !(case cases[declaration] of { StoredRecordCaseReceiver -> true; _ -> false })) return no_node();
+        facts[operand].target_presence != present_target() || facts[operand].reservation != no_node()) return no_node();
+    if (!(case cases[declaration] of {
+        StoredRecordCaseReceiver -> true;
+        RegionalRootBorrow -> true;
+        _ -> action_record_result(facts, declaration)
+    })) return no_node();
     val actual <- region_identity(names, holder);
     if (actual > holder || !(case cases[actual] of { RegionLocalAcquisition -> true; _ -> false })) return no_node();
     return actual
@@ -20891,8 +20905,8 @@ func check_reference_identity(nodes:const ExprNodes in N, names:const NameBindin
             (facts[at].selection <- left):void;
             return 0:UInt8
         };
-        val left_owner <- regional_case_loan_owner(names, facts, cases, left);
-        val right_owner <- regional_case_loan_owner(names, facts, cases, right);
+        val left_owner <- retained_regional_loan_owner(names, facts, cases, left);
+        val right_owner <- retained_regional_loan_owner(names, facts, cases, right);
         if (left_owner == no_node() || right_owner == no_node() ||
             facts[left].identity_module != facts[right].identity_module ||
             facts[left].identity != facts[right].identity) return unproved_operand();
@@ -23466,6 +23480,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 ConstructedProductReference { val owner_site <-, } ->
                     owner_site == facts[destination].owner &&
                     region_placement_access(nodes, owner_site) != NotRegionHolder;
+                RegionalRootBorrow -> region_placement_access(nodes, facts[destination].owner) != NotRegionHolder;
                 _ -> false
             });
         val borrowed_sum <- declaration < cases.size && (case cases[declaration] of {

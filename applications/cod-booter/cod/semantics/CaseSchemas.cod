@@ -4763,7 +4763,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
             _ -> {}
         }
     };
-    if (input < at && local.declaration_const && (shape == BareBinding || shape == TypedBinding)) {
+    if (input < at && (shape == BareBinding || shape == TypedBinding)) {
         val bound <- names[input].declaration;
         val root_origin <- if (names[input].kind == local_binding() && bound < input) { bound } else { input };
         val projection <- case facts[root_origin] of {
@@ -4773,8 +4773,8 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
             _ -> no_node()
         };
         if (projection != no_node()) {
-            # Keep the schema of the original selection. The initializer
-            # supplies the borrowed target at execution.
+            # The projection supplies the binding's schema and owner. Its
+            # current target comes from the initializer or a later rebind.
             facts[at] <- make RegionalRootBorrow { projection <- projection };
             return true
         }
@@ -5610,7 +5610,7 @@ func prepare_bits_value_result(nodes:const ExprNodes in N, names:const NameBindi
     return true
 }
 
-func prepare_nullable_product_input(source:const SourceBytes in S, nodes:const ExprNodes in N,
+func prepare_stored_record_rebind_input(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
     published:UInt64, aggregate:const AggregateFacts in A, views:const SuppliedViews in V,
@@ -5625,18 +5625,27 @@ func prepare_nullable_product_input(source:const SourceBytes in S, nodes:const E
     };
     if (inspect_construction(nodes, revision, used, input, syntax) != BracedConstruction ||
         syntax.placement == no_node() || syntax.queried_operand != no_node()) return true;
-    return case facts[destination] of {
-        StoredProductReference { val target <-, val owner_site <-, val nullable <-, } | nullable -> {
-            if (names[syntax.placement].declaration != owner_site ||
-                type_module(names, selected, syntax.requested, 0:UInt64) != target.defining_module ||
-                type_identity(names, selected, syntax.requested) != target.identity)
-                return case_problem(report, syntax.placement, unsupported_bits_construction());
-            prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
-                interfaces, published, aggregate, views, imported_fields, facts, input, target, owner_site, false, false,
-                syntax.contents, used, revision, report)
+    ref target = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    val placement <- case facts[destination] of {
+        StoredProductReference { val schema <- target, val owner_site <-, val nullable <-, } | nullable -> {
+            target <- schema;
+            owner_site
         };
-        _ -> true
-    }
+        RegionRootField { val schema <- value_type, val owner_site <-, val stored <-, }
+            | stored && schema.kind == record_type() -> {
+            target <- schema;
+            owner_site
+        };
+        _ -> no_node()
+    };
+    if (placement == no_node()) return true;
+    if (names[syntax.placement].declaration != placement ||
+        type_module(names, selected, syntax.requested, 0:UInt64) != target.defining_module ||
+        type_identity(names, selected, syntax.requested) != target.identity)
+        return case_problem(report, syntax.placement, unsupported_bits_construction());
+    return prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
+        interfaces, published, aggregate, views, imported_fields, facts, input, target, placement, false, false,
+        syntax.contents, used, revision, report)
 }
 
 func prepared_sum_loan(views:const SuppliedViews in V, work:const NameWork in W, initializer:UInt64)
@@ -5957,7 +5966,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         transfer <- if (selected_indexed_call(work, at)) { OtherAssignmentSyntax }
             else { inspect_assignment(nodes, revision, used, at, assignment) };
         if (transfer == PlaceRebind &&
-            !prepare_nullable_product_input(source, nodes, names, selected, work, spellings, spelling_used, interfaces,
+            !prepare_stored_record_rebind_input(source, nodes, names, selected, work, spellings, spelling_used, interfaces,
                 published, aggregate, views, imported_fields, facts, assignment.destination, assignment.input, used, revision, report))
             return false;
         if (transfer == PlaceTransfer && names[at].kind == 0:UInt8) {

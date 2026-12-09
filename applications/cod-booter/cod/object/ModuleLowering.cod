@@ -9893,9 +9893,13 @@ func lower_abstract_locator(nodes:const ExprNodes in N, names:const NameBindings
 
 func lower_identity_locator(names:const NameBindings in B, code:NativeCommands in C, plan:NativePlan in P,
     state:const LoweringState in R, operand:UInt64) -> void where {const owner B, owner C, owner P, const owner R} {
+    val declaration <- names[operand].declaration;
+    if (names[declaration].runtime_state == GuardsInitialization && !prepared_scoped_capture(state, operand)) {
+        storage_operation(code, plan, use_local(), 0:UInt64, 0:UInt64, declaration, operand)
+    };
     val captured <- captured_place(code, plan, state, operand);
     if (captured == no_node()) {
-        emit(code, plan, copy_word(), slot(operand), slot(names[operand].declaration))
+        emit(code, plan, copy_word(), slot(operand), slot(declaration))
     } else {
         emit(code, plan, load_target(), slot(operand), captured)
     }
@@ -9935,8 +9939,7 @@ func lower_reference_identity(nodes:const ExprNodes in N, names:const NameBindin
         return
     };
     if (facts[at].selection == no_node()) {
-        # The checked operands are named case receipts carrying owner offsets.
-        # Read each receipt once. There is no payload address to preserve.
+        # The checked local bindings carry retained owner offsets.
         lower_identity_locator(names, code, plan, state, binary.left_operand);
         lower_identity_locator(names, code, plan, state, binary.right_operand)
     } else {
