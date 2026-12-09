@@ -154,6 +154,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfacePayload { ExtensibleTextFamily },
     FamilyMembership { UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod },
 };
+using "./../graph/ModuleExportStorage.cod" { generic_product_interface, InterfacePayload { GenericProduct } };
 using "./../graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction };
 using "./../graph/ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
 using "./../graph/ModuleExportStorage.cod" ReceiverImportCheck {
@@ -168,6 +169,7 @@ export enum ModuleNameUse:UInt8 {
     SelectedPublication,
     SelectedGenericType,
     SelectedRegionSchema,
+    SelectedProductFactory,
 }
 
 export enum LocalRuntimeState:UInt8 { NoLocalRuntimeState, GuardsInitialization, ObservesReturn, ObservesReturnValue, ReadsObservedValue, }
@@ -306,6 +308,9 @@ export data NameWorkSlot {
     next_method:UInt64,
     next_specialization:UInt64,
     first_receiver_method:UInt64,
+    first_product_factory:UInt64,
+    factory_product:UInt64,
+    product_public:bool,
     field_action_construction:bool,
     receiver_specialization:UInt64,
     first_promise:UInt64,
@@ -958,6 +963,23 @@ func project_bound_name_use(selections:const CheckedSelections in F, selected_us
     if (bindings[at].declaration != at || selected.kind != 0:UInt8 ||
         !project_checked_resource(selections, selected_used, work[at].module_selection,
             revision, used, true, selected)) return unproved_module_binding();
+    if (bindings[at].module_use == (SelectedProductFactory:ModuleNameUse)) {
+        if (selected.kind != generic_product_export()) return expected_value_binding();
+        val member <- find_interface(interfaces, interface_used, selected.origin_module, selected.identity);
+        if ((member:UInt64) >= interface_used || interfaces[member].interface_kind != generic_product_interface())
+            return unproved_module_binding();
+        val factory <- case interfaces[member].payload of {
+            GenericProduct { val public_factory <-, } -> public_factory;
+            _ -> no_node()
+        };
+        if (factory == no_node()) return expected_value_binding();
+        val family <- find_interface(interfaces, interface_used, selected.origin_module, factory);
+        if ((family:UInt64) >= interface_used || interfaces[family].interface_kind != generic_callable_interface())
+            return unproved_module_binding();
+        selected.kind <- generic_callable_export();
+        selected.identity <- factory;
+        (selected.shape <- 0:UInt8):void
+    };
     val kind <- selected.kind;
     if ((kind == symbol_export()) != (bindings[at].kind == symbolic_selection()))
         return expected_symbol_binding();
@@ -4559,8 +4581,11 @@ func bind_action_field_constructor(source:const SourceBytes in S, nodes:const Ex
     } else {
         val kind <- bindings[found].kind;
         val definition <- bindings[found].declaration;
-        if (kind != generic_product_binding() &&
-            !(kind == ordinary_selection() && work[definition].module_kind == generic_product_export())) return false;
+        if (kind == generic_product_binding()) {
+            if (work[definition].first_product_factory != no_node()) return false
+        } else {
+            if (kind != ordinary_selection() || work[definition].module_kind != generic_product_export()) return false
+        };
         remember(bindings, callee, definition, kind)
     };
     if (state.here_group || state.repeated || state.delayed != no_node()) {
@@ -4572,10 +4597,39 @@ func bind_action_field_constructor(source:const SourceBytes in S, nodes:const Ex
     return true
 }
 
+func bind_product_factory_use(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:const NameState in R, callee:UInt64) -> bool
+    where {const owner S, const owner N, owner B, owner W, const owner R} {
+    val found <- lookup(source, nodes, work, callee, 0:UInt64, state.used);
+    if (found != no_node() && bindings[found].kind == generic_product_binding()) {
+        val factory <- work[bindings[found].declaration].first_product_factory;
+        if (factory == no_node()) return false;
+        remember(bindings, callee, factory, callable_binding())
+    } else {
+        val selected <- if (found == no_node()) { callee } else {
+            if (bindings[found].kind != ordinary_selection()) return false;
+            (bindings[found].declaration)
+        };
+        if (work[selected].module_kind != generic_product_export() ||
+            work[selected].module_selection == no_node()) return false;
+        work[callee].module_selection <- work[selected].module_selection;
+        remember(bindings, callee, callee, ordinary_selection());
+        (bindings[callee].module_use <- SelectedProductFactory:ModuleNameUse):void
+    };
+    bindings[callee].scope <- state.scope_node;
+    bindings[callee].finalizer <- state.finalizer;
+    work[callee].effect_prefix <- state.effect_prefix;
+    return true
+}
+
 func resolve_call_head(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
     work:NameWork in W, state:NameState in R, callee:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
-    if (name_syntax(nodes, state.syntax_used, callee) != SymbolicName) {
+    val spelling <- name_syntax(nodes, state.syntax_used, callee);
+    if (spelling != SymbolicName) {
+        if (spelling == OrdinaryName || named_operator_at(nodes, callee) != no_node()) {
+            if (bind_product_factory_use(source, nodes, bindings, work, state, callee)) return
+        };
         resolve_expression(source, nodes, bindings, work, state, callee);
         return
     };
@@ -5325,6 +5379,10 @@ func register_selection(source:const SourceBytes in S, nodes:const ExprNodes in 
     where {const owner S, const owner N, owner B, const owner E, owner W, owner R, const owner Q} {
     if (selection.mode == ReexportResource) return;
     work[form].module_kind <- selected[form:AstRow].kind;
+    if (work[form].module_kind == generic_product_export()) {
+        # A qualified call retains this exact explicit selection.
+        (work[form].module_selection <- selected[form:AstRow].checked_resource):void
+    };
     work[form].module_shape <- selected[form:AstRow].shape;
     work[form].module_scalar <- if (selected[form:AstRow].kind == scalar_type_export()) {
         (selected[form:AstRow].shape)
@@ -5451,6 +5509,7 @@ func register_product_head(source:const SourceBytes in S, nodes:const ExprNodes 
           !product_head_matches(nodes, previous.parameters, current.parameters, revision, used, ContainsProductModes:ProductModeComparison)));
     if (wider) {
         work[form].next_specialization <- family;
+        work[form].product_public <- work[family].product_public;
         remember(bindings, found, form, generic_product_binding());
         remember(bindings, name, form, generic_product_binding());
         remember(bindings, form, form, generic_product_binding());
@@ -5502,7 +5561,10 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
                 return
             };
             if (kind == generic_product_binding()) {
-                register_product_head(source, nodes, bindings, work, state, declaration.name, form)
+                register_product_head(source, nodes, bindings, work, state, declaration.name, form);
+                if (state.diagnostic == 0:UInt8 && module_item_publication(nodes, state.syntax_used, item)) {
+                    (work[bindings[form].declaration].product_public <- true):void
+                }
             } else {
                 declare_module_name(source, nodes, bindings, work, state, declaration.name, form, kind);
                 if (generic_type_binding(kind) || kind == record_type() || kind == sum_type() ||
@@ -6192,6 +6254,44 @@ func register_receiver_method(source:const SourceBytes in S, nodes:const ExprNod
     remember(bindings, definition, product, receiver_method_binding())
 }
 
+# A written factory returns the value of its own construction. Its top-level
+# return belongs to the procedure, never to the product's initializer.
+func defines_product_factory(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    name:UInt64, body:UInt64, revision:UInt64, used:UInt64) -> bool where {const owner S, const owner N} {
+    ref tail = make UInt64 { no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref value = make UInt64 { no_node() };
+    if (!block_tail(nodes, revision, used, body, tail) ||
+        inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence || entry.previous != no_node() ||
+        completion_syntax(nodes, entry.item) != ReturnCompletion ||
+        !completion_operand(nodes, revision, used, entry.item, value)) return false;
+    ref make_site = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node(); initializer <- no_node(); contents <- no_node()
+    };
+    if (inspect_construction(nodes, revision, used, ungrouped(nodes, revision, used, value), make_site) != BracedConstruction)
+        return false;
+    ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
+    val constructed <- if (inspect_type_application(nodes, revision, used, make_site.requested, application)) {
+        application.name
+    } else { (make_site.requested) };
+    return same_name(source, nodes, name, constructed)
+}
+
+func register_product_factory(bindings:NameBindings in B, work:NameWork in W, product:UInt64, name:UInt64,
+    method:UInt64) -> void where {owner B, owner W} {
+    val first <- work[product].first_product_factory;
+    val family <- if (first == no_node()) { method } else { first };
+    if (first == no_node()) {
+        (work[product].first_product_factory <- method):void
+    } else {
+        work[method].next_method <- work[family].next_method;
+        (work[family].next_method <- method):void
+    };
+    work[method].factory_product <- product;
+    remember(bindings, name, family, callable_binding());
+    remember(bindings, method, family, callable_binding())
+}
+
 func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                          selected:const SelectedExports in E, selections:const CheckedSelections in C,
                          selected_used:UInt64, work:NameWork in W, state:NameState in R,
@@ -6288,10 +6388,15 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                         })
                 } else { if (found != no_node() && bindings[found].kind == generic_product_binding()) {
                     product <- bindings[found].declaration;
-                    # The product is the root of its constructor family.
-                    work[form].next_method <- work[product].next_method;
-                    work[product].next_method <- form;
-                    remember(bindings, form, product, generic_constructor_binding());
+                    if (module_item_publication(nodes, state.syntax_used, item) &&
+                        defines_product_factory(source, nodes, name, sites.body, state.syntax_revision, state.syntax_used)) {
+                        register_product_factory(bindings, work, product, name, form)
+                    } else {
+                        # The product is the root of its constructor family.
+                        work[form].next_method <- work[product].next_method;
+                        work[product].next_method <- form;
+                        remember(bindings, form, product, generic_constructor_binding())
+                    };
                 } else { if (found != no_node() && bindings[found].kind == constructor_type()) {
                     arm <- bindings[found].declaration;
                     if (work[arm].next_method != no_node() || sites.body == no_node() ||
@@ -6655,6 +6760,25 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
 
 enum FormalNameRole:UInt8 { OrdinaryParameters, OtherCallableParameters, AggregateFields, GenericProductFields, }
 
+func resolve_action_field_type(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, annotation:UInt64, owner_past:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    ref product = make GenericProductSites {
+        name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+    };
+    if (!inspect_generic_product(nodes, state.syntax_revision, state.syntax_used, state.scope_node, product) ||
+        product.owner_constraint == no_node() || owner_past >= state.used) {
+        reject_name(state, annotation, expected_owner_binding());
+        return
+    };
+    # The structural owner was introduced immediately before the field labels.
+    # Include that binder in the annotation's view without opening the labels.
+    resolve_action_type(source, nodes, bindings, work, state, annotation, owner_past + 1:UInt64);
+    if (state.diagnostic == 0:UInt8 && bindings[annotation].declaration != product.owner_constraint) {
+        reject_name(state, annotation, expected_owner_binding())
+    }
+}
+
 func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, parameter:UInt64,
     formal:const FormalSites in F, binding:const BindingSites in F, names:FormalNameRole) -> void
@@ -6690,25 +6814,18 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     # enclosing namespace, ending before the first label.
     val owner_past <- if (field) { (state.first) } else { (state.used) };
     if (syntax_is_action_type(nodes, state.syntax_used, binding.annotation)) {
-        if (!generic_field) {
-            reject_name(state, binding.annotation, 186:UInt8);
-            return
-        };
-        ref product = make GenericProductSites {
-            name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
-        };
-        if (!inspect_generic_product(nodes, state.syntax_revision, state.syntax_used, state.scope_node, product) ||
-            product.owner_constraint == no_node() || owner_past >= state.used) {
-            reject_name(state, binding.annotation, expected_owner_binding());
-            return
-        };
-        # The structural owner was introduced immediately before the field labels.
-        # Include that binder in the annotation's view without opening the labels.
-        resolve_action_type(source, nodes, bindings, work, state, binding.annotation, owner_past + 1:UInt64);
-        if (state.diagnostic != 0:UInt8) return;
-        if (bindings[binding.annotation].declaration != product.owner_constraint) {
-            reject_name(state, binding.annotation, expected_owner_binding());
-            return
+        if (generic_field) {
+            resolve_action_field_type(source, nodes, bindings, work, state, binding.annotation, owner_past)
+        } else {
+            val method <- state.generic_method;
+            if (names != (OrdinaryParameters:FormalNameRole) || method == no_node() ||
+                !bindings[method].template_body ||
+                (bindings[method].kind != callable_binding() && bindings[method].kind != generic_method_binding())) {
+                reject_name(state, binding.annotation, 186:UInt8);
+                return
+            };
+            resolve_action_type(source, nodes, bindings, work, state, binding.annotation, owner_past);
+            if (state.diagnostic == 0:UInt8) { (bindings[method].kind <- generic_method_binding()):void }
         }
     } else {
         resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, ValueLocal, false)
@@ -6838,9 +6955,14 @@ func has_owner_input(nodes:const ExprNodes in N, bindings:const NameBindings in 
         if (input == no_node()) return false;
         shape <- inspect_formal(nodes, revision, used, input, formal);
         if ((shape == OrdinaryFormal || shape == MirroredSliceFormalSyntax) && formal.binding != no_node() &&
-            inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding &&
-            binding.owner_name != no_node() && bindings[binding.owner_name].declaration == clause &&
-            (readonly_owner || !binding.readonly)) return true;
+            inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding) {
+            # The action selects the owner role. The caller supplies any
+            # allocation permission separately under the declared constraint.
+            if (bindings[binding.annotation].kind == action_signature_type() &&
+                bindings[binding.annotation].declaration == clause) return true;
+            if (binding.owner_name != no_node() && bindings[binding.owner_name].declaration == clause &&
+                (readonly_owner || !binding.readonly)) return true
+        };
         input <- work[input].next;
     };
     return false;
@@ -8045,6 +8167,9 @@ func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in
     if (bindings[found].kind == sum_type()) {
         check_sum_publication(nodes, work, state, bindings[found].declaration, name);
         if (state.diagnostic != 0:UInt8) return
+    };
+    if (bindings[found].kind == generic_product_binding()) {
+        (work[bindings[found].declaration].product_public <- true):void
     };
     if (bindings[found].kind == callable_binding()) {
         val definition <- bindings[found].declaration;

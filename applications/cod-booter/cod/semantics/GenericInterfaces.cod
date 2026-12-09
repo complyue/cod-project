@@ -515,7 +515,7 @@ func stage_product_recipe(source:const SourceBytes in S, nodes:const ExprNodes i
         make GenericProduct { parameters <- count; required <- required; defaults <- defaults;
             constructor <- work[site].next_method; placement_member <- placement_member;
             parent_terms <- writer.next - parent_first; first_specialization <- work[site].next_specialization;
-            first_receiver_method <- work[site].first_receiver_method });
+            first_receiver_method <- work[site].first_receiver_method; public_factory <- work[site].first_product_factory });
     return true
 }
 

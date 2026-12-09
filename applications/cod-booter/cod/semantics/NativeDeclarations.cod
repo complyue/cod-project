@@ -10052,7 +10052,7 @@ func local_symbol_spelling(source:const SourceBytes in S, nodes:const ExprNodes 
 # checked source bytes in the catalog and lends only the committed prefix.
 # A re-export changes spelling and preserves the original definition.
 export func publish_module_exports(source:const SourceBytes in S, nodes:const ExprNodes in N,
-                                   names:const NameBindings in B, selected:const SelectedExports in E,
+                                   names:const NameBindings in B, work:const NameWork in W, selected:const SelectedExports in E,
                                    selections:const CheckedSelections in T,
                                    catalog:const SourceBytes in K, graph:const SourceBytes in G,
                                    facts:const AggregateFacts in F,
@@ -10060,12 +10060,12 @@ export func publish_module_exports(source:const SourceBytes in S, nodes:const Ex
                                    spellings:StagedExportNames in X, uses:StagedExportUses in X,
                                    views:const CallableUseProofs in V,
                                    count:UInt64 in C, conflict:UInt64 in C) -> bool
-    where {const owner S, const owner N, const owner B, const owner E, const owner T,
+    where {const owner S, const owner N, const owner B, const owner W, const owner E, const owner T,
            const owner K, const owner G, const owner F, const owner P, const owner V, owner X, owner C} {
     conflict <- no_node();
     if (publication.module_identity == 0:UInt64 || publication.module_identity == no_node() ||
         used > nodes.size ||
-        used > names.size || used > selected.size || used > facts.size ||
+        used > names.size || used > work.size || used > selected.size || used > facts.size ||
         count > exports.size || spellings.size != exports.size ||
         uses.size != exports.size ||
         publication.selection_count > selections.size ||
@@ -10077,6 +10077,7 @@ export func publish_module_exports(source:const SourceBytes in S, nodes:const Ex
     val first <- 0:UInt64;
     val past <- 0:UInt64;
     val prior <- no_node();
+    val product <- no_node();
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
@@ -10110,10 +10111,15 @@ export func publish_module_exports(source:const SourceBytes in S, nodes:const Ex
                         return false
                     }
                 } else {
-                    (name <- if (inspect_module_selection(nodes, revision, used, entry.item, resource) == SelectionReady &&
-                                 resource.mode == ImportResource) {
-                        resource.local
-                    } else { definition_name(nodes, revision, used, entry.item) }):void
+                    # A published product already carries its public factory's
+                    # defining identity. A private product has no such export.
+                    product <- work[entry.item].factory_product;
+                    if (product == no_node() || !work[product].product_public) {
+                        (name <- if (inspect_module_selection(nodes, revision, used, entry.item, resource) == SelectionReady &&
+                                     resource.mode == ImportResource) {
+                            resource.local
+                        } else { definition_name(nodes, revision, used, entry.item) }):void
+                    }
                 }
             } else {};
         };

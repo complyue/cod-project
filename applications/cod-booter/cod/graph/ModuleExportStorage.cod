@@ -210,7 +210,7 @@ export data InterfacePayload =
     ConstructorField { field_kind:UInt8, field_module:UInt64, field_identity:UInt64, mode:FormalMode, readonly:bool, } |
     GenericProduct {
         parameters:UInt64, required:UInt64, defaults:UInt64, constructor:UInt64, placement_member:UInt64,
-        parent_terms:UInt64, first_specialization:UInt64, first_receiver_method:UInt64,
+        parent_terms:UInt64, first_specialization:UInt64, first_receiver_method:UInt64, public_factory:UInt64,
     } |
     ProductSpecialization { parameters:UInt64, next:UInt64, } |
     GenericArray { parameters:UInt64, required:UInt64, defaults:UInt64, } |

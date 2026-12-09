@@ -3576,7 +3576,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     val count <- 0:UInt64;
     val conflict <- no_node();
-    if (!publish_module_exports(source, nodes, names, selected, checked_selections,
+    if (!publish_module_exports(source, nodes, names, work, selected, checked_selections,
         catalog_spellings, spellings, aggregate_facts, publication, used, result.frontend.tree.revision,
         staged, export_names, export_uses, callable_uses, count, conflict)) {
         if (conflict != no_node()) {
@@ -4449,7 +4449,8 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             active <- no_node(); module_selection <- no_node(); module_kind <- 0:UInt8; module_scalar <- 0:UInt8; module_shape <- 0:UInt8;
             local_symbol_conflict <- no_node();
             next <- no_node(); next_method <- no_node(); next_specialization <- no_node();
-            first_receiver_method <- no_node(); field_action_construction <- false; receiver_specialization <- no_node();
+            first_receiver_method <- no_node(); first_product_factory <- no_node(); factory_product <- no_node();
+            product_public <- false; field_action_construction <- false; receiver_specialization <- no_node();
             first_promise <- no_node(); next_promise <- no_node(); recipe_callee <- false;
             imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;
