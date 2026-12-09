@@ -1,20 +1,22 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ReferenceFormal, PointerFormal, ValueFormal, ExplicitValueFormal } };
 using "./../semantics/NameResolution.cod" {
     record_type, array_type, closed_product_binding, named_region_schema, brand_type, numeric_brand_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64,
-    builtin_i32, builtin_i64, builtin_f32, builtin_f64
+    builtin_i32, builtin_i64, builtin_f32, builtin_f64, action_signature_type
 };
 using "./../semantics/AggregateSchemas.cod" graph_scalar_size;
 using "./../semantics/NativeDeclarations.cod" { read_published_array_index, ArrayIndexDomain };
-using "./../semantics/GenericTypes.cod" { ConcreteMembers, closed_member_formal_term };
+using "./../semantics/GenericTypes.cod" { ConcreteMembers, closed_member_formal_term, ActionRecipeShape, read_action_recipe };
 using "./../semantics/CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { PublishedRegionAcquisition, RegionPublication } };
+using "./../graph/StableActionSelections.cod" { LocalActionSelection, read_local_action_selection, is_action_u64, is_action_print };
 using "./../graph/ModuleExportStorage.cod" {
-    ModuleInterfaces, InterfaceRow, find_interface, named_region_interface, enum_type,
-    AggregateStorage { CoDBitsAggregate, UnprovedAggregate }, ExceptionSchema { OrdinarySchema },
-    InterfacePayload { GenericProduct, RecipeField, RecipeApplication, RecipeRequiredRoot, RecordReferenceField, FixedValueField, RawExtentField, RawArrayField, RebindableArrayField }
+    ModuleInterfaces, InterfaceRow, find_interface, named_region_interface, enum_type, receiver_call_interface,
+    AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, UnprovedAggregate }, ExceptionSchema { OrdinarySchema },
+    InterfacePayload { GenericProduct, RecipeField, RecipeApplication, RecipeRequiredRoot, RecordReferenceField, FixedValueField, RawExtentField, RawArrayField, RebindableArrayField, RecipeActionSlot }
 };
 using "./NativeCommands.cod" {
     NativeCommands, NativeCommand, DbmrSchemaIds, dbmr_builtin_name_base,
-    dbmr_schema, dbmr_shape, dbmr_geometry, dbmr_definition, dbmr_field, dbmr_member
+    dbmr_schema, dbmr_shape, dbmr_geometry, dbmr_definition, dbmr_field, dbmr_member,
+    dbmr_action_profile, dbmr_action_choice, dbmr_action_contract
 };
 
 export data DbmrOperationPlan {
@@ -37,10 +39,10 @@ array DbmrOrdinals[UInt64]:UInt64;
 data ReachableDbmrShapes {
     const ref shapes:DbmrShapes,
     const ref ordinals:DbmrOrdinals,
-    used:UInt64,
+    used:UInt64, actions:bool,
 }
 data DbmrInterfaces {
-    module:UInt64, imported:UInt64, local:UInt64,
+    module:UInt64, imported:UInt64, local:UInt64, stable:bool,
 }
 
 func builtin_ordinal(kind:UInt8) -> UInt64 {
@@ -107,11 +109,16 @@ func add_dbmr_shape(interfaces:const ModuleInterfaces in I, local_types:const Mo
         row <- find_dbmr_row(interfaces, local_types, view, module, declaration);
         if (row == no_node()) return no_node();
         (key <- row * 2:UInt64 + (if (storage) { 1:UInt64 } else { 0:UInt64 })):void
+    } else { if (kind == action_signature_type()) {
+        if (declaration > 1:UInt64) return no_node();
+        row <- declaration;
+        (key <- (view.imported + view.local) * 2:UInt64 + 8:UInt64 + declaration):void;
+        (reachable.actions <- true):void
     } else {
         val ordinal <- builtin_ordinal(kind);
         if (ordinal == 0:UInt64) return no_node();
         (key <- (view.imported + view.local) * 2:UInt64 + ordinal - 1:UInt64):void
-    };
+    } };
     val found <- reachable.ordinals[key];
     if (found != no_node()) return found;
     val next <- reachable.used;
@@ -158,6 +165,59 @@ func completed_owner_product(members:const ConcreteMembers in M, module:UInt64, 
     return no_node()
 }
 
+# This reader admits the two concrete niladic UInt64 contracts used by
+# the initial profile. Shape identity records the declared effect ceiling,
+# independently of the executable choices available in this build.
+func niladic_dbmr_contract(table:const ModuleInterfaces in T, first:UInt64, past:UInt64) -> UInt64
+    where {const owner T} {
+    ref signature = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- no_node();
+        past <- no_node(); function_only <- false
+    };
+    if (!read_action_recipe(table, first, past, signature) || signature.slots != 1:UInt64 ||
+        signature.receiver == no_node() || signature.function_only || !is_action_u64(table, signature.result) ||
+        !(case table[(signature.result - 1:UInt64):InterfaceRow].payload of {
+            RecipeActionSlot { val mode <-, val readonly <-, val owner_role <-, } ->
+                mode == ValueFormal && !readonly && owner_role == no_node();
+            _ -> false
+        })) return no_node();
+    if (signature.effects == signature.past) return 0:UInt64;
+    if (signature.effects + 1:UInt64 == signature.past && is_action_print(table, signature.effects)) return 1:UInt64;
+    return no_node()
+}
+
+proc add_action_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R,
+    local_types:const ModuleInterfaces in L, view:const DbmrInterfaces in V, contract:UInt64) -> bool
+    where {owner C, owner R, const owner L, const owner V} {
+    val head <- recipes.used;
+    if (!add_recipe_command(rows, recipes, dbmr_shape(), 68:UInt64, dbmr_builtin_name_base() + contract, 0:UInt64, 0:UInt64) ||
+        !add_recipe_command(rows, recipes, dbmr_geometry(), 16:UInt64, 8:UInt64, 16:UInt64, 8:UInt64) ||
+        !add_recipe_command(rows, recipes, dbmr_action_contract(), 2:UInt64, 0:UInt64, 0:UInt64, 0:UInt64)) return false;
+    ref selected = make LocalActionSelection {
+        receiver <- no_node(); result <- no_node(); u64_result <- false; needs_print <- false
+    };
+    val receiver <- no_node();
+    val entry <- no_node();
+    for (method in 0:UInt64 .. view.local) {
+        entry <- local_types[method:InterfaceRow].native_function;
+        if (local_types[method:InterfaceRow].interface_kind == receiver_call_interface() && entry != no_node() &&
+            read_local_action_selection(local_types, view.local, method, view.module, selected) &&
+            selected.u64_result && (!selected.needs_print || contract == 1:UInt64)) {
+            receiver <- (find_interface(local_types, view.local, view.module, selected.receiver)):UInt64;
+            if (receiver < view.local && local_types[receiver:InterfaceRow].interface_kind == record_type() &&
+                !local_types[receiver:InterfaceRow].declared_c &&
+                (case local_types[receiver:InterfaceRow].aggregate_storage of {
+                    CoDBitsAggregate -> true;
+                    CLayoutBitsRecord -> true;
+                    _ -> false
+                }) && !add_recipe_command(rows, recipes, dbmr_action_choice(), entry, selected.receiver, 0:UInt64, 0:UInt64))
+                return false;
+        }
+    };
+    rows[head].c <- recipes.used - head - 3:UInt64;
+    return true
+}
+
 # An owner-only family has one concrete member. Its completed layout, including
 # field order and offsets, belongs to that member and can differ from its recipe.
 proc add_owner_product_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R,
@@ -181,14 +241,24 @@ proc add_owner_product_recipe(ref var rows:NativeCommands in C, recipes:DbmrReci
     val written <- 0:UInt64;
     val target <- no_node();
     val flags <- 0:UInt64;
+    val kind <- 0:UInt8;
+    val contract <- no_node();
     for (member in row + 1:UInt64 .. row + 1:UInt64 + table[row:InterfaceRow].entry_count) {
         if (case table[member:InterfaceRow].payload of { RecipeField -> true; _ -> false }) {
             if (written >= count || members.fields[field].declaration != table[member:InterfaceRow].declaration ||
                 (members.fields[field].mode != ValueFormal && members.fields[field].mode != ExplicitValueFormal))
                 return false;
-            target <- add_dbmr_shape(interfaces, local_types, view, reachable,
-                members.fields[field].target.type_kind, members.fields[field].target.module,
-                members.fields[field].target.identity, false);
+            kind <- members.fields[field].target.type_kind;
+            if (kind == action_signature_type()) {
+                if (!view.stable || module != view.module) return false;
+                contract <- niladic_dbmr_contract(table, member + 1:UInt64, row + 1:UInt64 + table[row:InterfaceRow].entry_count);
+                if (contract == no_node()) return false;
+                (target <- add_dbmr_shape(interfaces, local_types, view, reachable,
+                    kind, module, contract, false)):void
+            } else {
+                (target <- add_dbmr_shape(interfaces, local_types, view, reachable,
+                    kind, members.fields[field].target.module, members.fields[field].target.identity, false)):void
+            };
             flags <- (if (members.fields[field].readonly) { 4:UInt64 } else { 0:UInt64 }) +
                 (if (members.fields[field].fixed) { 8:UInt64 } else { 0:UInt64 });
             if (target == no_node() || !add_recipe_command(rows, recipes, dbmr_field(), base + member,
@@ -312,10 +382,10 @@ proc prepare_dbmr_recipe(interfaces:const ModuleInterfaces in I, local_types:con
     view:const DbmrInterfaces in V, members:const ConcreteMembers in M,
     ref var rows:NativeCommands in C, recipes:DbmrRecipes in R, module:UInt64, schema:UInt64, root:UInt64, id:UInt64)
     -> bool where {const owner I, const owner L, const owner V, const owner M, owner C, owner R} {
-    val maximum <- (view.imported + view.local) * 2:UInt64 + 8:UInt64;
+    val maximum <- (view.imported + view.local) * 2:UInt64 + 10:UInt64;
     ref shapes = make DbmrShapes(maximum, make DbmrShape { kind <- 0:UInt8; row <- no_node(); backed <- false });
     ref ordinals = make DbmrOrdinals(maximum, no_node());
-    const ref reachable = make ReachableDbmrShapes { shapes = shapes; ordinals = ordinals; used <- 0:UInt64 };
+    const ref reachable = make ReachableDbmrShapes { shapes = shapes; ordinals = ordinals; used <- 0:UInt64; actions <- false };
     val first <- recipes.used;
     if (add_dbmr_shape(interfaces, local_types, view, reachable, named_region_schema(), module, schema, true) != 0:UInt64 ||
         !add_recipe_command(rows, recipes, dbmr_schema(), id, 0:UInt64, 0:UInt64, root))
@@ -323,14 +393,35 @@ proc prepare_dbmr_recipe(interfaces:const ModuleInterfaces in I, local_types:con
     val row <- no_node();
     val kind <- 0:UInt8;
     val bytes <- 0:UInt64;
-    for (ordinal in 0:UInt64 .. maximum) {
+    val identity_count <- no_node();
+    val choice_past <- 0:UInt64;
+    val receiver_shape <- no_node();
+    for (ordinal in 0:UInt64 .. maximum + 1:UInt64) {
+        if (ordinal == reachable.used && reachable.actions && identity_count == no_node()) {
+            identity_count <- ordinal;
+            (choice_past <- recipes.used):void;
+            for (command in first + 1:UInt64 .. choice_past) {
+                if (rows[command].opcode == dbmr_definition() && rows[command].a != view.module) return false;
+                if (rows[command].opcode == dbmr_action_choice()) {
+                    receiver_shape <- add_dbmr_shape(interfaces, local_types, view, reachable,
+                        record_type(), view.module, rows[command].b, true);
+                    if (receiver_shape == no_node()) return false;
+                    (rows[command].b <- receiver_shape):void
+                }
+            }
+        };
         if (ordinal == reachable.used) {
+            if (reachable.actions &&
+                !add_recipe_command(rows, recipes, dbmr_action_profile(), identity_count, 0:UInt64, 0:UInt64, 0:UInt64))
+                return false;
             write_recipe_command(rows, first, dbmr_schema(), id, ordinal, recipes.used - first - 1:UInt64, root);
             return true
         };
         row <- reachable.shapes[ordinal].row;
         kind <- reachable.shapes[ordinal].kind;
-        if (row == no_node()) {
+        if (kind == action_signature_type()) {
+            if (!add_action_recipe(rows, recipes, local_types, view, row)) return false
+        } else { if (row == no_node()) {
             bytes <- graph_scalar_size(kind);
             if (bytes == 0:UInt64 ||
                 !add_recipe_command(rows, recipes, dbmr_shape(), 83:UInt64, builtin_name(kind), 0:UInt64, 0:UInt64) ||
@@ -341,7 +432,7 @@ proc prepare_dbmr_recipe(interfaces:const ModuleInterfaces in I, local_types:con
         } else {
             if (!add_nominal_recipe(rows, recipes, reachable, interfaces, local_types, view, local_types, members, row - view.imported,
                 view.imported, kind, reachable.shapes[ordinal].backed)) return false
-        } };
+        } } };
     };
     return false
 }
@@ -382,12 +473,12 @@ export func first_dbmr_operation(cases:const ConstructorCaseFacts in C) -> UInt6
 
 export proc prepare_dbmr_operations(cases:const ConstructorCaseFacts in C, interfaces:const ModuleInterfaces in I,
     local_types:const ModuleInterfaces in L, members:const ConcreteMembers in M, published:UInt64, local:UInt64,
-    module:UInt64, known:const DbmrSchemaIds in I, first:UInt64, ref var rows:NativeCommands in A, recipes:DbmrRecipes in R)
+    module:UInt64, stable:bool, known:const DbmrSchemaIds in I, first:UInt64, ref var rows:NativeCommands in A, recipes:DbmrRecipes in R)
     -> UInt64 where {const owner C, const owner I, const owner L, const owner M, owner A, owner R} {
     if (first == no_node()) return no_node();
     if (published > interfaces.size || local > local_types.size ||
         published >= no_node() / 64:UInt64 || local >= no_node() / 64:UInt64) return first;
-    ref view = make DbmrInterfaces { module <- module; imported <- published; local <- local };
+    ref view = make DbmrInterfaces { module <- module; imported <- published; local <- local; stable <- stable };
     for (at in first .. cases.size) {
         case cases[at] of {
             PublishedRegionAcquisition { val schema <-, val schema_module <-, val path <-, val width <- ptr_bits, } -> {

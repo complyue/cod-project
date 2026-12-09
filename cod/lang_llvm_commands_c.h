@@ -57,7 +57,8 @@ typedef enum cod_llvm_command_kind {
   /* 138 is the compiler's pre-publication concrete type command. */
   COD_LLVM_MANAGER_CURRENT = 139, COD_LLVM_MANAGER_INSTALL, COD_LLVM_MANAGER_RESTORE, COD_LLVM_COPY_BYTES,
   COD_LLVM_EXCEPTION_STORAGE, COD_LLVM_LEXICAL_SPAN_WIDTH, COD_LLVM_ACTION_TAG,
-  COD_LLVM_INVOKE_ACTION, COD_LLVM_DBMR_ACTION_PROFILE, COD_LLVM_DBMR_ACTION_CHOICE
+  COD_LLVM_INVOKE_ACTION, COD_LLVM_DBMR_ACTION_PROFILE, COD_LLVM_DBMR_ACTION_CHOICE,
+  COD_LLVM_DBMR_ACTION_CONTRACT
 } cod_llvm_command_kind;
 
 /* DBMR_SCHEMA defines both immutable width descriptors under module-wide ID a.
@@ -77,11 +78,11 @@ typedef enum cod_llvm_command_kind {
    schema ID d. DBMR_PUBLISH writes status a and consumes owner b, with
    text c and schema ID d. */
 
-/* A DBMR_ACTION_PROFILE at the start of the schema recipe gives the
+/* A DBMR_ACTION_PROFILE at the end of the schema recipe gives the
    length a of the declared shape prefix. Following shapes used only by
    executable action selections are validated but do not enter the
    serialized schema identity. A D shape is an inline action. Its name
-   literal encodes the checked call contract, its DBMR_DEFINITION.a is
+   operand identifies the checked call contract, its DBMR_ACTION_CONTRACT.a is
    the native arity, and each following DBMR_ACTION_CHOICE names a
    prepared action entry a and a receiver shape ordinal b. */
 

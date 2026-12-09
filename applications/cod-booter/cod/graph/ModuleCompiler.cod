@@ -34,7 +34,7 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
                                    bodies:const GenericObjectBodies in G, operations:const GenericBodyOperations in G,
                                    generic_count:UInt64, operation_count:UInt64, ref var units:NativeUnitRows in G,
                                    plan:NativePlan in P, report:ModuleBindingResult in R, base:UInt64, entry:bool,
-                                   startup:bool, initializers:const NativeInitializers in I, initializer_used:UInt64,
+                                   startup:bool, stable_dbmr:bool, initializers:const NativeInitializers in I, initializer_used:UInt64,
                                    dbmr_schemas:const DbmrSchemaIds in I, dbmr_schema_used:UInt64,
                                    procedure_defaults:const EntryProcedureDefaults in U, procedure_defaults_used:UInt64) -> bool
     where {const owner N, const owner Y, const owner W,
@@ -57,7 +57,7 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
     if (!lower_native_module(nodes, report.frontend.tree, bindings, work, interfaces, facts, call_targets, sites, views,
         cases, layouts, members, c_layouts, constructions, fields, interface_count, local_types, type_prefix,
         module, report.first_scoped, bodies, operations, generic_count, operation_count, units,
-        commands, ordinary_capacity, plan, base, entry, startup, initializers, initializer_used,
+        commands, ordinary_capacity, plan, base, entry, startup, stable_dbmr, initializers, initializer_used,
         dbmr_schemas, dbmr_schema_used, procedure_defaults, procedure_defaults_used)) return false;
     ref initialization = make InitializationResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!check_native_initialization(commands, plan, initialization)) {

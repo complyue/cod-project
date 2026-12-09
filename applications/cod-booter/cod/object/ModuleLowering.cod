@@ -13841,7 +13841,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
                                 operations:const GenericBodyOperations in G, generic_count:UInt64, operation_count:UInt64,
                                 ref var units:NativeUnitRows in G,
                                 ref var code:NativeCommands in C, ordinary_capacity:UInt64, plan:NativePlan in P, base:UInt64, entry:bool,
-                                startup:bool, initializers:const NativeInitializers in EC, initializer_used:UInt64,
+                                startup:bool, stable_dbmr:bool, initializers:const NativeInitializers in EC, initializer_used:UInt64,
                                 dbmr_schemas:const DbmrSchemaIds in EC, dbmr_schema_used:UInt64,
                                 procedure_defaults:const EntryProcedureDefaults in U, procedure_defaults_used:UInt64) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F, const owner S,
@@ -13955,7 +13955,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         operations = dbmr_operations; pending = make DbmrSchemaIds(0:UInt64, no_node());
         used <- 0:UInt64; next_schema <- dbmr_schema_used; overhead <- 0:UInt64
     };
-    val dbmr_problem <- prepare_dbmr_operations(cases, interfaces, local_types, members, published, type_prefix, module,
+    val dbmr_problem <- prepare_dbmr_operations(cases, interfaces, local_types, members, published, type_prefix, module, stable_dbmr,
         dbmr_schemas, first_dbmr, schema_commands, dbmr);
     if (dbmr_problem != no_node()) {
         plan.node <- dbmr_problem;

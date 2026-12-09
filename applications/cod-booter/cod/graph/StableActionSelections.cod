@@ -1,0 +1,75 @@
+using "./ModuleExportStorage.cod" {
+    ModuleInterfaces, InterfaceRow, RecipeResultMode { ValueRecipe },
+    InterfacePayload { ReceiverCallMethod, RecipeReceiver, RecipeResult, RecipeNominal, RecipeBuiltin, RecipeActionSymbol }
+};
+using "./ModuleExports.cod" print_export_identity;
+using "./../syntax/ParserStorage.cod" no_node;
+using "./../semantics/NameResolution.cod" builtin_u64;
+
+export func local_action_nominal(rows:const ModuleInterfaces in I, term:UInt64, module:UInt64, past:UInt64) -> UInt64
+    where {const owner I} {
+    if (term >= past) return no_node();
+    return case rows[term:InterfaceRow].payload of {
+        RecipeNominal { val defining_module <-, val declaration <-, val mode <-, }
+            | defining_module == module && mode == 0:UInt8 -> declaration;
+        _ -> no_node()
+    }
+}
+
+export func is_action_u64(rows:const ModuleInterfaces in I, term:UInt64) -> bool where {const owner I} {
+    return case rows[term:InterfaceRow].payload of {
+        RecipeBuiltin { val kind <-, val mode <-, } -> kind == builtin_u64() && mode == 0:UInt8;
+        _ -> false
+    }
+}
+
+export func is_action_print(rows:const ModuleInterfaces in I, term:UInt64) -> bool where {const owner I} {
+    return case rows[term:InterfaceRow].payload of {
+        RecipeActionSymbol { val defining_module <-, val identity <-, val procedure_symbol <-, } ->
+            defining_module == 0:UInt64 && identity == print_export_identity() && procedure_symbol;
+        _ -> false
+    }
+}
+
+export data LocalActionSelection {
+    receiver:UInt64, result:UInt64, u64_result:bool, needs_print:bool,
+}
+
+# Read the completed signature shared by stable tag publication and DBMR
+# admission. The two consumers still check their own layout and entry needs.
+export func read_local_action_selection(rows:const ModuleInterfaces in I,
+    used:UInt64, method:UInt64, module:UInt64, selected:LocalActionSelection in S) -> bool
+    where {const owner I, owner S} {
+    val entries <- rows[method:InterfaceRow].entry_count;
+    if (entries >= used - method || rows[method:InterfaceRow].defining_module != module) return false;
+    val effects <- case rows[method:InterfaceRow].payload of {
+        ReceiverCallMethod { val parameters <-, val readonly <-, val niladic <-, val body_terms <-, val effects <-, }
+            | parameters == 0:UInt64 && readonly && niladic && body_terms == 0:UInt64 -> effects;
+        _ -> no_node()
+    };
+    val past <- method + 1:UInt64 + entries;
+    if (effects > 1:UInt64 || effects > entries ||
+        (effects == 1:UInt64 && !is_action_print(rows, past - 1:UInt64))) return false;
+    val terms_past <- past - effects;
+    val receiver <- no_node();
+    val result <- no_node();
+    for (term in method + 1:UInt64 .. terms_past) {
+        case rows[term:InterfaceRow].payload of {
+            RecipeReceiver -> { (receiver <- local_action_nominal(rows, term + 1:UInt64, module, terms_past)):void };
+            RecipeResult { val mode <-, val owner_role <-, val readonly <-, }
+                | mode == ValueRecipe && owner_role == no_node() && !readonly -> {
+                (result <- term + 1:UInt64):void
+            };
+            _ -> {}
+        }
+    };
+    if (receiver == no_node() || result >= terms_past) return false;
+    val declaration <- local_action_nominal(rows, result, module, terms_past);
+    val u64_result <- declaration == no_node() && is_action_u64(rows, result);
+    if (declaration == no_node() && !u64_result) return false;
+    selected.receiver <- receiver;
+    selected.result <- declaration;
+    selected.u64_result <- u64_result;
+    selected.needs_print <- effects == 1:UInt64;
+    return true
+}

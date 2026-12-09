@@ -1600,8 +1600,13 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_construction *state, cons
   cod_llvm_command geometry = cod_llvm_word_record(unit->records, (*at)++);
   if (head.opcode != COD_LLVM_DBMR_SHAPE || geometry.opcode != COD_LLVM_DBMR_GEOMETRY ||
       head.a > CHAR_MAX || head.d > 1 || head.c > end - *at) return false;
-  if (head.a == 'S' ? !cod_llvm_dbmr_scalar_name(unit, head.b, &shape->name)
-                    : !cod_llvm_dbmr_literal(unit, head.b, &shape->name)) return false;
+  if (head.a == 'D' && head.b >= (UINT64_C(1) << 63)) {
+    static const char *const contracts[] = {"proc () -> UInt64", "proc () -> UInt64 from (@print)"};
+    const uint64_t contract = head.b - (UINT64_C(1) << 63);
+    if (contract >= sizeof(contracts) / sizeof(*contracts)) return false;
+    shape->name = (cod_llvm_dbmr_text){contracts[contract], strlen(contracts[contract])};
+  } else if (head.a == 'S' ? !cod_llvm_dbmr_scalar_name(unit, head.b, &shape->name)
+                           : !cod_llvm_dbmr_literal(unit, head.b, &shape->name)) return false;
   shape->kind = (char)head.a;
   shape->backed = head.d != 0;
   shape->bytes = geometry.a;
@@ -1617,7 +1622,7 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_construction *state, cons
   if (action) {
     if (!choices || shape->backed || *at == end) return false;
     cod_llvm_command definition = cod_llvm_word_record(unit->records, (*at)++);
-    if (definition.opcode != COD_LLVM_DBMR_DEFINITION || definition.a < 2 || definition.a > UINT_MAX ||
+    if (definition.opcode != COD_LLVM_DBMR_ACTION_CONTRACT || definition.a < 2 || definition.a > UINT_MAX ||
         definition.b || definition.c || definition.d) return false;
     action_arity = definition.a;
     shape->actions = choices;
@@ -1685,16 +1690,17 @@ static bool cod_llvm_dbmr_schema_records(cod_llvm_construction *state, const cod
       begin.b > PTRDIFF_MAX / (2 * sizeof(cod_llvm_dbmr_shape)) ||
       begin.c > PTRDIFF_MAX / (2 * sizeof(cod_llvm_dbmr_field)) ||
       begin.c > PTRDIFF_MAX / sizeof(cod_llvm_dbmr_member)) return false;
-  const size_t count = (size_t)begin.b, capacity = (size_t)begin.c, end = at + capacity;
+  const size_t count = (size_t)begin.b, capacity = (size_t)begin.c;
+  size_t end = at + capacity;
   size_t identity_count = count;
-  const cod_llvm_command profile = cod_llvm_word_record(unit->records, at);
+  const cod_llvm_command profile = cod_llvm_word_record(unit->records, end - 1);
   const bool actions = profile.opcode == COD_LLVM_DBMR_ACTION_PROFILE;
   const bool tagged = begin.d || actions;
   if (actions) {
     if (!profile.a || profile.a > count || profile.b || profile.c || profile.d ||
         capacity > PTRDIFF_MAX / sizeof(cod_llvm_dbmr_action_choice) || count > (capacity - 1) / 2) return false;
     identity_count = (size_t)profile.a;
-    ++at;
+    --end;
   }
   cod_llvm_dbmr_shape *shapes = calloc(count * 2, sizeof(*shapes));
   cod_llvm_dbmr_field *fields = calloc(capacity * 2, sizeof(*fields));
@@ -2379,7 +2385,7 @@ typedef struct cod_llvm_limits {
   size_t labels, slots, exception_names, dbmr_schemas, action_selections;
   unsigned arity;
   uint64_t site_limit;
-  bool owned_outcomes, native_calls, native_entries, host_arguments, actor_outcomes;
+  bool owned_outcomes, native_calls, native_entries, host_arguments, actor_outcomes, action_calls;
   unsigned host_paths, bounds_words;
 } cod_llvm_limits;
 
@@ -2409,6 +2415,7 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
         if (limits->dbmr_schemas >= PTRDIFF_MAX / sizeof(cod_llvm_dbmr_descriptors)) return false;
         ++limits->dbmr_schemas;
       }
+      if (command.opcode == COD_LLVM_INVOKE_ACTION) limits->action_calls = true;
       if (command.opcode == COD_LLVM_HOST_ARGUMENTS) {
         if (command.a >= unit->slots || command.b || command.c || command.d) return false;
         limits->host_arguments = true;
@@ -2634,7 +2641,9 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
     if (state->unit_count > 1) site_base += unit->source_size + UINT64_C(1);
   }
   if (!cod_llvm_finish_action_selections(state)) return false;
-  if (actions) {
+  /* A typed DBMR reader can contain a checked action invocation even when
+     its executable offers no entries. The open validator refuses every tag. */
+  if (actions || limits->action_calls) {
     const uint64_t count = (uint64_t)actions + 1;
     if (count > PTRDIFF_MAX / sizeof(LLVMValueRef)) return false;
     LLVMValueRef *entries = malloc((size_t)count * sizeof(*entries));
@@ -2652,7 +2661,7 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
     LLVMSetGlobalConstant(state->action_table, true);
     LLVMSetInitializer(state->action_table, LLVMConstArray2(state->pointer, entries, count));
     free(entries);
-    if (state->action_selection_count) cod_llvm_emit_action_lookup(state, actions);
+    if (!actions || state->action_selection_count) cod_llvm_emit_action_lookup(state, actions);
   }
   return (entry_declared || (limits->native_entries && !cod_llvm_needs_host_main(limits))) &&
       cod_llvm_finish_exception_names(state);

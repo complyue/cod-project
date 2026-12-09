@@ -1,6 +1,6 @@
-using "./../semantics/NameResolution.cod" { brand_type, builtin_u64 };
+using "./StableActionSelections.cod" { LocalActionSelection, read_local_action_selection };
+using "./../semantics/NameResolution.cod" brand_type;
 using "./ModuleExportStorage.cod" InterfaceCallableKind { CheckedFunction };
-using "./ModuleExportStorage.cod" { RecipeResultMode { ValueRecipe }, InterfacePayload { ReceiverCallMethod, RecipeReceiver, RecipeResult, RecipeNominal, RecipeBuiltin } };
 using "./../object/NativeCommands.cod" declare_function;
 using "./ConstructorDiagnostics.cod" report_constructor_alternatives;
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedGenericConstruction };
@@ -740,7 +740,7 @@ func render_exception_name(source:const SourceBytes in S, graph:const SourceByte
 func dbmr_literal_count(opcode:UInt8, shape:UInt64) -> UInt64 {
     if (opcode == dbmr_member()) return 2:UInt64;
     if (opcode == dbmr_definition() || opcode == dbmr_field() ||
-        (opcode == dbmr_shape() && shape != 83:UInt64)) return 1:UInt64;
+        (opcode == dbmr_shape() && shape != 83:UInt64 && shape != 68:UInt64)) return 1:UInt64;
     return 0:UInt64
 }
 
@@ -862,56 +862,21 @@ proc retain_project_definition(strings:StringTable in G, project_first:UInt64, p
     return intern_string(strings, identity, 0:UInt64, written)
 }
 
-func local_nominal_term(rows:const ModuleInterfaces in I, term:UInt64, module:UInt64, past:UInt64) -> UInt64
-    where {const owner I} {
-    if (term >= past) return no_node();
-    return case rows[term:InterfaceRow].payload of {
-        RecipeNominal { val defining_module <-, val declaration <-, val mode <-, }
-            | defining_module == module && mode == 0:UInt8 -> declaration;
-        _ -> no_node()
-    }
-}
-
-# A completed direct niladic declaration has no substituted input terms.
-# Keep a declaration local until every part of its checked selection has
-# a canonical spelling. Other reached action entries still use local tags.
 proc retain_local_action_selection(strings:StringTable in G, source:const SourceBytes in S,
     rows:const ModuleInterfaces in I, used:UInt64, method:UInt64, module:UInt64,
     project_identity_first:UInt64, project_identity_past:UInt64, span:StringSpan in P) -> bool
     where {owner G, const owner S, const owner I, owner P} {
-    val entries <- rows[method:InterfaceRow].entry_count;
-    if (!(case rows[method:InterfaceRow].payload of {
-        ReceiverCallMethod { val parameters <-, val readonly <-, val niladic <-, val body_terms <-, val effects <-, } ->
-            parameters == 0:UInt64 && readonly && niladic && body_terms == 0:UInt64 && effects == 0:UInt64;
-        _ -> false
-    }) || entries >= used - method) return true;
-    val past <- method + 1:UInt64 + entries;
-    val receiver <- no_node();
-    val result <- no_node();
-    for (term in method + 1:UInt64 .. past) {
-        case rows[term:InterfaceRow].payload of {
-            RecipeReceiver -> {
-                (receiver <- local_nominal_term(rows, term + 1:UInt64, module, past)):void
-            };
-            RecipeResult { val mode <-, val owner_role <-, val readonly <-, }
-                | mode == ValueRecipe && owner_role == no_node() && !readonly -> {
-                (result <- term + 1:UInt64):void
-            };
-            _ -> {}
-        }
+    ref selected = make LocalActionSelection {
+        receiver <- no_node(); result <- no_node(); u64_result <- false; needs_print <- false
     };
-    if (receiver == no_node() || result >= past) return true;
-    val receiver_row <- find_interface(rows, used, module, receiver);
+    if (!read_local_action_selection(rows, used, method, module, selected)) return true;
+    val receiver_row <- find_interface(rows, used, module, selected.receiver);
     if (receiver_row == (no_node()):InterfaceRow) return true;
-    val result_declaration <- local_nominal_term(rows, result, module, past);
+    val result_declaration <- selected.result;
     val result_first <- 0:UInt64;
     val result_past <- 0:UInt64;
     val result_mode <- 0:UInt8;
     if (result_declaration == no_node()) {
-        if (!(case rows[result:InterfaceRow].payload of {
-            RecipeBuiltin { val kind <-, val mode <-, } -> kind == builtin_u64() && mode == 0:UInt8;
-            _ -> false
-        })) return true;
         (result_mode <- 1:UInt8):void
     } else {
         val result_row <- find_interface(rows, used, module, result_declaration);
@@ -931,7 +896,7 @@ proc retain_local_action_selection(strings:StringTable in G, source:const Source
     val written <- copy_span(strings.bytes, project_identity_first, project_identity_past, key, 0:UInt64);
     key[written] <- 1:UInt8; # Ordinary readonly authored niladic receiver.
     key[written + 1:UInt64] <- if (rows[method:InterfaceRow].callable_kind == CheckedFunction) { 1:UInt8 } else { 2:UInt8 };
-    key[written + 2:UInt64] <- result_mode;
+    key[written + 2:UInt64] <- result_mode + (if (selected.needs_print) { 2:UInt8 } else { 0:UInt8 });
     written <- copy_identity_part(source, receiver_first, receiver_past, key, written + 3:UInt64);
     written <- copy_identity_part(source, result_first, result_past, key, written);
     return retain_spelling(strings, key, 0:UInt64, written, span)
@@ -1349,6 +1314,7 @@ data ModuleProgress {
     purpose:GraphPurpose,
     no_bounds_checks:bool,
     lexical_ptr_bits:UInt64,
+    stable_dbmr:bool,
     entry:UInt8,
     function_base:UInt64,
     functions:UInt64,
@@ -2134,11 +2100,22 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             return Rejected
         };
     };
+    if (checked) {
+        val method_site <- no_node();
+        for (index in 0:UInt64 .. type_prefix) {
+            method_site <- local_types[index:InterfaceRow].declaration;
+            if (local_types[index:InterfaceRow].interface_kind == receiver_call_interface() &&
+                local_types[index:InterfaceRow].defining_module == progress[0:UInt64].identity &&
+                method_site < used && names[method_site].kind == nominal_receiver_method_binding()) {
+                (local_types[index:InterfaceRow].native_function <- progress[0:UInt64].function_base + method_site):void
+            };
+        }
+    };
     if (!checked || !write_bound_commands(nodes, names, work, interfaces, interface_count, facts, call_targets, sites,
         constructions, fields, commands, ordinary_capacity, views, cases, aggregate, members, local_types, type_prefix,
         target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
-        progress[0:UInt64].function_base, program, startup, initializers,
+        progress[0:UInt64].function_base, program, startup, progress[0:UInt64].stable_dbmr, initializers,
         if (program) { initializer_used } else { 0:UInt64 }, dbmr_schemas, dbmr_schema_used,
         procedure_defaults, if (program) { procedure_defaults_used } else { 0:UInt64 })) {
         if (result.stage != 0:UInt8) {
@@ -4055,11 +4032,6 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val defining_site <- no_node();
     for (index in 0:UInt64 .. interfaces) {
         defining_site <- staged_interfaces[index:InterfaceRow].declaration;
-        if (native && staged_interfaces[index:InterfaceRow].interface_kind == receiver_call_interface() &&
-            staged_interfaces[index:InterfaceRow].defining_module == publication.module_identity &&
-            defining_site < used && names[defining_site].kind == nominal_receiver_method_binding()) {
-            (staged_interfaces[index:InterfaceRow].native_function <- object_base + defining_site):void
-        };
         if (staged_interfaces[index:InterfaceRow].interface_kind == callable_binding() &&
             staged_interfaces[index:InterfaceRow].defining_module == publication.module_identity &&
             defining_site < used) {
@@ -5075,6 +5047,7 @@ proc visit_read_revision(handle opened:SourceRevision in S, handle entry:PathOwn
             count <- 0:UInt64; named_count <- 0:UInt64; default_count <- 0:UInt64; interface_count <- 0:UInt64;
             startup_procedure_first <- no_node();
             purpose <- purpose; no_bounds_checks <- settings.no_bounds_checks; lexical_ptr_bits <- settings.lexical_ptr_bits; entry <- if (depth == 0:UInt64) { 1:UInt8 } else { 0:UInt8 };
+            stable_dbmr <- id == 0:VisitId && packages.repository_first < packages.repository_past;
             function_base <- 0:UInt64; functions <- 0:UInt64; initializer <- no_node();
             initializer_retained <- false; command_only_initializer <- false; actor_outcomes <- false;
             initializer_frame_words <- 0:UInt64; startup_functions <- 0:UInt64;
