@@ -92,6 +92,7 @@ using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCa
 using "./../syntax/ParserStorage.cod" native_installation_input;
 using "./../syntax/ParserStorage.cod" { HereSites, HereSyntax { HereReady }, inspect_here_invocation, inspect_here_actual };
 using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause, OwnerSignatureClause };
+using "./NameResolution.cod" nominal_receiver_method_binding;
 using "./../syntax/ParserStorage.cod" {
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction, earlier_region_option
 };
@@ -4031,7 +4032,11 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
                 report.node <- at;
                 return false;
             };
-            sites[at].throws_clause <- failure;
+            if (names[at].kind == nominal_receiver_method_binding() && links[at].receiver_failure < tree.used) {
+                sites[at].throws_clause <- links[at].receiver_failure
+            } else {
+                sites[at].throws_clause <- failure
+            };
             if (form == ModuleCallable && callable.signature < callable.body && callable.body < at &&
                 names[at].kind == callable_binding() && names[at].declaration == at && !names[at].template_body &&
                 sites[at].event != skipped_operand() && needs_body_check(demand, at)) {

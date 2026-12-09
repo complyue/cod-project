@@ -40,6 +40,7 @@ using "./../semantics/FormattingProcedures.cod" { prepare_formatting_procedures,
 using "./../semantics/ScopedTextChecking.cod" { check_scoped_effect_requirements, needs_ambient_handle_requirements };
 using "./../semantics/SymbolicBindingChecking.cod" {
     SymbolRequirementId, SymbolRequirementRows, SymbolRequirement, discover_path_policy, check_symbol_requirements,
+    first_uncovered_receiver_symbol,
 };
 using "./../syntax/Lexer.cod" source_spelling_is;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
@@ -454,6 +455,7 @@ proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, capacit
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
         symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
+        first_receiver_method <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -2422,6 +2424,13 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         (!executable && !check_symbol_bindings(nodes, names, work, views, interfaces, interface_count, facts, owners, sites,
             policy_module, policy_symbol, symbol_needs, symbol_need_count, module, result)) ||
         !finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)) return false;
+    if (!executable) {
+        val uncovered <- first_uncovered_receiver_symbol(names, symbol_needs, symbol_need_count, local, local_count, module);
+        if (uncovered != no_node()) {
+            binding_diagnostic(nodes, result, module_completion_failed(), 213:UInt8, uncovered);
+            return false
+        }
+    };
     if (!executable && result.has_host_callables) {
         ref active_actor = make bool { false };
         val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, call_targets, sites, views, active_actor);
@@ -4451,6 +4460,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             next <- no_node(); next_method <- no_node(); next_specialization <- no_node();
             first_receiver_method <- no_node(); first_product_factory <- no_node(); factory_product <- no_node();
             product_public <- false; field_action_construction <- false; receiver_specialization <- no_node();
+            receiver_parameter <- no_node(); receiver_failure <- no_node();
             first_promise <- no_node(); next_promise <- no_node(); recipe_callee <- false;
             imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;
@@ -4537,6 +4547,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
             closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
             symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
+            first_receiver_method <- no_node();
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }

@@ -51,7 +51,7 @@ using "./NameResolution.cod" {
     NameBindings, NameWork, builtin_type_kind, builtin_void, builtin_string, builtin_u64, type_parameter_binding, type_application_binding, product_application_binding,
     generic_product_binding, generic_array_binding, array_application_binding, applied_array_binding, raw_array_fill, intrinsic_array_family, builtin_u32, closed_array_binding, closed_product_binding,
     generic_abstract_binding, intrinsic_array_application, static_owner_binding,
-    generic_method_binding, generic_constructor_binding, receiver_method_binding, implicit_receiver_binding,
+    generic_method_binding, generic_constructor_binding, receiver_callable_binding, implicit_receiver_binding,
     callable_binding, owner_binding, layout_nbytes_spelling, layout_alignment_spelling, size_member_spelling,
     unsupported_generic_export, direct_source_using, formal_binding, here_receiver_binding, loop_index,
     lexical_owner, local_binding, find_named_field, record_type, ordinary_selection,
@@ -2368,17 +2368,20 @@ func stage_receiver_method(source:const SourceBytes in S, nodes:const ExprNodes 
     val field <- if (effects_site == no_node() && callable.function_form && signature.parameter_tail == no_node()) {
         receiver_method_field(source, nodes, names, work, site, callable.body, writer.used, writer.revision)
     } else { no_node() };
-    if (field == no_node() && effects_site == no_node()) return false;
+    val nominal <- names[site].declaration;
+    val generic <- names[nominal].kind == generic_product_binding();
+    if (generic && receiver.target_type != no_node() && names[receiver.target_type].kind != closed_product_binding() &&
+        field == no_node() && effects_site == no_node()) return false;
     val start <- writer.next;
     if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {})) return false;
     val count <- append_callable_signature(nodes, names, selected, work, interfaces, writer, site, head, false, no_node());
     if (count == no_node() ||
         !append_members(nodes, names, selected, work, interfaces, writer, signature.parameter_tail, false)) return false;
-    if (count == 0:UInt64 && effects_site != no_node()) {
+    if (generic && count == 0:UInt64 && effects_site != no_node()) {
         ref product = make GenericProductSites {
             name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
         };
-        if (!inspect_generic_product(nodes, writer.revision, writer.used, names[site].declaration, product)) return false;
+        if (!inspect_generic_product(nodes, writer.revision, writer.used, nominal, product)) return false;
         count <- type_list_count(nodes, product.parameters);
         if (!append_type_parameters(nodes, names, selected, work, interfaces, writer,
             site, product.parameters, count, count)) return false
@@ -2434,7 +2437,7 @@ func append_callable_signature(nodes:const ExprNodes in N, names:const NameBindi
         if (clause == no_node()) return if (result) { count } else { no_node() };
         shape <- inspect_signature(nodes, writer.revision, site, clause, syntax);
         if (shape == InvocationEffectClause) {
-            if (names[site].kind != receiver_method_binding()) return no_node()
+            if (!receiver_callable_binding(names[site].kind)) return no_node()
         } else {
             if (shape == TypeSignatureClause) {
                 if (!append_callable_parameter(nodes, names, selected, work, interfaces, writer, clause, syntax.annotation)) return no_node();
@@ -2575,7 +2578,7 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
             stage_array_recipe(nodes, names, selected, work, interfaces, writer, site)
         } else { if (kind == generic_abstract_binding() && names[site].declaration == site) {
             stage_abstract_recipe(nodes, names, selected, work, interfaces, writer, site)
-        } else { if (kind == receiver_method_binding()) {
+        } else { if (receiver_callable_binding(kind)) {
             stage_receiver_method(source, nodes, names, selected, work, interfaces, writer, site)
         } else {
             # A generic result clause can carry the binding kind without declaring a method.

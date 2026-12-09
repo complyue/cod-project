@@ -313,6 +313,8 @@ export data NameWorkSlot {
     product_public:bool,
     field_action_construction:bool,
     receiver_specialization:UInt64,
+    receiver_parameter:UInt64,
+    receiver_failure:UInt64,
     first_promise:UInt64,
     recipe_callee:bool,
     next_promise:UInt64,
@@ -726,6 +728,11 @@ export func implicit_receiver_binding() -> UInt8 { return 84:UInt8 }
 export func action_local_binding() -> UInt8 { return 85:UInt8 }
 export func action_signature_type() -> UInt8 { return 86:UInt8 }
 export func action_field_constructor() -> UInt8 { return 87:UInt8 }
+export func nominal_receiver_method_binding() -> UInt8 { return 88:UInt8 }
+
+export func receiver_callable_binding(kind:UInt8) -> bool {
+    return kind == receiver_method_binding() || kind == nominal_receiver_method_binding()
+}
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 # Result contract marker used by the bundled path procedure and its imports.
@@ -1374,7 +1381,7 @@ func resolve_bound_value(source:const SourceBytes in S, nodes:const ExprNodes in
     where {const owner S, const owner N, owner B, const owner W, owner R} {
     if (found == no_node()) {
         val method <- state.generic_method;
-        if (!symbolic && method < state.syntax_used && bindings[method].kind == receiver_method_binding() &&
+        if (!symbolic && method < state.syntax_used && receiver_callable_binding(bindings[method].kind) &&
             source_spelling_is(source, spelling_start(nodes, name), spelling_end(source, nodes, name), "self")) {
             remember(bindings, name, method, implicit_receiver_binding());
             return
@@ -6237,21 +6244,27 @@ func register_receiver_method(source:const SourceBytes in S, nodes:const ExprNod
     ref type = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
-    ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
-    if (!inspect_type_annotation(nodes, revision, used, receiver, type) ||
-        !inspect_type_application(nodes, revision, used, type.target_type, application)) {
+    if (!inspect_type_annotation(nodes, revision, used, receiver, type)) {
         reject_name(state, receiver, 186:UInt8);
         return
     };
-    val found <- lookup(source, nodes, work, application.name, 0:UInt64, state.used);
-    if (found == no_node() || bindings[found].kind != generic_product_binding()) {
-        reject_name(state, application.name, 186:UInt8);
-        return
-    };
-    val product <- bindings[found].declaration;
-    work[definition].next_method <- work[product].first_receiver_method;
-    work[product].first_receiver_method <- definition;
-    remember(bindings, definition, product, receiver_method_binding())
+    ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
+    val applied <- inspect_type_application(nodes, revision, used, type.target_type, application);
+    val name <- if (applied) { application.name } else { type.target_type };
+    val found <- lookup(source, nodes, work, name, 0:UInt64, state.used);
+    if (found == no_node()) { reject_name(state, name, 186:UInt8); return };
+    val nominal <- bindings[found].declaration;
+    val kind <- bindings[found].kind;
+    if (!(if (applied) { kind == generic_product_binding() } else {
+        name_syntax(nodes, used, name) == OrdinaryName &&
+            (kind == record_type() ||
+             (kind == generic_product_binding() && placement_only_product(nodes, nominal, used, revision)))
+    })) { reject_name(state, name, 186:UInt8); return };
+    work[definition].next_method <- work[nominal].first_receiver_method;
+    work[nominal].first_receiver_method <- definition;
+    remember(bindings, definition, nominal, if (kind == record_type()) {
+        nominal_receiver_method_binding()
+    } else { receiver_method_binding() })
 }
 
 # A written factory returns the value of its own construction. Its top-level
@@ -6661,14 +6674,15 @@ func bind_private_region_result(source:const SourceBytes in S, nodes:const ExprN
 }
 
 func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                          work:const NameWork in W, state:NameState in R, head:UInt64) -> void
-    where {const owner S, const owner N, owner B, const owner W, owner R} {
+                          work:NameWork in W, state:NameState in R, head:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
     ref function_type = make FunctionValueTypeSites { input_tail <- no_node(); result_type <- no_node() };
     ref output = make ProcedureTypeSites { name <- no_node(); mode <- ValueFormal; readonly <- false };
     ref effects = make InvocationEffectSites { throwing <- no_node(); incoming <- no_node() };
+    ref exception = make SequenceEntry { previous <- no_node(); item <- no_node() };
     val clause <- work[head].next;
     val shape <- InvalidSignature;
     val upper <- no_node();
@@ -6715,7 +6729,7 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
             return
         };
         if (shape == InvocationEffectClause) {
-            if (bindings[state.scope_node].kind != receiver_method_binding()) {
+            if (!receiver_callable_binding(bindings[state.scope_node].kind)) {
                 reject_name(state, clause, 186:UInt8);
                 return
             };
@@ -6725,6 +6739,14 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
             };
             resolve_action_effects(source, nodes, bindings, work, state, effects.throwing, false, state.used);
             if (state.diagnostic != 0:UInt8) return;
+            if (bindings[state.scope_node].kind == nominal_receiver_method_binding() && effects.throwing != no_node()) {
+                if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, effects.throwing, exception) != ActionEffectSequence ||
+                    exception.previous != no_node()) {
+                    reject_name(state, effects.throwing, 186:UInt8);
+                    return
+                };
+                (work[state.scope_node].receiver_failure <- exception.item):void
+            };
             resolve_action_effects(source, nodes, bindings, work, state, effects.incoming, true, state.used);
             if (state.diagnostic != 0:UInt8) return;
         } else {
@@ -7345,22 +7367,29 @@ func resolve_receiver_type(source:const SourceBytes in S, nodes:const ExprNodes 
     ref type = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
-    ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
-    if (!inspect_type_annotation(nodes, revision, used, header.annotation, type) ||
-        !inspect_type_application(nodes, revision, used, type.target_type, application)) {
+    if (!inspect_type_annotation(nodes, revision, used, header.annotation, type)) {
         reject_name(state, header.annotation, 186:UInt8);
         return
     };
     resolve_type_annotation(source, nodes, bindings, work, state, header.annotation, state.used, ReferenceLocal, false);
     if (state.diagnostic != 0:UInt8) return;
-    val product <- bindings[definition].declaration;
-    if (bindings[type.target_type].kind != applied_product_binding() || bindings[type.target_type].declaration != product ||
+    val nominal <- bindings[definition].declaration;
+    val kind <- bindings[type.target_type].kind;
+    if (bindings[type.target_type].declaration != nominal ||
+        (kind != applied_product_binding() && kind != closed_product_binding() && kind != record_type()) ||
         (type.owner_name != no_node() && bindings[type.owner_name].kind != owner_binding())) {
         reject_name(state, type.target_type, 186:UInt8);
         return
     };
-    (work[definition].receiver_specialization <- product_specialization_for_modes(nodes, work, product,
-        application.arguments, revision, used)):void
+    ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
+    if (kind == record_type()) {
+        (work[definition].receiver_parameter <- header.annotation):void
+    };
+    if (kind == applied_product_binding() &&
+        inspect_type_application(nodes, revision, used, type.target_type, application)) {
+        (work[definition].receiver_specialization <- product_specialization_for_modes(nodes, work, nominal,
+            application.arguments, revision, used)):void
+    }
 }
 
 func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -7368,7 +7397,7 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val constructor <- bindings[definition].kind == generic_constructor_binding();
     val sum_constructor <- bindings[definition].kind == sum_constructor_binding();
-    val receiver_method <- bindings[definition].kind == receiver_method_binding();
+    val receiver_method <- receiver_callable_binding(bindings[definition].kind);
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val mode <- inspect_callable(nodes, state.syntax_revision, state.syntax_used, definition, callable);
     ref head = make UInt64 { no_node() };

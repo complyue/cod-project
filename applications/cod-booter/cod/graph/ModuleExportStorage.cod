@@ -400,6 +400,7 @@ export data ModuleInterfaceRow {
     no_user_nominal_exit:bool,
     symbol_needs_first:UInt64,
     symbol_needs_count:UInt64,
+    first_receiver_method:UInt64,
 }
 export type InterfaceRow =: UInt64
 export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -> bool where {const owner I} {
@@ -514,6 +515,7 @@ export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:
     row.no_user_nominal_exit <- false;
     row.symbol_needs_first <- 0:UInt64;
     row.symbol_needs_count <- 0:UInt64;
+    row.first_receiver_method <- no_node();
     return;
 }
 
@@ -564,6 +566,7 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
         symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
+        first_receiver_method <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -592,6 +595,7 @@ export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publi
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
         symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
+        first_receiver_method <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }

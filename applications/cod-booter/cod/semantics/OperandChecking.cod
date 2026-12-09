@@ -1,4 +1,4 @@
-using "./NameResolution.cod" action_signature_type;
+using "./NameResolution.cod" { action_signature_type, nominal_receiver_method_binding, implicit_receiver_binding };
 using "./GenericInterfaces.cod" action_member_value_term;
 using "./../syntax/ParserStorage.cod" { ActionLocalSites, ActionSignatureSites, inspect_action_local, inspect_action_signature };
 using "./NameResolution.cod" action_local_binding;
@@ -2236,6 +2236,21 @@ func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, 
         report.node <- definition;
         (report.diagnostic <- invalid_operand_tree()):void;
         return;
+    };
+    if (names[definition].kind == nominal_receiver_method_binding()) {
+        val receiver <- links[definition].receiver_parameter;
+        if (receiver >= used || !sites.readonly) {
+            report.node <- head;
+            (report.diagnostic <- unproved_result_contract()):void;
+            return
+        };
+        set_fact(facts, receiver, product_kind(), borrowed_ref(), receiver, names[definition].declaration, 0:UInt8);
+        facts[receiver].target_readonly <- 1:UInt8;
+        val failure <- links[definition].receiver_failure;
+        if (failure < used) {
+            report.diagnostic <- exception_annotation(nodes, names, selected, facts, failure, failure, module, used, revision);
+            if (report.diagnostic != 0:UInt8) { report.node <- failure; return }
+        }
     };
     check_formals(nodes, names, links, facts, views, selected, cases, source_only, array_placement, report, definition,
         sites.parameter_tail, module, used, revision);
@@ -11610,17 +11625,38 @@ func readonly_product_formal(nodes:const ExprNodes in N, facts:const OperandFact
         })
 }
 
-func publishes_ordinary_value_family(names:const NameBindings in B, links:const NameWork in L,
-    views:const SuppliedViews in V, routines:const ScopedRoutineContracts in R,
+func parameterized_scalar_procedure(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, definition:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner L, const owner F} {
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
+    ref first = make UInt64 { no_node() };
+    ref failure = make UInt64 { no_node() };
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable || callable.function_form ||
+        !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
+        failure != no_node() || !callable_formals(nodes, revision, used, definition, first) || first >= used ||
+        !supported_value_method(nodes, links, facts, definition, first, used, revision)) return false;
+    val formal <- first;
+    for (unused in 0:UInt64 .. used) {
+        if (formal == no_node()) return true;
+        if (formal >= used || !scalar_kind(facts[formal].kind) ||
+            facts[formal].reception != local_place()) return false;
+        (formal <- links[formal].next):void
+    };
+    return false
+}
+
+func publishes_ordinary_value_family(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V, routines:const ScopedRoutineContracts in R,
     exports:const ModuleExports in E, export_count:UInt64, module:UInt64, head:UInt64, used:UInt64,
-    variadic:bool) -> bool
-    where {const owner B, const owner L, const owner V, const owner R, const owner E} {
+    revision:UInt64, variadic:bool) -> bool
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner R, const owner E} {
     if (names[head].kind != callable_binding() || names[head].declaration != head ||
         links[head].arithmetic_method != 0:UInt8 || named_value_method(links, head)) return false;
     if (!links[head].recipe_callee) {
         if (!publishes_ordinary_call(exports, export_count, module, head, false)) return false;
         if (!variadic && links[head].next_method == no_node() && links[head].first_promise == no_node() &&
-            !links[head].mirrored_formals) return false
+            !links[head].mirrored_formals &&
+            !parameterized_scalar_procedure(nodes, links, facts, head, used, revision)) return false
     };
 
     return publishes_fixed_value_methods(links, views, routines, head, used)
@@ -11648,14 +11684,14 @@ func publishes_fixed_value_methods(links:const NameWork in L, views:const Suppli
 }
 
 func published_value_methods(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-    views:const SuppliedViews in V, routines:const ScopedRoutineContracts in R,
+    facts:const OperandFacts in F, views:const SuppliedViews in V, routines:const ScopedRoutineContracts in R,
     exports:const ModuleExports in E, export_count:UInt64, module:UInt64, head:UInt64, used:UInt64, revision:UInt64) -> UInt64
-    where {const owner N, const owner B, const owner L, const owner V, const owner R, const owner E} {
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner R, const owner E} {
     if (names[head].kind != procedure_symbol_binding()) {
         if (names[head].kind != callable_binding() || names[head].declaration != head) return no_node();
         val variadic <- family_variadic_formal(nodes, links, head, revision, used) != no_node();
-        return if (publishes_ordinary_value_family(names, links, views, routines,
-            exports, export_count, module, head, used, variadic)) { head } else { no_node() }
+        return if (publishes_ordinary_value_family(nodes, names, links, facts, views, routines,
+            exports, export_count, module, head, used, revision, variadic)) { head } else { no_node() }
     };
     if (names[head].declaration != head) return no_node();
     val first <- links[head].next_method;
@@ -11695,7 +11731,7 @@ export func ordinary_value_family_rows(nodes:const ExprNodes in N, names:const N
     val rows <- 0:UInt64;
     val method <- no_node();
     for (head in 0:UInt64 .. used) {
-        method <- published_value_methods(nodes, names, links, views, routines, exports, export_count, module, head, used, revision);
+        method <- published_value_methods(nodes, names, links, facts, views, routines, exports, export_count, module, head, used, revision);
         if (method < used && facts[method].kind != 0:UInt8) {
             (rows <- rows + ordinary_value_family_width(nodes, links, facts, method, used, revision)):void
         }
@@ -11857,7 +11893,7 @@ export func append_ordinary_value_families(nodes:const ExprNodes in N, names:con
     val count <- start;
     val method <- no_node();
     for (head in 0:UInt64 .. used) {
-        method <- published_value_methods(nodes, names, links, views, routines, exports, export_count, module, head, used, revision);
+        method <- published_value_methods(nodes, names, links, facts, views, routines, exports, export_count, module, head, used, revision);
         if (method < used && facts[method].kind != 0:UInt8 &&
             find_interface(rows, count, module, head) == (no_node()):InterfaceRow) {
             (count <- stage_ordinary_value_family(nodes, links, facts, module, base, head, method, used, revision, rows, count)):void
@@ -15263,6 +15299,13 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
                      facts:OperandFacts in F, views:const SuppliedViews in H, at:UInt64, used:UInt64, source_only:bool)
     -> UInt8 where {const owner B, const owner L, owner F, const owner H} {
     val binding <- names[at].kind;
+    if (binding == implicit_receiver_binding()) {
+        val method <- names[at].declaration;
+        if (method >= used || names[method].kind != nominal_receiver_method_binding() ||
+            links[method].receiver_parameter >= at) return unproved_operand();
+        copy_fact(facts, at, links[method].receiver_parameter);
+        return 0:UInt8
+    };
     if (binding == action_local_binding()) {
         copy_fact(facts, at, names[at].declaration);
         return 0:UInt8
