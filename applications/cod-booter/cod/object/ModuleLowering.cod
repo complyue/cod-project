@@ -2823,7 +2823,8 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         adapt_array_loan(facts, code, plan, state, facts[at].owner, slot(at), false);
         return
     };
-    if (facts[at].kind == source_sum_target() && storage_locator_operand(facts, at)) {
+    if ((facts[at].kind == source_sum_target() || facts[at].kind == generic_member_loan()) &&
+        storage_locator_operand(facts, at)) {
         val owner_site <- facts[at].owner;
         if (moving_array_owner(state, owner_site)) {
             plan.node <- at;
@@ -7617,7 +7618,7 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
 }
 
 data GenericFrame {
-    base:UInt64, owners:UInt64, allocation_role:UInt64,
+    base:UInt64, owners:UInt64, allocation_role:UInt64, allocation_controller:UInt64,
     allocator:UInt64, copy_first:UInt64, supplier:UInt64,
 }
 
@@ -7700,7 +7701,7 @@ func lower_generic_allocation(code:NativeCommands in C, plan:NativePlan in P, st
         return
     };
     val target <- frame.base + binding;
-    val controller <- frame.owners;
+    val controller <- frame.allocation_controller;
     val ready <- no_node();
     if (controller != no_node()) {
         if (align32 == 0:UInt64 || align64 == 0:UInt64) {
@@ -12477,9 +12478,11 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
         return
     };
     val base <- plan.slots;
-    val allocates <- bodies[selected].body.allocation != no_node();
+    val allocation_role <- bodies[selected].body.allocation;
+    val allocates <- allocation_role != no_node();
     val placements <- bodies[selected].body.placements;
     val owner_base <- no_node();
+    val allocation_controller <- no_node();
     plan.slots <- base + slots;
     if (placements != 0:UInt64) {
         if (formals > no_node() - plan.slots) {
@@ -12493,10 +12496,6 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
     val allocator <- if (allocates) { new_slot(plan) } else { no_node() };
     val has_here <- bodies[selected].body.has_here;
     val supplier <- if (has_here) { new_slot(plan) } else { no_node() };
-    const ref frame = make GenericFrame {
-        base <- base; owners <- owner_base; allocation_role <- bodies[selected].body.allocation;
-        allocator <- allocator; copy_first <- copy_first; supplier <- supplier
-    };
     val fitted_result <- bodies[selected].body.fitted_result;
     val extra_allocator <- allocates && placements == 0:UInt64;
     command(code, plan, declare_function(), ordinal,
@@ -12526,7 +12525,8 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
                     if (receives_view) {
                         emit(code, plan, receive_parameter(), view, argument);
                         emit(code, plan, load_target(), owner_base + formal, view);
-                        if (allocates && role == frame.allocation_role) {
+                        if (allocates && role == allocation_role) {
+                            allocation_controller <- owner_base + formal;
                             emit(code, plan, load_target(), allocator, descriptor_word(code, plan, view, 1:UInt64))
                         };
                         (argument <- argument + 1:UInt64):void
@@ -12537,10 +12537,18 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
         }
     };
     if (extra_allocator) { emit(code, plan, receive_parameter(), allocator, argument) };
+    if (allocates && !extra_allocator && allocation_controller == no_node()) {
+        plan.diagnostic <- native_unsupported();
+        return
+    };
     if (fitted_result) {
         val destination <- new_slot(plan);
         emit(code, plan, receive_parameter(), destination, argument);
         (state.fitted_result_destination <- destination):void
+    };
+    const ref frame = make GenericFrame {
+        base <- base; owners <- owner_base; allocation_role <- allocation_role; allocation_controller <- allocation_controller;
+        allocator <- allocator; copy_first <- copy_first; supplier <- supplier
     };
     lower_generic_operations(operations, code, plan, state, frame, bodies[selected].body.first_operation, bodies[selected].body.past_operation);
     if (state.live) { finish_block(code, plan, state, exited) };

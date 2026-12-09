@@ -5546,7 +5546,7 @@ func product_modes_match(left:UInt8, right:UInt8, overlap:bool) -> bool {
         (!product_mode_present(right, 4:UInt8) || product_mode_present(left, 4:UInt8))
 }
 
-enum ProductModeComparison:UInt8 { ContainsProductModes, NarrowsProductModes, OverlapsProductModes }
+enum ProductModeComparison:UInt8 { ContainsProductModes, NarrowsProductModes, OverlapsProductModes, WrittenProductModes }
 
 func product_head_matches(nodes:const ExprNodes in N, left:UInt64, right:UInt64, revision:UInt64,
     used:UInt64, comparison:ProductModeComparison) -> bool where {const owner N} {
@@ -5562,7 +5562,8 @@ func product_head_matches(nodes:const ExprNodes in N, left:UInt64, right:UInt64,
     for (unused in 0:UInt64 .. arity) {
         left_modes <- type_item_modes(nodes, l, false);
         right_modes <- type_item_modes(nodes, r, false);
-        if (!product_modes_match(left_modes, right_modes, comparison == OverlapsProductModes:ProductModeComparison) ||
+        if ((comparison == WrittenProductModes:ProductModeComparison && left_modes != 0:UInt8 && right_modes == 0:UInt8) ||
+            !product_modes_match(left_modes, right_modes, comparison == OverlapsProductModes:ProductModeComparison) ||
             inspect_sequence_entry(nodes, revision, used, l, left_entry) != TypeSequence ||
             inspect_sequence_entry(nodes, revision, used, r, right_entry) != TypeSequence) return false;
         narrows <- narrows || (right_modes != 0:UInt8 && right_modes != left_modes);
@@ -7287,7 +7288,7 @@ func bind_constructor_fields(source:const SourceBytes in S, nodes:const ExprNode
 }
 
 func product_specialization_for_modes(nodes:const ExprNodes in N, work:const NameWork in W,
-    product:UInt64, arguments:UInt64, revision:UInt64, used:UInt64) -> UInt64
+    product:UInt64, arguments:UInt64, revision:UInt64, used:UInt64, comparison:ProductModeComparison) -> UInt64
     where {const owner N, const owner W} {
     val variant <- work[product].next_specialization;
     ref fields = make GenericProductSites {
@@ -7295,11 +7296,15 @@ func product_specialization_for_modes(nodes:const ExprNodes in N, work:const Nam
     };
     for (unused in 0:UInt64 .. used) {
         if (variant == no_node() || !inspect_generic_product(nodes, revision, used, variant, fields)) return no_node();
-        if (product_head_matches(nodes, fields.parameters, arguments, revision, used,
-            ContainsProductModes:ProductModeComparison)) return variant;
+        if (product_head_matches(nodes, fields.parameters, arguments, revision, used, comparison)) return variant;
         (variant <- work[variant].next_specialization):void
     };
     return no_node()
+}
+
+export func written_product_specialization(nodes:const ExprNodes in N, work:const NameWork in W,
+    product:UInt64, arguments:UInt64, revision:UInt64, used:UInt64) -> UInt64 where {const owner N, const owner W} {
+    return product_specialization_for_modes(nodes, work, product, arguments, revision, used, WrittenProductModes:ProductModeComparison)
 }
 
 func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -7349,7 +7354,7 @@ func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNod
             reject_name(state, type.target_type, unsupported_generic_constructor());
             return
         };
-        val variant <- product_specialization_for_modes(nodes, work, product, application.arguments, revision, used);
+        val variant <- product_specialization_for_modes(nodes, work, product, application.arguments, revision, used, ContainsProductModes:ProductModeComparison);
         if (variant != no_node()) {
             if (!inspect_generic_product(nodes, revision, used, variant, fields)) {
                 reject_name(state, variant, invalid_module_tree());
@@ -7474,7 +7479,7 @@ func resolve_receiver_type(source:const SourceBytes in S, nodes:const ExprNodes 
     if (kind == applied_product_binding() &&
         inspect_type_application(nodes, revision, used, type.target_type, application)) {
         (work[definition].receiver_specialization <- product_specialization_for_modes(nodes, work, nominal,
-            application.arguments, revision, used)):void
+            application.arguments, revision, used, ContainsProductModes:ProductModeComparison)):void
     }
 }
 

@@ -5,7 +5,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./NameResolution.cod" { action_signature_type, action_local_binding, owned_region_binding, symbolic_selection };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
-using "./NameResolution.cod" bound_type_application;
+using "./NameResolution.cod" { bound_type_application, written_product_specialization };
 using "./NameResolution.cod" TypeAssertionSelection { ConstantEnumAssertion, ConstantNumericAssertion };
 using "./NameResolution.cod" { static_array_literal_binding, builtin_bool };
 using "./../NativeLLVM.cod" llvm_decimal_bits;
@@ -789,6 +789,13 @@ func local_product_field(source:const SourceBytes in S, nodes:const ExprNodes in
     if (product >= writer.used || names[product].kind != generic_product_binding()) return no_node();
     ref recipe = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node() };
     if (!inspect_generic_product(nodes, writer.revision, writer.used, product, recipe)) return no_node();
+    val common <- find_named_field(source, nodes, work, recipe.fields, label, writer.revision, writer.used);
+    if (common != no_node() || work[product].next_specialization == no_node()) return common;
+    ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
+    if (!bound_type_application(nodes, names, writer.revision, writer.used, marker, application)) return no_node();
+    val specialization <- written_product_specialization(nodes, work, product, application.arguments, writer.revision, writer.used);
+    if (specialization == no_node() || !inspect_generic_product(nodes, writer.revision, writer.used, specialization, recipe))
+        return no_node();
     return find_named_field(source, nodes, work, recipe.fields, label, writer.revision, writer.used)
 }
 
@@ -1205,6 +1212,14 @@ func append_body_make(source:const SourceBytes in S, nodes:const ExprNodes in N,
     if (manager == no_node() && nominal_body_record(names, construction.requested, writer.used)) {
         return append_body_make_offer(source, nodes, names, selected, work, imported, spellings, interfaces, writer, at, offset, construction)
     };
+    return append_body_product_make(source, nodes, names, selected, work, interfaces, writer,
+        construction, at, offset, manager)
+}
+
+func append_body_product_make(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I,
+    writer:RecipeWriter in W, construction:const ConstructionSites in K, at:UInt64, offset:UInt64, manager:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W, const owner K} {
     if (!product_application_binding(names[construction.requested].kind)) return false;
     val owner_role <- names[construction.placement].declaration;
     if (manager == no_node()) {
@@ -2073,6 +2088,19 @@ func append_body_return_value(source:const SourceBytes in S, nodes:const ExprNod
     val result <- ungrouped(nodes, writer.revision, writer.used, returned);
     if (names[result].kind == static_array_literal_binding())
         return append_body_static_array(source, nodes, names, selected, work, interfaces, writer, result);
+    ref construction = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node(); initializer <- no_node(); contents <- no_node()
+    };
+    if (inspect_construction(nodes, writer.revision, writer.used, result, construction) == BracedConstruction &&
+        construction.placement < result && names[construction.placement].kind == owner_binding() &&
+        construction.requested < result && product_application_binding(names[construction.requested].kind)) {
+        return append_body_product_make(source, nodes, names, selected, work, interfaces, writer, construction,
+            result, syntax_first(nodes, writer.used, result), no_node()) &&
+            append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyReturn { has_value <- true }) &&
+            append_recipe(interfaces, writer, result, 0:UInt64, 0:UInt64, make RecipeBodyOperand {
+                binding <- result; field <- no_node(); owner_role <- no_node()
+            })
+    };
     val boolean <- boolean_literal(nodes, writer.used, result);
     if (boolean != OtherBooleanSyntax) {
         return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyReturn { has_value <- true }) &&

@@ -18476,6 +18476,23 @@ func apply_generic_result(links:const NameWork in L, facts:OperandFacts in F, in
         };
         _ -> { return invalid_operand_tree() }
     };
+    if (mode == ReferenceRecipe && role != static_text_owner() && signature.exit == FieldOperationsBody &&
+        signature.body < past && signature.result + 1:UInt64 < signature.body &&
+        (case interfaces[(signature.result + 1:UInt64):InterfaceRow].payload of { RecipeApplication -> true; _ -> false })) {
+        ref matched_past = make UInt64 { no_node() };
+        val member <- selected_generic_member(interfaces, first, signature.body, signature.result + 1:UInt64,
+            members.products, members.arrays, members.arguments, argument_first, arity, published, false, matched_past);
+        if (member == no_node()) return unsupported_generic_type();
+        val result_owner <- generic_owner_row(interfaces, first, past, role);
+        if (result_owner == no_node() || owners[result_owner - first] == no_node()) return unproved_owner();
+        retain_generic_body(interfaces, owners, work, at, first, signature.body, past,
+            argument_first, arity, argument, local);
+        set_fact(facts, at, generic_member_loan(), borrowed_ref(), owners[result_owner - first], member, 0:UInt8);
+        facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
+        facts[at].selection <- at;
+        mark_storage_locator_operand(facts, at);
+        return 0:UInt8
+    };
     ref key = make TypeKey { category <- ScalarType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
     if (role != static_text_owner() &&
         !scalar_generic_term(interfaces, first, past, signature.result + 1:UInt64, members.arguments, argument_first, arity, key))
