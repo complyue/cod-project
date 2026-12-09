@@ -1,6 +1,6 @@
 using "./NativeDeclarations.cod" attached_here_call;
 using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding, bound_dbmr_publication };
-using "./OperandChecking.cod" { region_consumption_link, region_publication_retry };
+using "./OperandChecking.cod" { stored_action_loan, region_consumption_link, region_publication_retry };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic, authored_bounds_call, slice_value };
 using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
 using "./NameResolution.cod" prepared_parameter_default;
@@ -2436,8 +2436,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_checked_invocation(nodes, links, revision, used, at, call);
-    if (invocation == OrdinaryInvocation && links[at].generic_action_method != no_node() &&
-        facts[at].action_declaration < at) {
+    if (invocation == OrdinaryInvocation && facts[at].action_declaration < at &&
+        (links[at].generic_action_method != no_node() ||
+         (facts[call.callee].kind == stored_action_loan() && links[at].imported_failure != no_node()))) {
         if (delayed) return unproved_deferred_error();
         return check_call_completion(nodes, names, links, facts, sites, at, links[at].imported_failure_module,
             links[at].imported_failure, links[at].imported_failure_checked, used, revision)

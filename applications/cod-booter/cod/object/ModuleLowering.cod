@@ -7413,7 +7413,7 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                 (item <- next):void
             };
             InitializeStoredAction { val operand <-, val next <-, val offset32 <-, val offset64 <-,
-                val captured <-, val materialized <-, } -> {
+                val captured <-, val materialized <-, val entry <-, val local_entry <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
                 current_initializer_target(code, plan, state, target, controller, locator, extent, forwarded);
@@ -7430,7 +7430,8 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                         command(code, plan, region_locator(), action_locator, controller, slot(operand), 0:UInt64)
                     };
                     action_tag <- new_slot(plan);
-                    emit(code, plan, stored_action_tag(), action_tag, plan.function_base + item)
+                    emit(code, plan, stored_action_tag(), action_tag,
+                        if (local_entry) { plan.function_base + entry } else { entry })
                 };
                 store_action_field(code, plan, state, address, width, action_locator, action_tag);
                 (item <- next):void
@@ -14142,7 +14143,7 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
         plan.node <- at;
         if (!module_command_supported(names, facts, sites, state.exceptions, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
         if (at < state.aggregates.size && (case state.aggregates[at] of {
-            InitializeStoredAction { val materialized <-, } -> !materialized;
+            InitializeStoredAction { val receiver32 <-, } -> receiver32 != 0:UInt64;
             _ -> false
         })) {
             command(code, plan, declare_function(), base + at, 2:UInt64, 0:UInt64, 2:UInt64)
@@ -14207,7 +14208,7 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
         if (at < state.aggregates.size) {
             case state.aggregates[at] of {
                 InitializeStoredAction { val receiver32 <-, val receiver64 <-, val projection32 <-, val projection64 <-,
-                    val bytes <-, val materialized <-, } | !materialized -> {
+                    val bytes <-, } | receiver32 != 0:UInt64 -> {
                     plan.node <- at;
                     lower_stored_action_entry(code, plan, state, at, receiver32, receiver64, projection32, projection64, bytes)
                 };

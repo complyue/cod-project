@@ -142,6 +142,7 @@ export data ObjectAggregateOperation =
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, offset32:UInt64, offset64:UInt64, } |
     InitializeStoredAction {
         operand:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, captured:bool, materialized:bool,
+        entry:UInt64, local_entry:bool,
         receiver32:UInt64, receiver64:UInt64, projection32:UInt64, projection64:UInt64, bytes:UInt64,
     } |
     InitializeTextPlace { assignment:UInt64, operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, } |
@@ -793,12 +794,13 @@ func stored_extent_offset(layouts:const AggregateFacts in L, interfaces:const Mo
 }
 
 func prepare_stored_action_field(facts:const OperandFacts in F, members:const ConcreteMembers in M,
-    plans:ObjectAggregateSites in P, site:UInt64, operand:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64)
-    -> bool where {const owner F, const owner M, owner P} {
-    if (facts[operand].kind == stored_action_loan()) {
+    plans:ObjectAggregateSites in P, site:UInt64, operand:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64,
+    entry:UInt64, local_entry:bool) -> bool where {const owner F, const owner M, owner P} {
+    val materialized <- facts[operand].kind == stored_action_loan();
+    if (materialized || entry != no_node()) {
         plans[site] <- make InitializeStoredAction {
             operand <- operand; next <- next; offset32 <- offset32; offset64 <- offset64;
-            captured <- false; materialized <- true;
+            captured <- !materialized; materialized <- materialized; entry <- entry; local_entry <- local_entry;
             receiver32 <- 0:UInt64; receiver64 <- 0:UInt64; projection32 <- 0:UInt64; projection64 <- 0:UInt64; bytes <- 0:UInt64
         };
         return true
@@ -815,6 +817,7 @@ func prepare_stored_action_field(facts:const OperandFacts in F, members:const Co
     plans[site] <- make InitializeStoredAction {
         operand <- operand; next <- next; offset32 <- offset32; offset64 <- offset64;
         captured <- facts[operand].kind == action_receiver_loan(); materialized <- false;
+        entry <- site; local_entry <- true;
         receiver32 <- product.backed.size32; receiver64 <- product.backed.size64;
         projection32 <- field.backed.offset32; projection64 <- field.backed.offset64;
         bytes <- if (reference) { 0:UInt64 } else { (field.backed.size32) }
@@ -852,7 +855,8 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
                 val offset32 <-, val offset64 <-, val scalar_bytes <-, val nullable <-, } -> {
                 if (construction != at || operand >= item || offset >= words) return item;
                 if (target.kind == action_signature_type()) {
-                    if (!prepare_stored_action_field(facts, members, plans, item, operand, next, offset32, offset64))
+                    if (!prepare_stored_action_field(facts, members, plans, item, operand, next, offset32, offset64,
+                        links[item].nominal_action_entry, links[item].nominal_action_local))
                         return item
                 } else { if (target.kind == array_type() || target.kind == record_type() || target.kind == closed_product_binding() ||
                     target.kind == builtin_string() || nullable) {
