@@ -1,4 +1,4 @@
-using "./NameResolution.cod" { action_signature_type, implicit_receiver_binding, nominal_receiver_method_binding };
+using "./NameResolution.cod" { action_signature_type, action_local_binding, implicit_receiver_binding, nominal_receiver_method_binding };
 using "./../graph/ModuleExportStorage.cod" published_slice_product;
 using "./NameResolution.cod" fresh_policy_binding;
 using "./NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
@@ -5388,7 +5388,9 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
         if (item == no_node()) return true;
         if (inspect_sequence_entry(nodes, revision, at, item, entry) != BlockSequence)
             return case_problem(report, item, unsupported_bits_construction());
-        if (regional && owner_site != at && inspect_local_binding(nodes, revision, at, entry.item, local)) {
+        if (regional && owner_site != at &&
+            (inspect_local_binding(nodes, revision, at, entry.item, local) ||
+             (names[entry.item].kind == action_local_binding() && names[entry.item].declaration == entry.item))) {
             (facts[item] <- make RegionLocalInitializer { acquisition <- at; declaration <- entry.item }):void
         } else {
             mode <- inspect_assignment(nodes, revision, at, entry.item, assignment);
