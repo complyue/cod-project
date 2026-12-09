@@ -89,7 +89,7 @@ using "./../semantics/OperandChecking.cod" { storage_locator_operand, region_sca
 using "./../semantics/OperandChecking.cod" caller_owned_aggregate_result;
 using "./../semantics/OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
 using "./../semantics/OperandChecking.cod" requires_regional_owner;
-using "./../semantics/OperandChecking.cod" GenericOperand { GenericInvocation, GenericTemporary, GenericStorageInvocation };
+using "./../semantics/OperandChecking.cod" GenericOperand { GenericInvocation, GenericTemporary, GenericStorageInvocation, LocalActionArgument };
 using "./NativeCommands.cod" { NativeUnitRow, NativeUnitRows };
 using "./LexicalSpanPlan.cod" {
     LexicalSpanSites, LexicalSpanSite, prepare_lexical_span, place_lexical_records,
@@ -1270,23 +1270,36 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (state.live) { emit(code, plan, copy_word(), slot(argument), slot(actual)) };
         return
     };
-    if (facts[argument].kind == stored_action_loan() && facts[actual].kind == action_receiver_loan()) {
-        val declaration <- names[actual].declaration;
-        if (declaration >= actual) {
-            plan.diagnostic <- invalid_native_module();
-            return
+    if (facts[argument].kind == stored_action_loan() && facts[actual].kind != stored_action_loan()) {
+        val entry <- no_node();
+        val locator <- slot(actual);
+        val captured_action <- facts[actual].kind == action_receiver_loan();
+        if (captured_action) {
+            val declaration <- names[actual].declaration;
+            if (declaration >= actual) {
+                plan.diagnostic <- invalid_native_module();
+                return
+            };
+            val nominal <- links[declaration].nominal_action_entry;
+            (entry <- if (nominal == no_node()) { (facts[argument].object_callee) } else {
+                if (links[declaration].nominal_action_local) { plan.function_base + nominal } else { nominal }
+            }):void
+        } else {
+            entry <- facts[argument].object_callee;
+            if (entry != no_node() && facts[argument].generic_operand == LocalActionArgument) {
+                (entry <- plan.function_base + entry):void
+            }
         };
-        val nominal <- links[declaration].nominal_action_entry;
-        val entry <- if (nominal == no_node()) { (facts[argument].object_callee) } else {
-            if (links[declaration].nominal_action_local) { plan.function_base + nominal } else { nominal }
-        };
-        if (entry == no_node()) {
-            plan.diagnostic <- invalid_native_module();
-            return
-        };
+        if (entry == no_node()) { plan.diagnostic <- invalid_native_module(); return };
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
-        snapshot_action_selection(code, plan, slot(argument), slot(actual), entry);
+        if (!captured_action) {
+            val receiver_controller <- extent_region_controller(facts, code, plan, state, facts[actual].owner);
+            if (plan.diagnostic != 0:UInt8) return;
+            locator <- new_slot(plan);
+            command(code, plan, region_locator(), locator, receiver_controller, slot(actual), 0:UInt64)
+        };
+        snapshot_action_selection(code, plan, slot(argument), locator, entry);
         if (facts[argument].owner_chain != no_node()) {
             prepare_call_owner(nodes, facts, code, plan, state, argument)
         };
@@ -9663,11 +9676,23 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
             }
         };
         if (!state.live) return;
-        if (facts[names[at].scope].kind == stored_action_loan() && facts[value].kind == action_receiver_loan()) {
-            val declaration <- names[value].declaration;
-            val nominal <- links[declaration].nominal_action_entry;
-            if (nominal == no_node()) { plan.diagnostic <- invalid_native_module(); return };
-            val entry <- if (links[declaration].nominal_action_local) { plan.function_base + nominal } else { nominal };
+        if (facts[names[at].scope].kind == stored_action_loan() &&
+            (facts[value].kind == action_receiver_loan() || facts[value].kind == generic_member_loan())) {
+            val entry <- facts[at].object_callee;
+            if (facts[value].kind == action_receiver_loan()) {
+                val declaration <- names[value].declaration;
+                val nominal <- links[declaration].nominal_action_entry;
+                if (nominal != no_node()) {
+                    (entry <- if (links[declaration].nominal_action_local) { plan.function_base + nominal } else { nominal }):void
+                }
+            } else {
+                val receiver_controller <- extent_region_controller(facts, code, plan, state, facts[value].owner);
+                if (plan.diagnostic != 0:UInt8) return;
+                val locator <- new_slot(plan);
+                command(code, plan, region_locator(), locator, receiver_controller, prepared, 0:UInt64);
+                (prepared <- locator):void
+            };
+            if (entry == no_node()) { plan.diagnostic <- invalid_native_module(); return };
             snapshot_action_selection(code, plan, slot(at), prepared, entry);
             (prepared <- slot(at)):void
         };
