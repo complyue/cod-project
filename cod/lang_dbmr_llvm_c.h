@@ -41,7 +41,7 @@ typedef struct cod_llvm_dbmr_shape {
   const cod_llvm_dbmr_member *members; /* Ordered by spelling. */
   const cod_llvm_dbmr_action_choice *actions; /* Ordered by tag. */
   size_t count;
-  size_t axis, element; /* A: ordinals of the index and inline element types. */
+  size_t axis, element; /* A: index and inline element ordinals. D: result in element. */
 } cod_llvm_dbmr_shape;
 
 typedef struct cod_llvm_dbmr_encoding {
@@ -113,7 +113,9 @@ static inline bool cod_llvm_dbmr_valid_shapes(const cod_llvm_dbmr_shape *shapes,
       if (element->kind != 'S' || !element->bytes || element->alignment > shape->alignment) return false;
     } else if (shape->kind == 'D') {
       if (!action_profile || shape->backed || shape->bytes != 16 || shape->alignment != 8 ||
-          (shape->count && !shape->actions)) return false;
+          shape->element >= target_limit || (shape->count && !shape->actions)) return false;
+      const char result = shapes[shape->element].kind;
+      if (result != 'S' && !cod_llvm_dbmr_brand(result)) return false;
       for (size_t j = 0; j < shape->count; ++j) {
         const cod_llvm_dbmr_action_choice *choice = &shape->actions[j];
         if (choice->receiver >= count || shapes[choice->receiver].kind != 'P' ||
@@ -180,6 +182,9 @@ static inline void cod_llvm_dbmr_encode(cod_llvm_dbmr_encoding *out, LLVMModuleR
       cod_llvm_dbmr_string(out, shape->module);
       cod_llvm_dbmr_string(out, shape->name);
       cod_llvm_dbmr_string(out, shape->backing);
+    } else if (shape->kind == 'D') {
+      cod_llvm_dbmr_string(out, shape->name);
+      cod_llvm_dbmr_word(out, shape->element);
     } else {
       cod_llvm_dbmr_string(out, shape->name);
     }

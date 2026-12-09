@@ -112,7 +112,7 @@ using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
 using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, EnumInteger, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, NumericDefaults, CompilerDefault, CallableDefinition, CallablePromise, CEntryDefinition, CProviderDeclaration,
-    HandleType, EnumDefinition, TypeSynonym,
+    HandleType, EnumDefinition, TypeSynonym, ScalarBrand,
     OwningHandleBinding, BorrowedHandleBinding,
     RecordDefinition, GenericRecordDefinition, GenericAbstractType, SumDefinition, ArrayDefinition, GenericArrayDefinition,
     RegionDefinition, Publication, ProcedureSymbol, ValueSymbol, TextLiteral, NullLiteral,
@@ -11387,6 +11387,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 (HandleType) -> { return; };
                 (EnumDefinition) -> { return; };
                 (TypeSynonym) -> { return; };
+                (ScalarBrand) -> { return; };
                 (RecordDefinition) -> { return; };
                 RegionDefinition -> { return };
                 GenericRecordDefinition -> { return; };

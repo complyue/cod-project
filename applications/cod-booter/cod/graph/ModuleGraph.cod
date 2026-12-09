@@ -1,5 +1,8 @@
-using "./StableActionSelections.cod" { LocalActionSelection, read_local_action_selection };
-using "./../semantics/NameResolution.cod" brand_type;
+using "./StableActionSelections.cod" {
+    LocalActionSelection, read_local_action_selection, action_receiver_record, action_receiver_field_type
+};
+using "./../semantics/NameResolution.cod" { brand_type, numeric_brand_type };
+using "./ModuleExportStorage.cod" InterfacePayload { FixedValueField };
 using "./ModuleExportStorage.cod" InterfaceCallableKind { CheckedFunction };
 using "./../object/NativeCommands.cod" declare_function;
 using "./ConstructorDiagnostics.cod" report_constructor_alternatives;
@@ -825,16 +828,20 @@ proc retain_spelling(strings:StringTable in G, source:const SourceBytes in S,
     return id != no_string() && string_span(strings, id, span)
 }
 
+func copy_identity_word(destination:SourceBytes in D, start:UInt64, value:UInt64) -> UInt64 where {owner D} {
+    val rest <- value;
+    for (byte in 0:UInt64 .. 8:UInt64) {
+        destination[start + byte] <- (rest % 256:UInt64):UInt8;
+        (rest <- rest / 256:UInt64):void
+    };
+    return start + 8:UInt64
+}
+
 # Encode each component separately so neither input can absorb a separator
 # or another component's bytes.
 func copy_identity_part(source:const SourceBytes in S, first:UInt64, past:UInt64,
     destination:SourceBytes in D, start:UInt64) -> UInt64 where {const owner S, owner D} {
-    val length <- past - first;
-    for (byte in 0:UInt64 .. 8:UInt64) {
-        destination[start + byte] <- (length % 256:UInt64):UInt8;
-        (length <- length / 256:UInt64):void
-    };
-    return copy_span(source, first, past, destination, start + 8:UInt64)
+    return copy_span(source, first, past, destination, copy_identity_word(destination, start, past - first))
 }
 
 proc retain_project_definition(strings:StringTable in G, project_first:UInt64, project_past:UInt64,
@@ -867,11 +874,11 @@ proc retain_local_action_selection(strings:StringTable in G, source:const Source
     project_identity_first:UInt64, project_identity_past:UInt64, span:StringSpan in P) -> bool
     where {owner G, const owner S, const owner I, owner P} {
     ref selected = make LocalActionSelection {
-        receiver <- no_node(); result <- no_node(); u64_result <- false; needs_print <- false
+        receiver <- no_node(); result <- no_node(); needs_print <- false
     };
     if (!read_local_action_selection(rows, used, method, module, selected)) return true;
     val receiver_row <- find_interface(rows, used, module, selected.receiver);
-    if (receiver_row == (no_node()):InterfaceRow) return true;
+    if (receiver_row == (no_node()):InterfaceRow || !action_receiver_record(rows, receiver_row)) return true;
     val result_declaration <- selected.result;
     val result_first <- 0:UInt64;
     val result_past <- 0:UInt64;
@@ -888,9 +895,30 @@ proc retain_local_action_selection(strings:StringTable in G, source:const Source
     val receiver_past <- rows[receiver_row].name_past;
     if (receiver_first >= receiver_past || receiver_past > source.size ||
         (result_mode == 0:UInt8 && (result_first >= result_past || result_past > source.size))) return false;
-    val bytes <- add_span(19:UInt64, project_identity_first, project_identity_past, strings.used);
+    val count <- rows[receiver_row].entry_count;
+    val fields <- receiver_row:UInt64 + 1:UInt64;
+    ref types = make NativeLiteralRanges(count, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64 });
+    ref kinds = make SourceBytes(count, 0:UInt8);
+    val bytes <- add_span(59:UInt64, project_identity_first, project_identity_past, strings.used);
     bytes <- add_span(bytes, receiver_first, receiver_past, source.size);
     bytes <- add_span(bytes, result_first, result_past, source.size);
+    val member <- 0:InterfaceRow;
+    val type <- no_node();
+    val brand <- 0:InterfaceRow;
+    for (index in 0:UInt64 .. count) {
+        member <- (fields + index):InterfaceRow;
+        type <- action_receiver_field_type(rows, used, member, module);
+        if (type == no_node()) return true;
+        if (type != 0:UInt64) {
+            brand <- (type - 1:UInt64):InterfaceRow;
+            types[index].first <- rows[brand].name_first;
+            types[index].past <- rows[brand].name_past;
+            (kinds[index] <- if (rows[brand].interface_kind == numeric_brand_type()) { 1:UInt8 } else { 2:UInt8 }):void
+        };
+        bytes <- add_span(bytes, 0:UInt64, 34:UInt64, no_node());
+        bytes <- add_span(bytes, rows[member].name_first, rows[member].name_past, source.size);
+        (bytes <- add_span(bytes, types[index].first, types[index].past, source.size)):void
+    };
     if (bytes == no_node()) return false;
     ref key = make SourceBytes(bytes, 0:UInt8);
     val written <- copy_span(strings.bytes, project_identity_first, project_identity_past, key, 0:UInt64);
@@ -899,6 +927,23 @@ proc retain_local_action_selection(strings:StringTable in G, source:const Source
     key[written + 2:UInt64] <- result_mode + (if (selected.needs_print) { 2:UInt8 } else { 0:UInt8 });
     written <- copy_identity_part(source, receiver_first, receiver_past, key, written + 3:UInt64);
     written <- copy_identity_part(source, result_first, result_past, key, written);
+    # Compatibility keys bind the canonical field names to their checked
+    # places. Geometry and scalar types alone cannot distinguish reordered fields.
+    written <- copy_identity_word(key, written, rows[receiver_row].backed.size32);
+    written <- copy_identity_word(key, written, rows[receiver_row].backed.align32);
+    written <- copy_identity_word(key, written, rows[receiver_row].backed.size64);
+    written <- copy_identity_word(key, written, rows[receiver_row].backed.align64);
+    written <- copy_identity_word(key, written, count);
+    for (index in 0:UInt64 .. count) {
+        member <- (fields + index):InterfaceRow;
+        written <- copy_identity_part(source, rows[member].name_first, rows[member].name_past, key, written);
+        written <- copy_identity_word(key, written, rows[member].backed.offset32);
+        written <- copy_identity_word(key, written, rows[member].backed.offset64);
+        key[written] <- kinds[index];
+        key[written + 1:UInt64] <- (if (rows[member].target_readonly != 0:UInt8) { 1:UInt8 } else { 0:UInt8 }) +
+            (case rows[member].payload of { FixedValueField -> 2:UInt8; _ -> 0:UInt8 });
+        (written <- copy_identity_part(source, types[index].first, types[index].past, key, written + 2:UInt64)):void
+    };
     return retain_spelling(strings, key, 0:UInt64, written, span)
 }
 

@@ -83,7 +83,7 @@ typedef enum cod_llvm_command_kind {
    executable action selections are validated but do not enter the
    serialized schema identity. A D shape is an inline action. Its name
    operand identifies the checked call contract, its DBMR_ACTION_CONTRACT.a is
-   the native arity, and each following DBMR_ACTION_CHOICE names a
+   the native arity and b is the result shape ordinal. Each DBMR_ACTION_CHOICE names a
    prepared action entry a and a receiver shape ordinal b. */
 
 /* A DECLARE with d >= 3 gives an action entry a canonical selection

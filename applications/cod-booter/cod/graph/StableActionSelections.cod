@@ -1,10 +1,11 @@
 using "./ModuleExportStorage.cod" {
-    ModuleInterfaces, InterfaceRow, RecipeResultMode { ValueRecipe },
+    ModuleInterfaces, InterfaceRow, find_interface, RecipeResultMode { ValueRecipe },
+    AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord },
     InterfacePayload { ReceiverCallMethod, RecipeReceiver, RecipeResult, RecipeNominal, RecipeBuiltin, RecipeActionSymbol }
 };
 using "./ModuleExports.cod" print_export_identity;
-using "./../syntax/ParserStorage.cod" no_node;
-using "./../semantics/NameResolution.cod" builtin_u64;
+using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ValueFormal, ExplicitValueFormal } };
+using "./../semantics/NameResolution.cod" { record_type, brand_type, builtin_u64 };
 
 export func local_action_nominal(rows:const ModuleInterfaces in I, term:UInt64, module:UInt64, past:UInt64) -> UInt64
     where {const owner I} {
@@ -32,7 +33,7 @@ export func is_action_print(rows:const ModuleInterfaces in I, term:UInt64) -> bo
 }
 
 export data LocalActionSelection {
-    receiver:UInt64, result:UInt64, u64_result:bool, needs_print:bool,
+    receiver:UInt64, result:UInt64, needs_print:bool,
 }
 
 # Read the completed signature shared by stable tag publication and DBMR
@@ -65,11 +66,36 @@ export func read_local_action_selection(rows:const ModuleInterfaces in I,
     };
     if (receiver == no_node() || result >= terms_past) return false;
     val declaration <- local_action_nominal(rows, result, module, terms_past);
-    val u64_result <- declaration == no_node() && is_action_u64(rows, result);
-    if (declaration == no_node() && !u64_result) return false;
+    if (declaration == no_node() && !is_action_u64(rows, result)) return false;
     selected.receiver <- receiver;
     selected.result <- declaration;
-    selected.u64_result <- u64_result;
     selected.needs_print <- effects == 1:UInt64;
     return true
+}
+
+
+# A zero term denotes UInt64. A positive term is one past the defining
+# row of the field's brand. The first receiver profile uses only these
+# independent scalar fields and therefore has no hidden reference graph.
+export func action_receiver_field_type(rows:const ModuleInterfaces in I,
+    used:UInt64, field:InterfaceRow, module:UInt64) -> UInt64 where {const owner I} {
+    if (rows[field].field_mode != ValueFormal && rows[field].field_mode != ExplicitValueFormal) return no_node();
+    val kind <- rows[field].value_kind;
+    if (kind == builtin_u64()) return 0:UInt64;
+    if (!brand_type(kind) || rows[field].type_module != module) return no_node();
+    val type <- find_interface(rows, used, module, rows[field].type_identity);
+    if (type == (no_node()):InterfaceRow || rows[type].interface_kind != kind ||
+        rows[type].element_kind != builtin_u64()) return no_node();
+    return type:UInt64 + 1:UInt64
+}
+
+export func action_receiver_record(rows:const ModuleInterfaces in I, row:InterfaceRow) -> bool
+    where {const owner I} {
+    return rows[row].interface_kind == record_type() && !rows[row].declared_c &&
+        rows[row].backed.size32 != 0:UInt64 && rows[row].backed.size64 != 0:UInt64 &&
+        (case rows[row].aggregate_storage of {
+            CoDBitsAggregate -> true;
+            CLayoutBitsRecord -> true;
+            _ -> false
+        })
 }

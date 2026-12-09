@@ -1601,7 +1601,7 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_construction *state, cons
   if (head.opcode != COD_LLVM_DBMR_SHAPE || geometry.opcode != COD_LLVM_DBMR_GEOMETRY ||
       head.a > CHAR_MAX || head.d > 1 || head.c > end - *at) return false;
   if (head.a == 'D' && head.b >= (UINT64_C(1) << 63)) {
-    static const char *const contracts[] = {"proc () -> UInt64", "proc () -> UInt64 from (@print)"};
+    static const char *const contracts[] = {"proc ()", "proc () from (@print)"};
     const uint64_t contract = head.b - (UINT64_C(1) << 63);
     if (contract >= sizeof(contracts) / sizeof(*contracts)) return false;
     shape->name = (cod_llvm_dbmr_text){contracts[contract], strlen(contracts[contract])};
@@ -1623,8 +1623,9 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_construction *state, cons
     if (!choices || shape->backed || *at == end) return false;
     cod_llvm_command definition = cod_llvm_word_record(unit->records, (*at)++);
     if (definition.opcode != COD_LLVM_DBMR_ACTION_CONTRACT || definition.a < 2 || definition.a > UINT_MAX ||
-        definition.b || definition.c || definition.d) return false;
+        definition.b >= count || definition.c || definition.d) return false;
     action_arity = definition.a;
+    shape->element = (size_t)definition.b;
     shape->actions = choices;
   } else if (record || shape->kind == 'E' || brand || array) {
     if (*at == end) return false;
@@ -2519,7 +2520,7 @@ static bool cod_llvm_finish_exception_names(cod_llvm_construction *state) {
 
 static uint64_t cod_llvm_action_selection_tag(cod_llvm_literal_spelling meaning) {
   uint64_t hash = UINT64_C(14695981039346656037);
-  const unsigned char version[] = "CoD action selection 1";
+  const unsigned char version[] = "CoD action selection 2";
   for (size_t i = 0; i < sizeof(version); ++i)
     hash = (hash ^ version[i]) * UINT64_C(1099511628211);
   for (size_t i = 0; i < meaning.size; ++i)
