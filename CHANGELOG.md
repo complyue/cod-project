@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Reuse one worktree per development chat
+
+<a id="h-one-worktree-per-development-chat-20261208"></a>
+**H-ONE-WORKTREE-PER-DEVELOPMENT-CHAT-20261208.** The project user assigned each development chat one dedicated worktree. Successive tasks switch PR branches there. Each new worktree requires the user’s explicit approval before creation. [Current rule](AGENTS.md#temporary-worktrees-and-side-chats) · [User decision](codex://threads/01a1d485-00a9-7022-96a1-6d7b5faecfd5)
+
 ## 2026-12-08 — Default the stride in a sheet method group
 
 <a id="k-caller-slice-default-20261208"></a>
@@ -1245,7 +1250,7 @@ The user settled the native-buffer case with “CoD按 native C 是一个绝对�
 ## 2026-12-03 — Close temporary worktrees with each assignment
 
 <a id="h-parallel-worktree-closeout-20261203"></a>
-**H-PARALLEL-WORKTREE-CLOSEOUT-20261203.** The project user asked for temporary parallel checkouts to live under the external worklogs and be cleaned up when work finishes. [The worktree rule](AGENTS.md#temporary-worktrees-and-side-chats) requires same-turn closeout and a named owner, consumer and review point for any retained checkout. [User request](codex://threads/01a1d485-00a9-7022-96a1-6d7b5faecfd5)
+**H-PARALLEL-WORKTREE-CLOSEOUT-20261203.** The project user asked for temporary parallel checkouts to live under the external worklogs and be cleaned up when work finishes. [The December 3 worktree rule](https://github.com/complyue/cod-project/blob/69d69ff0867c1c4bc98b253af1ec2c46b2e2168c/AGENTS.md#temporary-worktrees-and-side-chats) required same-turn closeout and a named owner, consumer and review point for any retained checkout. [User request](codex://threads/01a1d485-00a9-7022-96a1-6d7b5faecfd5)
 
 ## 2026-12-03 — Include built-in regions in production tuning and classify DBMR space exhaustion
 
