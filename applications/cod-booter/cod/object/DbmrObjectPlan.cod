@@ -12,7 +12,7 @@ using "./../graph/StableActionSelections.cod" { LocalActionSelection, read_local
 using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaces, InterfaceRow, find_interface, named_region_interface, enum_type, receiver_call_interface,
     AggregateStorage { CoDBitsAggregate, UnprovedAggregate }, ExceptionSchema { OrdinarySchema },
-    InterfacePayload { GenericProduct, RecipeField, RecipeApplication, RecipeRequiredRoot, RecordReferenceField, FixedValueField, RawExtentField, RawArrayField, RebindableArrayField, RecipeActionSlot, RecipeNominal }
+    InterfacePayload { GenericProduct, RecipeField, RecipeApplication, RecipeRequiredRoot, RecordReferenceField, FixedValueField, RawExtentField, RawArrayField, RebindableArrayField, RecipeActionSlot, RecipeNominal, RecipeActionSymbol }
 };
 using "./NativeCommands.cod" {
     NativeCommands, NativeCommand, DbmrSchemaIds, dbmr_builtin_name_base,
@@ -174,11 +174,25 @@ func action_receiver_layout_available(rows:const ModuleInterfaces in I,
     return true
 }
 
+# Builtin print has an intrinsic identity. A user symbol needs the
+# actual relative binding whose completed definition will name it.
+func dbmr_symbol_terms(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64) -> bool
+    where {const owner I} {
+    for (term in first .. past) {
+        if (!is_action_print(rows, term) && !(case rows[term:InterfaceRow].payload of {
+            RecipeActionSymbol { val defining_module <-, val relative_export <-, } ->
+                defining_module != 0:UInt64 && relative_export != no_node();
+            _ -> false
+        })) return false
+    };
+    return true
+}
+
 # Complete the declared result and effect ceiling independently of the
 # receiver choices available to this executable.
 proc add_action_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R,
     reachable:ReachableDbmrShapes in S, interfaces:const ModuleInterfaces in I,
-    local_types:const ModuleInterfaces in L, view:const DbmrInterfaces in V, term:UInt64) -> bool
+    local_types:const ModuleInterfaces in L, view:const DbmrInterfaces in V, term:UInt64, operation:UInt64) -> bool
     where {owner C, owner R, owner S, const owner I, const owner L, const owner V} {
     ref signature = make ActionRecipeShape {
         receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- no_node();
@@ -220,12 +234,15 @@ proc add_action_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in 
             reachable.shapes[target].relative_export != relative_export) return false;
         (reachable.shapes[target].relative_export <- relative_export):void
     };
-    val print <- signature.effects < signature.past;
-    if (print && (signature.effects + 1:UInt64 != signature.past || !is_action_print(local_types, signature.effects)))
-        return false;
-    val contract <- if (print) { 1:UInt64 } else { 0:UInt64 };
+    val print <- signature.effects + 1:UInt64 == signature.past && is_action_print(local_types, signature.effects);
+    val named_effects <- signature.effects < signature.past && !print;
+    if (named_effects && !dbmr_symbol_terms(local_types, signature.effects, signature.past)) return false;
+    val contract <- if (named_effects) { view.imported + term } else {
+        dbmr_builtin_name_base() + (if (print) { 1:UInt64 } else { 0:UInt64 })
+    };
     val head <- recipes.used;
-    if (!add_recipe_command(rows, recipes, dbmr_shape(), 68:UInt64, dbmr_builtin_name_base() + contract, 0:UInt64, 0:UInt64) ||
+    if (!add_recipe_command(rows, recipes, dbmr_shape(), 68:UInt64, contract, 0:UInt64,
+            if (named_effects) { operation + 1:UInt64 } else { 0:UInt64 }) ||
         !add_recipe_command(rows, recipes, dbmr_geometry(), 16:UInt64, 8:UInt64, 16:UInt64, 8:UInt64) ||
         !add_recipe_command(rows, recipes, dbmr_action_contract(), 2:UInt64, target, 0:UInt64, 0:UInt64)) return false;
     ref selected = make LocalActionSelection {
@@ -455,7 +472,7 @@ proc prepare_dbmr_recipe(interfaces:const ModuleInterfaces in I, local_types:con
         row <- reachable.shapes[ordinal].row;
         kind <- reachable.shapes[ordinal].kind;
         if (kind == action_signature_type()) {
-            if (!add_action_recipe(rows, recipes, reachable, interfaces, local_types, view, row - view.imported)) return false
+            if (!add_action_recipe(rows, recipes, reachable, interfaces, local_types, view, row - view.imported, operation)) return false
         } else { if (row == no_node()) {
             bytes <- graph_scalar_size(kind);
             if (bytes == 0:UInt64 ||

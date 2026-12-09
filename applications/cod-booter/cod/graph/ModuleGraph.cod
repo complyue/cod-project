@@ -1,8 +1,9 @@
+using "./../semantics/GenericTypes.cod" { ActionRecipeShape, read_action_recipe };
 using "./StableActionSelections.cod" {
     LocalActionSelection, read_local_action_selection, is_action_print, action_receiver_record, action_receiver_field_type
 };
 using "./../semantics/NameResolution.cod" { brand_type, numeric_brand_type };
-using "./ModuleExportStorage.cod" InterfacePayload { FixedValueField };
+using "./ModuleExportStorage.cod" InterfacePayload { FixedValueField, RecipeActionSymbol };
 using "./ModuleExportStorage.cod" InterfaceCallableKind { CheckedFunction };
 using "./../object/NativeCommands.cod" {
     declare_function, begin_function, invoke_function, function_value_entry, stored_action_tag, dbmr_open, dbmr_publish
@@ -795,10 +796,10 @@ func render_exception_name(source:const SourceBytes in S, graph:const SourceByte
     return copy_span(source, plans[name_index].name_first, plans[name_index].name_past, spelling, destination)
 }
 
-func dbmr_literal_count(opcode:UInt8, shape:UInt64) -> UInt64 {
+func dbmr_literal_count(opcode:UInt8, shape:UInt64, source:UInt64) -> UInt64 {
     if (opcode == dbmr_member()) return 2:UInt64;
     if (opcode == dbmr_definition() || opcode == dbmr_field() ||
-        (opcode == dbmr_shape() && shape != 83:UInt64 && shape != 68:UInt64)) return 1:UInt64;
+        (opcode == dbmr_shape() && shape != 83:UInt64 && (shape != 68:UInt64 || source != 0:UInt64))) return 1:UInt64;
     return 0:UInt64
 }
 
@@ -830,7 +831,7 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
     val launch_paths <- size.host_launch_paths;
     for (i in 0:UInt64 .. command_count) {
         launch_paths <- include_host_launch_path(launch_paths, commands[i].opcode, commands[i].b);
-        literals <- literals + dbmr_literal_count(commands[i].opcode, commands[i].a);
+        literals <- literals + dbmr_literal_count(commands[i].opcode, commands[i].a, commands[i].d);
         if (selection_keys.size != 0:UInt64 && stable_action_literal(selection_keys, commands[i], function_base) != no_node()) {
             (literals <- literals + 1:UInt64):void
         };
@@ -930,6 +931,110 @@ proc retain_project_definition(strings:StringTable in G, project_first:UInt64, p
     return intern_string(strings, identity, 0:UInt64, written)
 }
 
+# Canonical effect atoms contain only the declared symbol and its kind.
+# The containing schema or selection already supplies the project pair.
+proc retain_action_symbol(strings:StringTable in G, rows:const ModuleInterfaces in I, term:UInt64,
+    published:const ModulePublications in G, index:const ModuleIndex in G,
+    project_first:UInt64, project_past:UInt64, span:StringSpan in P) -> bool
+    where {owner G, const owner I, owner P} {
+    if (is_action_print(rows, term)) {
+        ref intrinsic = make SourceBytes(1:UInt64, 2:UInt8);
+        return retain_spelling(strings, intrinsic, 0:UInt64, intrinsic.size, span)
+    };
+    val row <- no_node();
+    val module <- 0:UInt64;
+    val identity <- no_node();
+    val procedure_effect <- false;
+    case rows[term:InterfaceRow].payload of {
+        RecipeActionSymbol { val defining_module <-, val symbol_id <- identity,
+            val procedure_symbol <-, val relative_export <-, } -> {
+            row <- relative_export;
+            module <- defining_module;
+            identity <- symbol_id;
+            (procedure_effect <- procedure_symbol):void
+        };
+        _ -> { return false }
+    };
+    val leaf <- project_export_leaf(published, strings, index, project_first, project_past, row);
+    if (leaf == no_node()) return false;
+    const ref exports = published.exports;
+    if (exports[leaf:ExportRow].kind != symbol_export() || exports[leaf:ExportRow].origin_module != module ||
+        exports[leaf:ExportRow].identity != identity) return false;
+    const ref bytes = strings.bytes;
+    ref path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    if (!checked_module_key(index.visits, index.visits.length, strings.used, module, path)) return false;
+    val relative <- project_definition_first(bytes, project_first, project_past, path.first, path.past);
+    if (relative == no_node()) return false;
+    val first <- exports[leaf:ExportRow].name_first;
+    val past <- exports[leaf:ExportRow].name_past;
+    val size <- add_span(17:UInt64, relative, path.past, strings.used);
+    size <- add_span(size, first, past, strings.used);
+    if (first >= past || size == no_node()) return false;
+    ref atom = make SourceBytes(size, 0:UInt8);
+    atom[0:UInt64] <- if (procedure_effect) { 1:UInt8 } else { 0:UInt8 };
+    val written <- copy_identity_part(bytes, relative, path.past, atom, 1:UInt64);
+    written <- copy_identity_part(bytes, first, past, atom, written);
+    return retain_spelling(strings, atom, 0:UInt64, written, span)
+}
+
+func effect_bytes_before(bytes:const SourceBytes in S, first:UInt64, past:UInt64, other_first:UInt64,
+    other_past:UInt64) -> bool where {const owner S} {
+    val left <- past - first;
+    val right <- other_past - other_first;
+    val common <- if (left < right) { left } else { right };
+    for (offset in 0:UInt64 .. common) {
+        if (bytes[first + offset] != bytes[other_first + offset])
+            return bytes[first + offset] < bytes[other_first + offset]
+    };
+    return left < right
+}
+
+func effect_insertion_slot(bytes:const SourceBytes in S, atoms:const NativeLiteralRanges in T,
+    count:UInt64, first:UInt64, past:UInt64) -> UInt64 where {const owner S, const owner T} {
+    for (at in 0:UInt64 .. count) {
+        if (!effect_bytes_before(bytes, atoms[at].first, atoms[at].past, first, past)) return at
+    };
+    return count
+}
+
+proc retain_action_effects(strings:StringTable in G, rows:const ModuleInterfaces in I,
+    first:UInt64, past:UInt64, published:const ModulePublications in G, index:const ModuleIndex in G,
+    project_first:UInt64, project_past:UInt64, span:StringSpan in P) -> bool
+    where {owner G, const owner I, owner P} {
+    if (first > past || past > rows.size) return false;
+    ref atoms = make NativeLiteralRanges(past - first, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64 });
+    ref name = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    val count <- 0:UInt64;
+    val at <- 0:UInt64;
+    val slot <- 0:UInt64;
+    val size <- 9:UInt64;
+    for (term in first .. past) {
+        if (!retain_action_symbol(strings, rows, term, published, index, project_first, project_past, name)) return false;
+        at <- effect_insertion_slot(strings.bytes, atoms, count, name.first, name.past);
+        if (at == count || atoms[at].first != name.first || atoms[at].past != name.past) {
+            for (distance in 0:UInt64 .. count - at) {
+                slot <- count - distance;
+                atoms[slot].first <- atoms[slot - 1:UInt64].first;
+                (atoms[slot].past <- atoms[slot - 1:UInt64].past):void
+            };
+            atoms[at].first <- name.first;
+            atoms[at].past <- name.past;
+            count <- count + 1:UInt64;
+            size <- add_span(size, 0:UInt64, 8:UInt64, no_node());
+            (size <- add_span(size, name.first, name.past, strings.used)):void
+        }
+    };
+    if (size == no_node()) return false;
+    ref encoded = make SourceBytes(size, 0:UInt8);
+    encoded[0:UInt64] <- 1:UInt8;
+    val written <- copy_identity_word(encoded, 1:UInt64, count);
+    const ref bytes = strings.bytes;
+    for (atom in 0:UInt64 .. count) {
+        (written <- copy_identity_part(bytes, atoms[atom].first, atoms[atom].past, encoded, written)):void
+    };
+    return retain_spelling(strings, encoded, 0:UInt64, written, span)
+}
+
 proc retain_local_action_selection(strings:StringTable in G, source:const SourceBytes in S,
     rows:const ModuleInterfaces in I, used:UInt64, method:UInt64, module:UInt64,
     published:const ModulePublications in G, index:const ModuleIndex in G,
@@ -941,9 +1046,12 @@ proc retain_local_action_selection(strings:StringTable in G, source:const Source
         effect_first <- no_node(); effect_past <- no_node()
     };
     if (!read_local_action_selection(rows, used, method, module, selected)) return true;
-    val needs_print <- selected.effect_first < selected.effect_past;
-    if (needs_print && (selected.effect_first + 1:UInt64 != selected.effect_past ||
-        !is_action_print(rows, selected.effect_first))) return true;
+    val needs_print <- selected.effect_first + 1:UInt64 == selected.effect_past &&
+        is_action_print(rows, selected.effect_first);
+    val has_named_effects <- selected.effect_first < selected.effect_past && !needs_print;
+    ref effects = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    if (has_named_effects && !retain_action_effects(strings, rows, selected.effect_first, selected.effect_past,
+        published, index, project_first, project_past, effects)) return true;
     val receiver_row <- find_interface(rows, used, module, selected.receiver);
     if (receiver_row == (no_node()):InterfaceRow || !action_receiver_record(rows, receiver_row)) return true;
     val result_declaration <- selected.result;
@@ -992,6 +1100,10 @@ proc retain_local_action_selection(strings:StringTable in G, source:const Source
         bytes <- add_span(bytes, 0:UInt64, 8:UInt64, no_node());
         (bytes <- add_span(bytes, result_module_first, result_module_past, strings.used)):void
     };
+    if (has_named_effects) {
+        bytes <- add_span(bytes, 0:UInt64, 8:UInt64, no_node());
+        (bytes <- add_span(bytes, effects.first, effects.past, strings.used)):void
+    };
     val member <- 0:InterfaceRow;
     val type <- no_node();
     val brand <- 0:InterfaceRow;
@@ -1014,12 +1126,16 @@ proc retain_local_action_selection(strings:StringTable in G, source:const Source
     val written <- copy_span(strings.bytes, project_identity_first, project_identity_past, key, 0:UInt64);
     key[written] <- 1:UInt8; # Ordinary readonly authored niladic receiver.
     key[written + 1:UInt64] <- if (rows[method:InterfaceRow].callable_kind == CheckedFunction) { 1:UInt8 } else { 2:UInt8 };
-    key[written + 2:UInt64] <- result_mode + (if (needs_print) { 2:UInt8 } else { 0:UInt8 });
+    key[written + 2:UInt64] <- result_mode +
+        (if (needs_print) { 2:UInt8 } else { if (has_named_effects) { 8:UInt8 } else { 0:UInt8 } });
     written <- copy_identity_part(source, receiver_first, receiver_past, key, written + 3:UInt64);
     if (foreign) {
         written <- copy_identity_part(strings.bytes, result_module_first, result_module_past, key, written);
         (written <- copy_identity_part(strings.bytes, result_first, result_past, key, written)):void
     } else { (written <- copy_identity_part(source, result_first, result_past, key, written)):void };
+    if (has_named_effects) {
+        (written <- copy_identity_part(strings.bytes, effects.first, effects.past, key, written)):void
+    };
     # Compatibility keys bind the canonical field names to their checked
     # places. Geometry and scalar types alone cannot distinguish reordered fields.
     written <- copy_identity_word(key, written, rows[receiver_row].backed.size32);
@@ -1345,6 +1461,7 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
     interface_past:UInt64, visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     module:UInt64, key_first:UInt64, key_past:UInt64,
     count:UInt64, staged_count:UInt64, command_first:UInt64, literal_first:UInt64,
+    published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
     project_identity_first:UInt64, project_identity_past:UInt64,
     selection_keys:const NativeLiteralRanges in K, function_base:UInt64)
     -> bool where {const owner S, const owner F, const owner M, owner G, const owner K} {
@@ -1355,6 +1472,10 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
     val schema_literals <- 0:UInt64;
     val pending_project_name <- false;
     val selection <- no_node();
+    ref action = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- no_node();
+        past <- no_node(); function_only <- false
+    };
     for (i in 0:UInt64 .. count) {
         commands[command_first + i] <- staged[i];
         if (staged[i].opcode == concrete_type_word() &&
@@ -1366,16 +1487,26 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
         selection <- if (selection_keys.size != 0:UInt64) {
             stable_action_literal(selection_keys, staged[i], function_base)
         } else { no_node() };
-        schema_literals <- dbmr_literal_count(staged[i].opcode, staged[i].a);
+        schema_literals <- dbmr_literal_count(staged[i].opcode, staged[i].a, staged[i].d);
         if (selection != no_node()) {
             literals[literal_index].first <- selection_keys[selection].first;
             literals[literal_index].past <- selection_keys[selection].past;
             literal_index <- literal_index + 1:UInt64;
             (commands[command_first + i].d <- literal_index - literal_first + 2:UInt64):void
         } else { if (schema_literals != 0:UInt64) {
-            if (!publish_dbmr_literals(commands, command_first + i, interfaces, interface_past,
-                visits, visit_count, key_used, module, key_first, key_past, literals, literal_first, literal_index))
-                return false;
+            if (staged[i].opcode == dbmr_shape() && staged[i].a == 68:UInt64) {
+                if (!read_action_recipe(interfaces, staged[i].b, interface_past, action) ||
+                    !retain_action_effects(strings, interfaces, action.effects, action.past,
+                        published, index, project_first, project_past, span)) return false;
+                literals[literal_index].first <- span.first;
+                literals[literal_index].past <- span.past;
+                commands[command_first + i].b <- literal_index - literal_first + 1:UInt64;
+                (commands[command_first + i].d <- 0:UInt64):void
+            } else {
+                if (!publish_dbmr_literals(commands, command_first + i, interfaces, interface_past,
+                    visits, visit_count, key_used, module, key_first, key_past, literals, literal_first, literal_index))
+                    return false
+            };
             (literal_index <- literal_index + schema_literals):void
         } else { if (has_text_spelling(staged[i].opcode)) {
             if (!retain_spelling(strings, source, staged[i].b, staged[i].c, span)) return false;
@@ -4639,6 +4770,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         if (!publish_unit_material(table, source, staged_commands, exception_plans, commands, literals,
             interfaces, interface_past, mapping.visits, visit_count, graph_used, module, key_first, key_past,
             command_count, staged_count, command_first, literal_first,
+            publications, mapping, project_first, project_past,
             project_identity_first, project_identity_past, selection_keys, function_base)) { continue ScratchFailed };
         continue Complete
     };
@@ -5143,7 +5275,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         if (progress[0:UInt64].stable_dbmr && progress[0:UInt64].command_count != 0:UInt64 &&
             staged_commands[0:UInt64].opcode == dbmr_schema()) {
             val unresolved <- complete_dbmr_term_origins(staged_commands, progress[0:UInt64].command_count,
-                published, strings, index, packages.project_first, packages.project_past);
+                staged_interfaces, progress[0:UInt64].interface_count, published, strings, index, packages.project_first, packages.project_past);
             if (unresolved != no_node()) {
                 const val dbmr_first <- syntax_first(nodes, parsed_tree.used, unresolved);
                 const val dbmr_past <- syntax_past(nodes, parsed_tree.used, unresolved);
@@ -5640,10 +5772,10 @@ func relative_export_predecessor(edges:const RelativeExports in G, count:UInt64,
     return no_node()
 }
 
-func project_export_definition(published:const ModulePublications in G, strings:const StringTable in G,
+func project_export_leaf(published:const ModulePublications in G, strings:const StringTable in G,
     index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64, export_row:UInt64) -> UInt64
     where {const owner G} {
-    if (export_row >= published.export_used) return 0:UInt64;
+    if (export_row >= published.export_used) return no_node();
     const ref exports = published.exports;
     const ref edges = published.relative_exports;
     const ref bytes = strings.bytes;
@@ -5658,21 +5790,34 @@ func project_export_definition(published:const ModulePublications in G, strings:
         if (exports[row:ExportRow].origin_module != defining || exports[row:ExportRow].identity != identity ||
             !checked_module_key(index.visits, index.visits.length, strings.used, module, key) ||
             project_definition_first(bytes, project_first, project_past, key.first, key.past) == no_node())
-            return 0:UInt64;
-        if (module == defining) return defining;
+            return no_node();
+        if (module == defining) return row;
         predecessor <- relative_export_predecessor(edges, published.relative_export_used, row);
-        if (predecessor >= row) return 0:UInt64;
+        if (predecessor >= row) return no_node();
         (row <- predecessor):void
     };
-    return 0:UInt64
+    return no_node()
+}
+
+func project_export_definition(published:const ModulePublications in G, strings:const StringTable in G,
+    index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64, export_row:UInt64) -> UInt64
+    where {const owner G} {
+    val leaf <- project_export_leaf(published, strings, index, project_first, project_past, export_row);
+    return if (leaf == no_node()) { 0:UInt64 } else { (published.exports[leaf:ExportRow].origin_module) }
 }
 
 # Relative term evidence can be completed against the committed dependencies.
 # Keep the proved defining module for final naming of the qualified schema.
 func complete_dbmr_term_origins(commands:NativeCommands in C, used:UInt64,
+    rows:const ModuleInterfaces in I, local:UInt64,
     published:const ModulePublications in G, strings:const StringTable in G, index:const ModuleIndex in G,
-    project_first:UInt64, project_past:UInt64) -> UInt64 where {owner C, const owner G} {
+    project_first:UInt64, project_past:UInt64) -> UInt64 where {owner C, const owner I, const owner G} {
     val module <- 0:UInt64;
+    const val interface_first <- published.interface_used;
+    ref signature = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- no_node();
+        past <- no_node(); function_only <- false
+    };
     for (row in 0:UInt64 .. used) {
         if (commands[row].opcode == dbmr_definition() && commands[row].d != 0:UInt64) {
             module <- project_export_definition(published, strings, index, project_first, project_past,
@@ -5680,7 +5825,20 @@ func complete_dbmr_term_origins(commands:NativeCommands in C, used:UInt64,
             if (module == 0:UInt64 || module != commands[row].a) return commands[row].c - 1:UInt64;
             commands[row].c <- 0:UInt64;
             (commands[row].d <- module):void
-        }
+        } else { if (commands[row].opcode == dbmr_shape() && commands[row].a == 68:UInt64 &&
+            commands[row].d != 0:UInt64) {
+            if (commands[row].b < interface_first ||
+                !read_action_recipe(rows, commands[row].b - interface_first, local, signature))
+                return commands[row].d - 1:UInt64;
+            for (term in signature.effects .. signature.past) {
+                if (!is_action_print(rows, term) && !(case rows[term:InterfaceRow].payload of {
+                    RecipeActionSymbol { val defining_module <-, val relative_export <-, } ->
+                        project_export_definition(published, strings, index, project_first, project_past,
+                            relative_export) == defining_module && defining_module != 0:UInt64;
+                    _ -> false
+                })) return commands[row].d - 1:UInt64;
+            }
+        } }
     };
     return no_node()
 }
