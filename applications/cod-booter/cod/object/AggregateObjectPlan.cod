@@ -1576,12 +1576,14 @@ func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:
             if (inspect_assignment(nodes, revision, used, at, transfer) != PlaceTransfer) return false;
             (input <- transfer.input):void
         };
-        val functor_method <- links[at].nominal_action_entry;
+        val generic_entry <- facts[at].object_callee;
+        val functor_method <- if (generic_entry == no_node()) { (links[at].nominal_action_entry) } else { generic_entry };
         if (input >= at ||
             (facts[input].kind != stored_action_loan() && facts[input].kind != never_result() && functor_method == no_node()))
             return false;
         (plans[at] <- make WriteFunctorSelection {
-            input <- input; destination <- declaration; method <- functor_method; local <- links[at].nominal_action_local
+            input <- input; destination <- declaration; method <- functor_method;
+            local <- generic_entry == no_node() && links[at].nominal_action_local
         }):void;
         return true
     };

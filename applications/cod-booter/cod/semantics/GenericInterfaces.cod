@@ -2605,8 +2605,8 @@ func stage_receiver_method(source:const SourceBytes in S, nodes:const ExprNodes 
     if (!append_recipe(interfaces, writer, head, 0:UInt64, 0:UInt64, make RecipeReceiver { owner_role <- owner_role }) ||
         !append_type_recipe(nodes, names, selected, work, interfaces, writer, receiver.target_type)) return false;
     val body_first <- writer.next;
-    if (generic && !callable.function_form && field == no_node() &&
-        (signature.parameter_tail == no_node() || count != 0:UInt64) &&
+    if (generic && field == no_node() &&
+        ((!callable.function_form && signature.parameter_tail == no_node()) || count != 0:UInt64) &&
         !append_receiver_invocations(source, nodes, names, work, interfaces, writer, site, callable.body)) {
         if (writer.exhausted) return false;
         (writer.next <- body_first):void

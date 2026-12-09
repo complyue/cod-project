@@ -788,8 +788,9 @@ func receiver_short_circuit_rhs(rows:const ModuleInterfaces in I, first:UInt64, 
 export func check_receiver_invocations(rows:const ModuleInterfaces in I, published:UInt64,
     members:const ConcreteMembers in M, member:UInt64, signature:UInt64, result:UInt64, receiver_owner:UInt64,
     input:UInt64, first:UInt64, body_past:UInt64, effects_past:UInt64) -> bool where {const owner I, const owner M} {
-    if (signature > result || result + 1:UInt64 >= first || first >= body_past ||
+    if (signature == 0:UInt64 || signature > result || result + 1:UInt64 >= first || first >= body_past ||
         body_past > effects_past || effects_past > published) return false;
+    val function_body <- rows[(signature - 1:UInt64):InterfaceRow].callable_kind == CheckedFunction;
     const ref product = members.products[member];
     const ref arguments = members.arguments;
     const ref method = make BoundBodyAction {
@@ -842,11 +843,12 @@ export func check_receiver_invocations(rows:const ModuleInterfaces in I, publish
         if (member_field == no_node() || members.fields[member_field].target.type_kind != action_signature_type() ||
             !action_field_scope(rows, published, members.products[member], members.fields[member_field].target.identity, field)) return false;
         if (invoke_result) {
-            return input == no_node() && !unary && !reference && call == first && call + 1:UInt64 + fields == body_past &&
-                check_returned_action_invocation(rows, arguments, method, field, expected)
+            return !function_body && input == no_node() && !unary && !reference &&
+                call == first && call + 1:UInt64 + fields == body_past && check_returned_action_invocation(rows, arguments, method, field, expected)
         };
         case rows[field.term:InterfaceRow].payload of {
-            RecipeActionType { val length <- entries, val input_count <- inputs, val receiver_role <-, } -> {
+            RecipeActionType { val length <- entries, val input_count <- inputs, val receiver_role <-, val function_only <-, } -> {
+                if (function_body && !function_only) return false;
                 entries <- length;
                 count <- input_count;
                 (owner <- receiver_role):void
