@@ -154,11 +154,8 @@ export func action_receiver_field_type(rows:const ModuleInterfaces in I,
 
 export func action_receiver_record(rows:const ModuleInterfaces in I, row:InterfaceRow) -> bool
     where {const owner I} {
+    val storage <- rows[row].aggregate_storage;
     return rows[row].interface_kind == record_type() && !rows[row].declared_c &&
         rows[row].backed.size32 != 0:UInt64 && rows[row].backed.size64 != 0:UInt64 &&
-        (case rows[row].aggregate_storage of {
-            CoDBitsAggregate -> true;
-            CLayoutBitsRecord -> true;
-            _ -> false
-        })
+        (storage == (CoDBitsAggregate:AggregateStorage) || storage == (CLayoutBitsRecord:AggregateStorage))
 }

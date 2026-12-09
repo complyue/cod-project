@@ -1,6 +1,6 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ReferenceFormal, PointerFormal, ValueFormal, ExplicitValueFormal } };
 using "./../syntax/ParserStorage.cod" AstRow;
-using "./../graph/ModuleExports.cod" { SelectedExport, SelectedExports, record_export, generic_product_export, brand_export };
+using "./../graph/ModuleExports.cod" { SelectedExports, record_export, generic_product_export, brand_export };
 using "./../semantics/NameResolution.cod" {
     record_type, array_type, closed_product_binding, named_region_schema, brand_type, numeric_brand_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64,
     builtin_i32, builtin_i64, builtin_f32, builtin_f64, action_signature_type, callable_binding
@@ -14,7 +14,7 @@ using "./../semantics/GenericTypes.cod" {
 using "./../semantics/CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { PublishedRegionAcquisition, RegionPublication } };
 using "./../graph/StableActionSelections.cod" { RecordActionSelection, read_record_action_selection, is_action_u64, is_action_print,
     action_receiver_record, action_receiver_field_type, action_symbols_cover,
-    PreparedProjectionAction, PreparedProjectionActions, PreparedForwardingAction, PreparedForwardingActions,
+    PreparedProjectionActions, PreparedForwardingActions,
     PreparedDbmrActions, action_symbol_present };
 using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaces, InterfaceRow, find_interface, named_region_interface, enum_type, receiver_call_interface,
@@ -148,28 +148,30 @@ func enum_canonical_row(table:const ModuleInterfaces in I, first:UInt64, member:
     return no_node()
 }
 
-export func prepare_dbmr_forwarder(row:PreparedForwardingAction in R, interfaces:const ModuleInterfaces in I,
-    used:UInt64, method:InterfaceRow, entry:UInt64, actual:const SelectedExport in E) -> void
+export func prepare_dbmr_forwarder(forwarders:PreparedForwardingActions in R, at:UInt64,
+    interfaces:const ModuleInterfaces in I, used:UInt64, method:InterfaceRow, entry:UInt64,
+    selected:const SelectedExports in E, selection:UInt64) -> void
     where {owner R, const owner I, const owner E} {
     if (method:UInt64 >= used || used - method:UInt64 < 2:UInt64) return;
     if (interfaces[method].interface_kind != callable_binding() || interfaces[method].entry_count != 1:UInt64 ||
         interfaces[method].callable_kind != CheckedProcedure ||
         interfaces[method].result_kind != interface_bool_word() || interfaces[method].failure_identity != no_node() ||
         interfaces[method + 1:UInt64].value_kind != interface_u64_word()) return;
+    const ref actual = selected[selection:AstRow];
     if (!actual.source_relative || actual.origin_module != interfaces[method].defining_module) {
-        (row.unavailable <- true):void;
+        (forwarders[at].unavailable <- true):void;
         return
     };
     val family <- find_interface(interfaces, used, actual.origin_module, actual.identity);
     if (family == (no_node()):InterfaceRow ||
-        (row.entry != no_node() && row.family != family:UInt64)) {
-        (row.unavailable <- true):void;
+        (forwarders[at].entry != no_node() && forwarders[at].family != family:UInt64)) {
+        (forwarders[at].unavailable <- true):void;
         return
     };
-    row.method <- method:UInt64;
-    row.family <- family:UInt64;
-    row.selected_export <- (actual.selection_row):UInt64;
-    (row.entry <- entry):void
+    forwarders[at].method <- method:UInt64;
+    forwarders[at].family <- family:UInt64;
+    forwarders[at].selected_export <- (actual.selection_row):UInt64;
+    (forwarders[at].entry <- entry):void
 }
 
 proc add_array_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R, reachable:ReachableDbmrShapes in S,
@@ -244,9 +246,9 @@ func saved_projection_field(interfaces:const ModuleInterfaces in I, used:UInt64,
     return no_node()
 }
 
-export func prepare_dbmr_projection(row:PreparedProjectionAction in R, entry:UInt64,
+export func prepare_dbmr_projection(projections:PreparedProjectionActions in R, at:UInt64, entry:UInt64,
     interfaces:const ModuleInterfaces in I, used:UInt64, members:const ConcreteMembers in M,
-    selected:const SelectedExports in E, member:UInt64, method:UInt64, field:UInt64) -> void
+    selected:const SelectedExports in E, selection:UInt64, member:UInt64, method:UInt64, field:UInt64) -> void
     where {owner R, const owner I, const owner M, const owner E} {
     if (member >= members.product_count || method >= used || field >= members.field_count) return;
     const ref product = members.products[member];
@@ -269,7 +271,10 @@ export func prepare_dbmr_projection(row:PreparedProjectionAction in R, entry:UIn
         })) return;
     val family <- (find_interface(interfaces, used, product.module, product.declaration)):UInt64;
     if (family == no_node() || interfaces[family:InterfaceRow].interface_kind != generic_product_interface()) return;
-    val origin <- relative_dbmr_export(selected, product.module, product.declaration, generic_product_export());
+    const ref actual = selected[selection:AstRow];
+    if (!actual.source_relative || actual.kind != generic_product_export() ||
+        actual.origin_module != product.module || actual.identity != product.declaration) return;
+    val origin <- (actual.selection_row):UInt64;
     val result_origin <- relative_dbmr_export(selected, value.target.module, value.target.identity, brand_export());
     if (origin == no_node() || result_origin == no_node()) return;
     val field_header <- saved_projection_field(interfaces, used, family, value.declaration);
@@ -278,23 +283,23 @@ export func prepare_dbmr_projection(row:PreparedProjectionAction in R, entry:UIn
         (field_header <- saved_projection_field(interfaces, used, specialization, value.declaration)):void
     };
     if (field_header == no_node()) return;
-    row.member <- member;
-    row.family <- family;
-    row.method <- method;
-    row.field <- field_header;
-    row.receiver_export <- origin;
-    row.result_module <- value.target.module;
-    row.result <- value.target.identity;
-    row.result_export <- result_origin;
-    row.size32 <- product.backed.size32;
-    row.align32 <- product.backed.align32;
-    row.size64 <- product.backed.size64;
-    row.align64 <- product.backed.align64;
-    row.offset32 <- value.backed.offset32;
-    row.offset64 <- value.backed.offset64;
-    row.readonly <- value.readonly;
-    row.fixed <- value.fixed;
-    (row.entry <- entry):void
+    projections[at].member <- member;
+    projections[at].family <- family;
+    projections[at].method <- method;
+    projections[at].field <- field_header;
+    projections[at].receiver_export <- origin;
+    projections[at].result_module <- value.target.module;
+    projections[at].result <- value.target.identity;
+    projections[at].result_export <- result_origin;
+    projections[at].size32 <- product.backed.size32;
+    projections[at].align32 <- product.backed.align32;
+    projections[at].size64 <- product.backed.size64;
+    projections[at].align64 <- product.backed.align64;
+    projections[at].offset32 <- value.backed.offset32;
+    projections[at].offset64 <- value.backed.offset64;
+    projections[at].readonly <- value.readonly;
+    projections[at].fixed <- value.fixed;
+    (projections[at].entry <- entry):void
 }
 
 func add_action_receiver_shape(reachable:ReachableDbmrShapes in S,
@@ -314,8 +319,9 @@ func add_action_receiver_shape(reachable:ReachableDbmrShapes in S,
 }
 
 proc add_forwarding_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R,
-    forwarding:const PreparedForwardingAction in P, interfaces:const ModuleInterfaces in I, operation:UInt64)
+    forwarders:const PreparedForwardingActions in P, at:UInt64, interfaces:const ModuleInterfaces in I, operation:UInt64)
     -> bool where {owner C, owner R, const owner P, const owner I} {
+    const ref forwarding = forwarders[at];
     # The empty receiver's name comes from the canonical callable export.
     return add_recipe_command(rows, recipes, dbmr_shape(), 80:UInt64, forwarding.selected_export, 0:UInt64, 2:UInt64) &&
         add_recipe_command(rows, recipes, dbmr_geometry(), 1:UInt64, 1:UInt64, 1:UInt64, 1:UInt64) &&
@@ -353,8 +359,9 @@ proc add_forwarding_choices(ref var rows:NativeCommands in C, recipes:DbmrRecipe
 }
 
 proc add_projection_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R,
-    projection:const PreparedProjectionAction in P, interfaces:const ModuleInterfaces in I, target:UInt64,
+    projections:const PreparedProjectionActions in P, at:UInt64, interfaces:const ModuleInterfaces in I, target:UInt64,
     operation:UInt64) -> bool where {owner C, owner R, const owner P, const owner I} {
+    const ref projection = projections[at];
     val flags <- (if (projection.readonly) { 4:UInt64 } else { 0:UInt64 }) +
         (if (projection.fixed) { 8:UInt64 } else { 0:UInt64 });
     return add_recipe_command(rows, recipes, dbmr_shape(), 80:UInt64, projection.family, 1:UInt64, 1:UInt64) &&
@@ -673,11 +680,13 @@ proc prepare_dbmr_recipe(interfaces:const ModuleInterfaces in I, local_types:con
     actions:const PreparedDbmrActions in P,
     ref var rows:NativeCommands in C, recipes:DbmrRecipes in R, module:UInt64, schema:UInt64, root:UInt64, id:UInt64, operation:UInt64)
     -> bool where {const owner I, const owner L, const owner V, const owner M, const owner E, const owner P, owner C, owner R} {
+    const ref projections = actions.projections;
+    const ref forwarders = actions.forwarders;
     val interface_capacity <- (view.imported + view.local) * 2:UInt64 + 8:UInt64;
-    if (actions.projections.size >= no_node() - interface_capacity) return false;
-    val forwarding_first <- interface_capacity + actions.projections.size;
-    if (actions.forwarders.size >= no_node() - forwarding_first) return false;
-    val maximum <- forwarding_first + actions.forwarders.size;
+    if (projections.size >= no_node() - interface_capacity) return false;
+    val forwarding_first <- interface_capacity + projections.size;
+    if (forwarders.size >= no_node() - forwarding_first) return false;
+    val maximum <- forwarding_first + forwarders.size;
     ref shapes = make DbmrShapes(maximum, make DbmrShape {
         kind <- 0:UInt8; row <- no_node(); backed <- false; relative_export <- no_node(); projection_target <- no_node()
     });
@@ -738,10 +747,10 @@ proc prepare_dbmr_recipe(interfaces:const ModuleInterfaces in I, local_types:con
             if (!add_action_recipe(rows, recipes, reachable, interfaces, local_types, view, selected, actions,
                 row - view.imported, operation)) return false
         } else { if (kind == closed_product_binding()) {
-            if (!add_projection_recipe(rows, recipes, actions.projections[row], interfaces,
+            if (!add_projection_recipe(rows, recipes, projections, row, interfaces,
                 reachable.shapes[ordinal].projection_target, operation)) return false
         } else { if (kind == callable_binding()) {
-            if (!add_forwarding_recipe(rows, recipes, actions.forwarders[row], interfaces, operation)) return false
+            if (!add_forwarding_recipe(rows, recipes, forwarders, row, interfaces, operation)) return false
         } else { if (row == no_node()) {
             bytes <- graph_scalar_size(kind);
             if (bytes == 0:UInt64 ||

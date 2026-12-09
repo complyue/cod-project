@@ -24,7 +24,7 @@ using "./../semantics/OperandChecking.cod" {
     prepared_slice_product_argument, signed_integer_kind, scalar_i32, declared_scalar,
 };
 using "./../semantics/NameResolution.cod" { brand_type, selector_abstraction, slice_selector_type };
-using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
+using "./../graph/ModuleExports.cod" { invalid_slice_step_identity, record_export };
 using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
 using "./../semantics/GenericLayouts.cod" { stored_action_tag_offset, stored_action_size };
@@ -32,8 +32,8 @@ using "./DbmrObjectPlan.cod" {
     DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations,
     prepare_dbmr_projection, prepare_dbmr_forwarder
 };
-using "./../syntax/ParserStorage.cod" { ReceiverLocalSites, inspect_receiver_local };
-using "./../semantics/NameResolution.cod" ordinary_selection;
+using "./../syntax/ParserStorage.cod" { ReceiverLocalSites, inspect_receiver_local, TypeApplicationSites, inspect_type_application };
+using "./../semantics/NameResolution.cod" { action_local_binding, ordinary_selection, rebinds_local_selection };
 using "./../graph/StableActionSelections.cod" PreparedDbmrActions;
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish, concrete_type_word };
 using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
@@ -396,6 +396,11 @@ data ReferenceSite {
 }
 array ReferenceSites[UInt64]:ReferenceSite;
 
+# Each stored action initializer retains its own qualification.
+# Zero uses the entry tag, one uses a local ordinal, and higher values
+# name a relative export to qualify before object emission.
+array ActionTagRoutes[UInt64]:UInt64;
+
 data LoweringState {
     const ref lexical_spans:const LexicalSpanSites,
     const ref adapters:const ObjectNativeSites,
@@ -403,6 +408,7 @@ data LoweringState {
     const ref here_owners:const HereOwnerCaptures,
     const ref here_relays:const HereSlotRelays,
     const ref aggregates:const ObjectAggregateSites,
+    const ref action_tag_routes:const ActionTagRoutes,
     const ref dbmr_operations:const DbmrOperationPlans,
     const ref exceptions:const ObjectExceptionSites,
     const ref references:const ReferenceSites,
@@ -1261,9 +1267,9 @@ func register_repeated_action(links:const NameWork in L, code:NativeCommands in 
 }
 
 func snapshot_action_selection(code:NativeCommands in C, plan:NativePlan in P,
-    destination:UInt64, locator:UInt64, entry:UInt64) -> void where {owner C, owner P} {
+    destination:UInt64, locator:UInt64, entry:UInt64, qualified:bool) -> void where {owner C, owner P} {
     val tag <- new_slot(plan);
-    emit(code, plan, stored_action_tag(), tag, entry);
+    command(code, plan, stored_action_tag(), tag, entry, if (qualified) { 0:UInt64 } else { 1:UInt64 }, 0:UInt64);
     emit(code, plan, allocate_words(), destination, 2:UInt64);
     emit(code, plan, store_target(), destination, locator);
     emit(code, plan, store_target(), descriptor_word(code, plan, destination, 1:UInt64), tag)
@@ -1278,7 +1284,7 @@ func construct_named_receiver(facts:const OperandFacts in F, code:NativeCommands
     val size <- new_slot(plan);
     emit(code, plan, word_constant(), size, 1:UInt64);
     val locator <- reserve_regional_locator(code, plan, state, owner, size, 1:UInt64, location);
-    snapshot_action_selection(code, plan, slot(at), locator, plan.function_base + entry_site)
+    snapshot_action_selection(code, plan, slot(at), locator, plan.function_base + entry_site, true)
 }
 
 func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -1335,7 +1341,7 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             locator <- new_slot(plan);
             command(code, plan, region_locator(), locator, receiver_controller, slot(actual), 0:UInt64)
         };
-        snapshot_action_selection(code, plan, slot(argument), locator, entry);
+        snapshot_action_selection(code, plan, slot(argument), locator, entry, false);
         if (facts[argument].owner_chain != no_node()) {
             prepare_call_owner(nodes, facts, code, plan, state, argument)
         };
@@ -7378,6 +7384,7 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
     val width <- new_slot(plan);
     val action_locator <- no_node();
     val action_tag <- no_node();
+    val action_tag_route <- 0:UInt64;
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         if (item == no_node()) {
@@ -7479,8 +7486,9 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                         command(code, plan, region_locator(), action_locator, controller, slot(operand), 0:UInt64)
                     };
                     action_tag <- new_slot(plan);
-                    emit(code, plan, stored_action_tag(), action_tag,
-                        if (local_entry) { plan.function_base + entry } else { entry })
+                    action_tag_route <- if (item < state.action_tag_routes.size) { (state.action_tag_routes[item]) } else { 0:UInt64 };
+                    command(code, plan, stored_action_tag(), action_tag,
+                        if (local_entry) { plan.function_base + entry } else { entry }, action_tag_route, 0:UInt64)
                 };
                 store_action_field(code, plan, state, address, width, action_locator, action_tag);
                 (item <- next):void
@@ -9215,7 +9223,7 @@ func lower_functor_selection(nodes:const ExprNodes in N, names:const NameBinding
         if (plan.diagnostic != 0:UInt8) return;
         val locator <- new_slot(plan);
         command(code, plan, region_locator(), locator, controller, slot(input), 0:UInt64);
-        snapshot_action_selection(code, plan, slot(at), locator, entry)
+        snapshot_action_selection(code, plan, slot(at), locator, entry, false)
     };
     if (destination != at) {
         deliver_action_view(code, plan, slot(destination), slot(at))
@@ -9838,7 +9846,7 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 (prepared <- locator):void
             };
             if (entry == no_node()) { plan.diagnostic <- invalid_native_module(); return };
-            snapshot_action_selection(code, plan, slot(at), prepared, entry);
+            snapshot_action_selection(code, plan, slot(at), prepared, entry, false);
             (prepared <- slot(at)):void
         };
         if (state.fitted_result_destination != no_node() && names[at].scope == state.active_function) {
@@ -13817,6 +13825,59 @@ func object_has_c_entry(types:const ModuleInterfaces in I, used:UInt64) -> bool 
     return false
 }
 
+# Recover the resource that the checked constructor use actually selected.
+# A closed member key by itself does not determine this source binding.
+func constructor_binding(nodes:const ExprNodes in N, names:const NameBindings in B,
+    operand:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B} {
+    if (operand >= used) return no_node();
+    val input <- ungrouped(nodes, revision, used, operand);
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref construction = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node()
+    };
+    val marker <- no_node();
+    if (inspect_invocation(nodes, revision, used, input, call) == OrdinaryInvocation) {
+        (marker <- call.callee):void
+    } else {
+        val shape <- inspect_construction(nodes, revision, used, input, construction);
+        if (shape == PositionalConstruction || shape == BracedConstruction) { (marker <- construction.requested):void }
+    };
+    if (marker >= used) return no_node();
+    ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
+    if (inspect_type_application(nodes, revision, used, marker, application)) { (marker <- application.name):void };
+    return if (marker < used && names[marker].kind == ordinary_selection()) {
+        (names[marker].declaration)
+    } else { no_node() }
+}
+
+func nominal_action_constructor(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in W, operand:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner W} {
+    val origin <- ungrouped(nodes, revision, used, operand);
+    ref action = make ReceiverLocalSites {
+        binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false
+    };
+    if (origin < used && names[origin].kind == action_local_binding() &&
+        inspect_receiver_local(nodes, revision, used, names[origin].declaration, action)) {
+        if (rebinds_local_selection(links, names[origin].declaration)) return no_node();
+        (origin <- ungrouped(nodes, revision, used, action.initializer)):void
+    };
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false
+    };
+    val declaration <- no_node();
+    for (step in 0:UInt64 .. used) {
+        if (origin >= used) return no_node();
+        if (names[origin].kind != local_binding()) return origin;
+        declaration <- names[origin].declaration;
+        if (declaration >= origin || rebinds_local_selection(links, declaration) ||
+            !inspect_local_binding(nodes, revision, used, declaration, local)) return no_node();
+        (origin <- ungrouped(nodes, revision, used, local.initializer)):void
+    };
+    return no_node()
+}
+
 # Consume one successful checked revision. The caller may publish commands
 # to LLVM only when this operation succeeds.
 func lower_entry_procedure(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -13957,25 +14018,47 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     };
     const ref projections = dbmr_actions.projections;
     const ref forwarders = dbmr_actions.forwarders;
+    const ref action_tag_routes = make ActionTagRoutes(projections.size, 0:UInt64);
     if (projections.size != 0:UInt64 && aggregates.size != 0:UInt64) {
         val limit <- if (projections.size < aggregates.size) { projections.size } else { aggregates.size };
         ref receiver_local = make ReceiverLocalSites {
             binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false
         };
         val selection <- no_node();
+        val constructor <- no_node();
         for (at in 0:UInt64 .. limit) {
             case aggregates[at] of {
-                InitializeStoredAction { val operand <-, val receiver32 <-, val bytes <-, } |
-                    receiver32 != 0:UInt64 && bytes == 8:UInt64 ->
-                    prepare_dbmr_projection(projections[at], base + at, interfaces, published, members, selected,
-                        facts[operand].identity, links[at].generic_action_method, facts[at].action_field);
+                InitializeStoredAction { val operand <-, val receiver32 <-, val bytes <-,
+                    val entry <-, val local_entry <-, val materialized <-, } -> {
+                    if (receiver32 != 0:UInt64 && bytes == 8:UInt64) {
+                        selection <- constructor_binding(nodes, names, operand, tree.used, tree.revision);
+                        if (selection < selected.size) {
+                            prepare_dbmr_projection(projections, at, base + at, interfaces, published, members, selected,
+                                selection, facts[operand].identity,
+                                links[at].generic_action_method, facts[at].action_field)
+                        }
+                    } else {
+                        if (entry != no_node() && !local_entry && !materialized) {
+                            constructor <- nominal_action_constructor(nodes, names, links, operand, tree.used, tree.revision);
+                            selection <- constructor_binding(nodes, names, constructor, tree.used, tree.revision);
+                            (action_tag_routes[at] <- if (selection < selected.size &&
+                                selected[selection:AstRow].source_relative &&
+                                selected[selection:AstRow].kind == record_export() &&
+                                selected[selection:AstRow].origin_module == facts[constructor].identity_module &&
+                                selected[selection:AstRow].identity == facts[constructor].identity &&
+                                (selected[selection:AstRow].selection_row):UInt64 < no_node() - 2:UInt64) {
+                                (selected[selection:AstRow].selection_row):UInt64 + 2:UInt64
+                            } else { 1:UInt64 }):void
+                        }
+                    }
+                };
                 ForwardNamedReceiver { val entry_site <-, } | entry_site < forwarders.size -> {
                     if (inspect_receiver_local(nodes, tree.revision, tree.used, at, receiver_local) &&
                         receiver_local.initializer < at && names[receiver_local.initializer].kind == ordinary_selection()) {
                         selection <- names[receiver_local.initializer].declaration;
                         if (selection < selected.size) {
-                            prepare_dbmr_forwarder(forwarders[entry_site], interfaces, published,
-                                facts[at].forwarding_method, base + entry_site, selected[selection:AstRow])
+                            prepare_dbmr_forwarder(forwarders, entry_site, interfaces, published,
+                                facts[at].forwarding_method, base + entry_site, selected, selection)
                         }
                     } else {
                         (forwarders[entry_site].unavailable <- true):void
@@ -14143,6 +14226,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         here_owners = here_owners;
         here_relays = here_relays;
         aggregates = aggregates;
+        action_tag_routes = action_tag_routes;
         dbmr_operations = dbmr_operations;
         exceptions = exceptions;
         references = references;

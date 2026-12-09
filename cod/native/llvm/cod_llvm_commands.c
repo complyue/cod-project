@@ -22,6 +22,7 @@ typedef struct cod_llvm_function {
   LLVMValueRef value;
   size_t unit;
   uint64_t action_tag;
+  uint32_t action_ordinal;
   bool begun;
   bool here_entry;
 } cod_llvm_function;
@@ -2301,8 +2302,9 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       return true;
     }
     case COD_LLVM_ACTION_TAG: {
-      if (a >= slots || b >= state->function_count || c || d || !state->functions[b].action_tag) return false;
-      cod_llvm_write_word(state, a, cod_llvm_word(state, state->functions[b].action_tag));
+      if (a >= slots || b >= state->function_count || c > 1 || d || !state->functions[b].action_tag) return false;
+      const cod_llvm_function *selection = &state->functions[b];
+      cod_llvm_write_word(state, a, cod_llvm_word(state, c ? selection->action_ordinal : selection->action_tag));
       return true;
     }
     case COD_LLVM_INVOKE:
@@ -2643,8 +2645,10 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
           entry ? (cod_llvm_needs_host_main(limits) ? "cod.program" : "main") : name, signature);
       if (!entry || cod_llvm_needs_host_main(limits)) LLVMSetLinkage(function, LLVMInternalLinkage);
       if (entry) state->program = function;
+      const uint32_t action_ordinal = action_entry ? ++actions : 0;
       state->functions[command.a] = (cod_llvm_function){
-          .value = function, .unit = u, .here_entry = here_entry, .action_tag = action_entry ? ++actions : 0};
+          .value = function, .unit = u, .here_entry = here_entry,
+          .action_tag = action_ordinal, .action_ordinal = action_ordinal};
       ++state->functions_to_begin;
       entry_declared = entry_declared || entry;
     }
@@ -2662,8 +2666,8 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
     for (uint64_t ordinal = 0; ordinal < count; ++ordinal) entries[ordinal] = absent;
     for (size_t index = 0; index < state->function_count; ++index) {
       const cod_llvm_function *function = &state->functions[index];
-      if (function->action_tag && function->action_tag <= actions)
-        entries[function->action_tag] = function->value;
+      if (function->action_ordinal)
+        entries[function->action_ordinal] = function->value;
     }
     state->action_table_type = LLVMArrayType2(state->pointer, count);
     state->action_table = LLVMAddGlobal(session->module, state->action_table_type, "cod.action.entries");

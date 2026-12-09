@@ -486,6 +486,16 @@ The recipe precedes executable commands in its unit. Its literal indices resolve
 
 The writer's four operations share one recipe and two descriptors, as do both publish sites in the guarded retry. In the linked two-unit reader, the first reader's recipe serves the renamed root in a later unit, including an entry that reads only the second image. The lookalike nominal root has its own recipe and rejects the first image at both widths.
 
+#### Reopening saved archive actions
+
+Pass `--project-git-url URL --project-stable-branch BRANCH` to both builds. The options identify the selected project root. Compatible checkouts use the same pair. The booter takes the defining module name relative to that root and follows the selected import or re-export to its declaration. This profile requires a proved definition in the selected project. Ordinary RAM builds and the existing record-only image commands can omit both options. [Package identity](https://github.com/e-wrks/cod-lang/blob/v0.3.0/spec/Modules.md#git-package-identity-and-local-worktree-dependencies)
+
+The executable provides compatible entries for the stored selections it supports. The image stores the tag directly in an action field, alongside the receiver’s offset in its owner. At both graph widths the field occupies 16 bytes, with the offset at byte zero and the `UInt64` tag at byte eight. The field’s typed call contract is part of the image schema. The tag encodes the checked callable selection and its compatible receiver layout in a versioned format. The field key includes each field’s defining name and place. The booter rejects numeric tags with conflicting meanings in the executable’s prepared vocabulary. A reader checks the image width, layout and required selections before returning the readonly region. Invocation uses the reader’s current symbolic bindings. [Same-branch direct tags](https://github.com/e-wrks/cod-lang/blob/v0.3.0/spec/Regions.md#same-branch-direct-tags-in-the-booter)
+
+The supported shipment choices are the niladic scalar-field function that returns an issued report number, the niladic fresh-filing receiver, and a named procedural forwarding receiver with a by-value `UInt64` input and a `bool` result. The latter has a one-byte empty receiver and records its input type in the image contract. Readers can prepare a different set of unused selections. When opening an issued report the reader gets 171080 with no filing. A fresh selection records one filing using the reader’s report base. A supervisor action receives the team at invocation and reads the current duty setting.
+
+A receiver selected through an unproved staged binding can still be used in RAM. Its presence in the graph being published causes `TypeAssertionFailedError` before an image is exposed. A project-qualified import of the same source elsewhere in the command does not qualify that selection. The profile covers the supported single project root and compatible same-branch readers. [Production migration and image-local interpretation](https://github.com/e-wrks/cod-lang/blob/v0.3.0/spec/Regions.md#migrating-a-dbmr-between-stable-branches)
+
 ### Parsing the graph budget declaration
 
 The object driver uses a readonly local for the graph budget passed to `make region`.

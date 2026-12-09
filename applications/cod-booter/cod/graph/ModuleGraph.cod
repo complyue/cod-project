@@ -1185,11 +1185,12 @@ proc prepare_local_action_selections(strings:StringTable in G, source:const Sour
     return true
 }
 
-proc retain_projection_action(strings:StringTable in G, projection:const PreparedProjectionAction in P,
+proc retain_projection_action(strings:StringTable in G, projections:const PreparedProjectionActions in P, at:UInt64,
     published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
     project_identity_first:UInt64, project_identity_past:UInt64, span:StringSpan in T) -> bool
     where {owner G, const owner P, owner T} {
     const ref rows = published.interfaces;
+    const ref projection = projections[at];
     const val family <- projection.family:InterfaceRow;
     const val field <- projection.field:InterfaceRow;
     const val result <- find_interface(rows, published.interface_used, projection.result_module, projection.result);
@@ -1248,7 +1249,7 @@ proc retain_projection_actions(strings:StringTable in G, projections:const Prepa
     ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     for (at in 0:UInt64 .. projections.size) {
         if (projections[at].entry != no_node()) {
-            if (!retain_projection_action(strings, projections[at], published, index, project_first, project_past,
+            if (!retain_projection_action(strings, projections, at, published, index, project_first, project_past,
                 project_identity_first, project_identity_past, span)) return false;
             selection_keys[at].first <- span.first;
             (selection_keys[at].past <- span.past):void
@@ -1257,12 +1258,13 @@ proc retain_projection_actions(strings:StringTable in G, projections:const Prepa
     return true
 }
 
-proc retain_forwarding_action(strings:StringTable in G, forwarding:const PreparedForwardingAction in F,
+proc retain_forwarding_action(strings:StringTable in G, forwarders:const PreparedForwardingActions in F, at:UInt64,
     published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
     identity_first:UInt64, identity_past:UInt64, span:StringSpan in S) -> bool
     where {owner G, const owner F, owner S} {
     span.first <- 0:UInt64;
     span.past <- 0:UInt64;
+    const ref forwarding = forwarders[at];
     val definition <- project_export_leaf(published, strings, index, project_first, project_past, forwarding.selected_export);
     if (definition == no_node()) return true;
     const ref exports = published.exports;
@@ -1300,7 +1302,7 @@ proc retain_forwarding_actions(strings:StringTable in G, forwarders:const Prepar
     ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     for (at in 0:UInt64 .. forwarders.size) {
         if (forwarders[at].entry != no_node() && !forwarders[at].unavailable) {
-            if (!retain_forwarding_action(strings, forwarders[at], published, index, project_first, project_past,
+            if (!retain_forwarding_action(strings, forwarders, at, published, index, project_first, project_past,
                 identity_first, identity_past, span)) return false;
             selection_keys[at].first <- span.first;
             (selection_keys[at].past <- span.past):void
@@ -1609,6 +1611,10 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
         commands[command_first + i] <- staged[i];
         if (staged[i].opcode == concrete_type_word() &&
             !publish_concrete_type_word(commands, command_first + i, interfaces, interface_past, module)) return false;
+        if (staged[i].opcode == stored_action_tag() && staged[i].c > 1:UInt64) {
+            commands[command_first + i].c <- if (project_export_definition(published, strings, index,
+                project_first, project_past, staged[i].c - 2:UInt64) != 0:UInt64) { 0:UInt64 } else { 1:UInt64 };
+        };
         if (staged[i].opcode == dbmr_schema()) {
             pending_project_name <- project_identity_first < project_identity_past && local_dbmr_recipe(staged, i, module);
             (commands[command_first + i].d <- if (pending_project_name) { 2:UInt64 } else { 0:UInt64 }):void
