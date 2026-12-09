@@ -2975,10 +2975,10 @@ export func prepare_fixed_construction_site(nodes:const ExprNodes in N, names:co
     val selected_record <- kind == ordinary_selection() &&
         names[names[construction.requested].declaration].imported_kind == record_export();
     val record <- kind == record_type() || selected_record;
-    if (!source_call_scalar(kind) && !(record && reuser != no_node())) return;
+    if (!source_call_scalar(kind) && !record) return;
     val placement <- construction.placement;
     if (reuser == no_node() && (placement == no_node() ||
-        (names[placement].kind != owned_region_binding() && names[placement].kind != owner_binding()))) return;
+        (names[placement].kind != owned_region_binding() && (record || names[placement].kind != owner_binding())))) return;
     val owner_site <- if (placement == no_node()) { no_node() } else { (names[placement].declaration) };
     if (reuser == no_node() && owner_site == names[at].scope) return;
     (views[at] <- make PreparedFixedConstruction {

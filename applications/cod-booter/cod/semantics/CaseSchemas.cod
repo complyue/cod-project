@@ -5625,6 +5625,7 @@ func prepare_stored_record_rebind_input(source:const SourceBytes in S, nodes:con
     };
     if (inspect_construction(nodes, revision, used, input, syntax) != BracedConstruction ||
         syntax.placement == no_node() || syntax.queried_operand != no_node()) return true;
+    if (case facts[input] of { ReferenceRecordConstruction -> true; _ -> false }) return true;
     ref target = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val placement <- case facts[destination] of {
         StoredProductReference { val schema <- target, val owner_site <-, val nullable <-, } | nullable -> {

@@ -8950,15 +8950,26 @@ func invoke_nominal_action(nodes:const ExprNodes in N, names:const NameBindings 
     at:UInt64, receiver:UInt64, argument:UInt64, method:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
+    val input <- no_node();
+    val owner_view <- no_node();
     if (argument != no_node()) {
-        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, argument);
+        val actual <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, argument);
+        if (facts[argument].reception == borrowed_ref()) {
+            prepare_argument(nodes, names, links, interfaces, facts, sites, code, plan, state, argument, actual);
+            input <- slot(argument);
+            (owner_view <- facts[argument].owner_chain):void
+        } else {
+            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
+            (input <- slot(actual)):void
+        };
         if (!state.live || plan.diagnostic != 0:UInt8) return
     };
     val controller <- extent_region_controller(facts, code, plan, state, facts[receiver].owner);
     if (plan.diagnostic != 0:UInt8) return;
     emit(code, plan, pass_argument(), slot(receiver), 0:UInt64);
     emit(code, plan, pass_argument(), controller, 0:UInt64);
-    if (argument != no_node()) { emit(code, plan, pass_argument(), slot(argument), 0:UInt64) };
+    if (input != no_node()) { emit(code, plan, pass_argument(), input, 0:UInt64) };
+    if (owner_view != no_node()) { emit(code, plan, pass_argument(), slot(owner_view), 0:UInt64) };
     command(code, plan, invoke_function(), method, slot(at), call_category(), call_site());
     propagate_invocation_failure(code, plan, state, slot(at), no_node())
 }
@@ -10740,9 +10751,9 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 invoke_action_view(nodes, names, links, interfaces, facts, sites, code, plan, state, at, input);
                 return
             };
-            InvokeNominalAction { val receiver <-, val argument <-, val method <-, } -> {
+            InvokeNominalAction { val receiver <-, val argument <-, val method <-, val local <-, } -> {
                 invoke_nominal_action(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, receiver, argument, method);
+                    at, receiver, argument, if (local) { plan.function_base + method } else { method });
                 return
             };
             ConstructMemberFromArgument { val operand <-, val offset <-, val offset32 <-, val offset64 <-,
