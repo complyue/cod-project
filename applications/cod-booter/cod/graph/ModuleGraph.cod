@@ -179,6 +179,7 @@ using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanP
     ScalarSymbolRead, ScalarSymbolInstallation };
 using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelection }, IntegerContext { NoIntegerContext }, unsupported_generic_type };
 using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
+using "./../semantics/NameResolution.cod" action_signature_type;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, GenericFormalPlacement, ConstructGenericManagedArray, ConstructGenericManagedProduct,
@@ -3230,11 +3231,13 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val vector_claim <- managed_vector_claim(views, result.frontend.tree.root);
     val has_member_requests <- result.has_closed_application || imported_fields_site != no_node() || vector_claim != no_node();
     val member_capacity <- 0:UInt64;
+    val action_signatures <- false;
     if (has_member_requests) {
         if (interface_allowance > no_node() - interface_count) return ScratchFailed;
         (member_capacity <- interface_allowance + interface_count):void
     } else {
         for (site in 0:UInt64 .. used) {
+            action_signatures <- action_signatures || names[site].kind == action_signature_type();
             if (member_capacity == 0:UInt64 &&
                 (names[site].kind == generic_method_binding() || selected[site:AstRow].kind == generic_callable_export())) {
                 (member_capacity <- used):void
@@ -3264,7 +3267,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
         parent <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
     });
-    ref member_arguments = make TypeKeys(member_capacity, make TypeKey {
+    # Closed action ceilings need canonical term storage even in a visit
+    # that constructs no generic product or array.
+    val argument_capacity <- if (member_capacity == 0:UInt64 && action_signatures) { used } else { member_capacity };
+    ref member_arguments = make TypeKeys(argument_capacity, make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     });
     ref member_fields = make MemberFields(member_capacity, make MemberField {
@@ -4483,7 +4489,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             first_receiver_method <- no_node(); first_product_factory <- no_node(); factory_product <- no_node();
             product_public <- false; field_action_construction <- false; receiver_specialization <- no_node();
             receiver_parameter <- no_node(); receiver_failure <- no_node();
-            nominal_action_local <- false; nominal_action_header <- (no_node()):InterfaceRow;
+            nominal_action_local <- false; nominal_action_procedure <- false; nominal_action_header <- (no_node()):InterfaceRow;
             nominal_action_entry <- no_node(); generic_action_method <- no_node(); action_incoming <- no_node();
             nominal_action_input <- no_node(); nominal_action_failure <- no_node();
             value_place_target <- no_node(); selects_value_place <- false; has_return_operand <- false;

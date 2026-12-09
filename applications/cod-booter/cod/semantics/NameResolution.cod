@@ -316,6 +316,7 @@ export data NameWorkSlot {
     receiver_parameter:UInt64,
     receiver_failure:UInt64,
     nominal_action_local:bool,
+    nominal_action_procedure:bool,
     nominal_action_header:InterfaceRow,
     nominal_action_entry:UInt64,
     generic_action_method:UInt64,
@@ -6842,7 +6843,10 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
         } else {
             if (shape == ValueResultClause && syntax_is_action_type(nodes, state.syntax_used, signature.annotation)) {
                 resolve_action_type(source, nodes, bindings, work, state, signature.annotation, state.used);
-                if (state.diagnostic != 0:UInt8) return
+                if (state.diagnostic != 0:UInt8) return;
+                if (bindings[state.scope_node].kind == callable_binding() && !bindings[state.scope_node].template_body) {
+                    (bindings[signature.annotation].scope <- state.scope_node):void
+                }
             } else { if (shape == ValueResultClause && inspect_function_value_type(nodes, state.syntax_revision,
                 state.syntax_used, signature.annotation, function_type)) {
                 resolve_procedure_type_name(source, nodes, bindings, work, state, function_type.result_type, output);
@@ -6929,15 +6933,21 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
         if (generic_field) {
             resolve_action_field_type(source, nodes, bindings, work, state, binding.annotation, owner_past)
         } else {
-            val method <- state.generic_method;
+            val method <- state.scope_node;
             if (names != (OrdinaryParameters:FormalNameRole) || method == no_node() ||
-                !bindings[method].template_body ||
-                (bindings[method].kind != callable_binding() && bindings[method].kind != generic_method_binding())) {
+                (bindings[method].kind != callable_binding() &&
+                 !(bindings[method].kind == generic_method_binding() && bindings[method].template_body))) {
                 reject_name(state, binding.annotation, 186:UInt8);
                 return
             };
             resolve_action_type(source, nodes, bindings, work, state, binding.annotation, owner_past);
-            if (state.diagnostic == 0:UInt8) { (bindings[method].kind <- generic_method_binding()):void }
+            if (state.diagnostic == 0:UInt8) {
+                if (bindings[method].template_body) {
+                    (bindings[method].kind <- generic_method_binding()):void
+                } else {
+                    (bindings[binding.annotation].scope <- method):void
+                }
+            }
         }
     } else {
         resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, ValueLocal, false)
