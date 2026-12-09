@@ -9,7 +9,7 @@ using "./../graph/ModuleExportStorage.cod" {
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
 export enum TypeCategory:UInt8 {
     UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType,
-    CheckedExceptionSet, IncomingSymbolSet, ActionEffectMember,
+    CheckedExceptionSet, IncomingSymbolSet, ActionEffectMember, ClosedActionType,
 }
 export data TypeKey { category:TypeCategory, type_kind:UInt8, mode:UInt8, module:UInt64, identity:UInt64, }
 export array TypeKeys[UInt64]:TypeKey;
@@ -153,6 +153,7 @@ export data ConcreteMembers {
     abstract_count:UInt64,
     argument_count:UInt64,
     effect_sets:UInt64,
+    closed_actions:UInt64,
     product_count:UInt64,
     field_count:UInt64,
     initializer_count:UInt64,
@@ -276,6 +277,36 @@ export func retain_action_effect_set(members:ConcreteMembers in M, rows:const Mo
     };
     members.argument_count <- entry + 1:UInt64 + count;
     members.effect_sets <- entry;
+    return entry
+}
+
+func find_closed_action(members:const ConcreteMembers in M, result:const TypeKey in T,
+    throwing:UInt64, incoming:UInt64) -> UInt64 where {const owner M, const owner T} {
+    val entry <- members.closed_actions;
+    for (unused in 0:UInt64 .. members.argument_count) {
+        if (entry == no_node()) return no_node();
+        if (same_type(members.arguments[entry + 1:UInt64], result) &&
+            members.arguments[entry + 2:UInt64].identity == throwing &&
+            members.arguments[entry + 3:UInt64].identity == incoming) return entry;
+        (entry <- members.arguments[entry].module):void
+    };
+    return no_node()
+}
+
+# A closed niladic action term carries its result and both independent
+# effect sets. Its receiver and any stored selection belong to the use.
+export func retain_closed_action(members:ConcreteMembers in M, result:const TypeKey in T,
+    throwing:UInt64, incoming:UInt64) -> UInt64 where {owner M, const owner T} {
+    val previous <- find_closed_action(members, result, throwing, incoming);
+    if (previous != no_node()) return previous;
+    val entry <- members.argument_count;
+    if (entry > members.arguments.size || members.arguments.size - entry < 4:UInt64) return no_node();
+    store_type_key(members.arguments[entry], (ClosedActionType:TypeCategory), 0:UInt8, 0:UInt8, members.closed_actions, 3:UInt64);
+    store_type_key(members.arguments[entry + 1:UInt64], result.category, result.type_kind, result.mode, result.module, result.identity);
+    store_type_key(members.arguments[entry + 2:UInt64], (CheckedExceptionSet:TypeCategory), 0:UInt8, 0:UInt8, 0:UInt64, throwing);
+    store_type_key(members.arguments[entry + 3:UInt64], (IncomingSymbolSet:TypeCategory), 0:UInt8, 0:UInt8, 0:UInt64, incoming);
+    members.argument_count <- entry + 4:UInt64;
+    members.closed_actions <- entry;
     return entry
 }
 
@@ -861,6 +892,20 @@ export func append_specialization_term(members:const ConcreteMembers in M, actua
         if (!append_specialization_word(keys, next, set_term)) return false;
         for (member in entry + 1:UInt64 .. entry + 1:UInt64 + count) {
             if (!append_specialization_word(keys, next, members.arguments[member])) return false
+        };
+        return true
+    };
+    if (actual.category == (ClosedActionType:TypeCategory)) {
+        val action <- actual.identity;
+        if (action >= members.argument_count || members.argument_count - action < 4:UInt64 ||
+            members.arguments[action].category != (ClosedActionType:TypeCategory)) return false;
+        const ref action_head = make TypeKey {
+            category <- (ClosedActionType:TypeCategory); type_kind <- 0:UInt8; mode <- actual.mode; module <- 0:UInt64; identity <- 3:UInt64
+        };
+        if (!append_specialization_word(keys, next, action_head)) return false;
+        for (term in action + 1:UInt64 .. action + 4:UInt64) {
+            if (!append_specialization_term(members, members.arguments[term], keys, next, depth + 1:UInt64))
+                return false
         };
         return true
     };

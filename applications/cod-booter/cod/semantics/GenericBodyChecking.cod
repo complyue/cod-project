@@ -15,7 +15,7 @@ using "./../syntax/ParserStorage.cod" { no_node, ArithmeticOperation, Comparison
 using "./GenericTypes.cod" {
     Products, Product, ArrayMembers, TypeKeys, TypeKey, MemberFields, MemberField, TypeCategory, store_type_key,
     GenericMethodEntry, canonical_element_mode, same_underlying_type,
-    TypeCategory { UnknownType, ScalarType, BitsNominal, NonBitsNominal, ConcreteProductType, ConcreteArrayType, CheckedExceptionSet, IncomingSymbolSet, ActionEffectMember },
+    TypeCategory { UnknownType, ScalarType, BitsNominal, NonBitsNominal, ConcreteProductType, ConcreteArrayType, CheckedExceptionSet, IncomingSymbolSet, ActionEffectMember, ClosedActionType },
     matches_member_application, matches_counted_type_parameter, find_member_field, type_argument_ordinal, array_recipe_past, array_recipe_body, same_type,
 };
 using "./../graph/ModuleExportStorage.cod" {
@@ -135,7 +135,7 @@ export data GenericBodyOperation =
     CaptureGenericReceiverAction {
         output:UInt64, offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64,
     } |
-    InvokeGenericReceiverAction { action_slot:UInt64, argument:UInt64, output:UInt64, borrowed_argument:bool, } |
+    InvokeGenericReceiverAction { action_slot:UInt64, argument:UInt64, output:UInt64, borrowed_argument:bool, action_result:bool, } |
     ProjectGenericActionResult {
         output:UInt64, offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64, bytes:UInt64,
     } |
@@ -171,6 +171,7 @@ export data GenericBodyOperation =
     ReturnGenericFit { input:UInt64, } |
     ReturnGenericPointer { input:GenericPlace, word_loan:bool, } |
     ReturnGenericScalar { input:GenericPlace, } |
+    ReturnGenericAction { input:UInt64, } |
     ReturnGenericWord { input:GenericWord, } |
     ReturnGenericExtentBytes { input:UInt64, } |
     ReturnGenericLayout { type:TypeKey, owner_formal:UInt64, alignment:bool, } |
@@ -4396,6 +4397,7 @@ export data GenericBodyPlan {
     fitted_result:bool,
     has_here:bool,
     action_entry:bool,
+    action_result:bool,
 }
 
 func record_receiver_capture(operations:GenericBodyOperations in O, at:UInt64, output:UInt64,
@@ -4411,21 +4413,25 @@ func record_receiver_capture(operations:GenericBodyOperations in O, at:UInt64, o
 }
 
 func record_receiver_invocation(operations:GenericBodyOperations in O, at:UInt64, action_slot:UInt64,
-    argument:UInt64, output:UInt64, borrowed_argument:bool) -> bool where {owner O} {
+    argument:UInt64, output:UInt64, borrowed_argument:bool, action_result:bool) -> bool where {owner O} {
     if (at >= operations.size) return false;
     (operations[at] <- make InvokeGenericReceiverAction {
-        action_slot <- action_slot; argument <- argument; output <- output; borrowed_argument <- borrowed_argument
+        action_slot <- action_slot; argument <- argument; output <- output; borrowed_argument <- borrowed_argument; action_result <- action_result
     }):void;
     return true
 }
 
 func finish_action_receiver_plan(plan:GenericBodyPlan in P, operations:GenericBodyOperations in O,
-    start:UInt64, end:UInt64, result:UInt64) -> bool where {owner P, owner O} {
+    start:UInt64, end:UInt64, result:UInt64, action_result:bool) -> bool where {owner P, owner O} {
     val next <- start;
     if (plan.emit_operations) {
         if (end >= operations.size) return false;
-        operations[end] <- make ReturnGenericWord {
-            input <- make GenericWord { input <- result; extent_part <- NoExtentPart; literal <- no_node() }
+        if (action_result) {
+            (operations[end] <- make ReturnGenericAction { input <- result }):void
+        } else {
+            (operations[end] <- make ReturnGenericWord {
+                input <- make GenericWord { input <- result; extent_part <- NoExtentPart; literal <- no_node() }
+            }):void
         };
         (next <- end + 1:UInt64):void
     };
@@ -4441,7 +4447,8 @@ func finish_action_receiver_plan(plan:GenericBodyPlan in P, operations:GenericBo
     plan.storage_role <- no_node();
     plan.fitted_result <- false;
     plan.has_here <- false;
-    (plan.action_entry <- true):void;
+    plan.action_entry <- true;
+    (plan.action_result <- action_result):void;
     return true
 }
 
@@ -4469,7 +4476,7 @@ func plan_action_projection(rows:const ModuleInterfaces in I, header:UInt64,
             extent32 <- product.backed.size32; extent64 <- product.backed.size64; bytes <- bytes
         }
     };
-    return finish_action_receiver_plan(plan, operations, start, start + 1:UInt64, 2:UInt64)
+    return finish_action_receiver_plan(plan, operations, start, start + 1:UInt64, 2:UInt64, false)
 }
 
 array ReceiverActionInputs[UInt64]:bool;
@@ -4500,6 +4507,10 @@ export func plan_checked_receiver_body(rows:const ModuleInterfaces in I, publish
     val term <- no_node();
     val mode <- ValueFormal;
     val borrowed <- false;
+    val action_result <- false;
+    ref returned = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
     for (step in first .. past) {
         if (call < past) {
             case rows[call:InterfaceRow].payload of {
@@ -4529,6 +4540,11 @@ export func plan_checked_receiver_body(rows:const ModuleInterfaces in I, publish
                 if (mode != ValueFormal && mode != ExplicitValueFormal && mode != ReferenceFormal) return false;
                 if (unary && index == 0:UInt64) { (borrowed <- mode == ReferenceFormal):void }
             };
+            if (!close_action_atom(rows, members.arguments, scope, scope.term + 2:UInt64 * slots, returned)) return false;
+            if (returned.category == ClosedActionType) {
+                if (call != first) return false;
+                (action_result <- true):void
+            };
             if (plan.emit_operations) {
                 if (!record_receiver_capture(operations, next, slot, product, members.fields[field])) return false;
                 (inputs[slot - 2:UInt64] <- borrowed):void
@@ -4544,12 +4560,12 @@ export func plan_checked_receiver_body(rows:const ModuleInterfaces in I, publish
     if (plan.emit_operations) {
         for (step in 2:UInt64 .. result) {
             slot <- slot - 1:UInt64;
-            if (!record_receiver_invocation(operations, next, slot, input, result, inputs[slot - 2:UInt64])) return false;
+            if (!record_receiver_invocation(operations, next, slot, input, result, inputs[slot - 2:UInt64], slot == 2:UInt64 && action_result)) return false;
             input <- result;
             (next <- next + 1:UInt64):void
         }
     };
-    return finish_action_receiver_plan(plan, operations, start, next, result)
+    return finish_action_receiver_plan(plan, operations, start, next, result, action_result)
 }
 
 export data GenericObjectBody {
@@ -4717,7 +4733,8 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
     };
     plan.fitted_result <- result.raw_target == (FittedArray:RawBodyTarget) || result.raw_target == (FittedFixed:RawBodyTarget);
     plan.has_here <- cursor.here_formal != no_node();
-    (plan.action_entry <- false):void;
+    plan.action_entry <- false;
+    (plan.action_result <- false):void;
     plan.placements <- placements;
     plan.fields_past <- fields_past;
     plan.storage_role <- storage_role;
