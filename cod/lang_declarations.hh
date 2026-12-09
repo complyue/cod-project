@@ -77,13 +77,14 @@ class ModuleBinder {
           host_selections.contains(name) || workspace_limit_selections.contains(name);
     }
     struct Resource {
-      enum class Kind { symbol, callable, type, native_operation } kind;
+      enum class Kind { symbol, callable, type, native_operation, intrinsic_operation } kind;
       size_t symbol = 0;
       std::optional<size_t> family;
       Type type;
       std::optional<size_t> native_operation = {};
       SumInitializers sum_initializers = {};
       std::set<size_t> generic_sum_initializers = {};
+      std::optional<cod_lang_export_kind> intrinsic_operation = {};
       bool operator==(const Resource &) const = default;
     };
     struct SelectedMember {
@@ -830,6 +831,10 @@ class ModuleBinder {
     } else if (resource.kind == Resource::Kind::type) {
       const auto [alias, inserted] = module_names().types.emplace(local, resource.type);
       if (!inserted && alias->second != resource.type) fail(form.at, "conflicting type alias '" + local + "'");
+    } else if (resource.kind == Resource::Kind::intrinsic_operation) {
+      const auto [binding, inserted] = module_names().intrinsic_operations.emplace(local, *resource.intrinsic_operation);
+      if (!inserted && binding->second != *resource.intrinsic_operation)
+        fail(form.at, "conflicting intrinsic selection '" + local + "'");
     } else {
       if (importing) resource.family = import_family(*resource.family, form.at);
       const auto [alias, inserted] = module_names().callables.emplace(local, *resource.family);
@@ -867,6 +872,11 @@ class ModuleBinder {
       }
     } else if (const auto native = names.native_operations.find(name); native != names.native_operations.end()) {
       resource.kind = Resource::Kind::native_operation; resource.native_operation = native->second;
+    } else if (const auto builtin = names.intrinsic_operations.find(name);
+               builtin != names.intrinsic_operations.end() &&
+               (builtin->second == COD_LANG_COMPOSE_EXPORT || builtin->second == COD_LANG_MAP_ACTION_EXPORT)) {
+      resource.kind = Resource::Kind::intrinsic_operation;
+      resource.intrinsic_operation = builtin->second;
     } else return {};
     return resource;
   }
@@ -1883,6 +1893,17 @@ class ModuleBinder {
           fail(form->at, "intrinsic module has no default exports; select names explicitly");
         implementation_gap(form->at, "complete selection of an intrinsic catalog module");
       }
+      if (form->path == COD_LANG_CALLABLE_MODULE) {
+        if (form->using_symbol || form->selected_members)
+          fail(form->at, "invalid selection of a callable operation");
+        ModuleNames::Resource resource{};
+        resource.kind = ModuleNames::Resource::Kind::intrinsic_operation;
+        if (form->name == COD_LANG_COMPOSE_NAME) resource.intrinsic_operation = COD_LANG_COMPOSE_EXPORT;
+        if (form->name == COD_LANG_MAP_ACTION_NAME) resource.intrinsic_operation = COD_LANG_MAP_ACTION_EXPORT;
+        if (!resource.intrinsic_operation) fail(form->at, "unknown callable operation '" + form->name + "'");
+        bind_module_resource(*form, form->alias, resource, {}, fresh_symbols);
+        continue;
+      }
       if ((form->kind == Form::Kind::using_resource || form->kind == Form::Kind::import_resource) &&
           form->path == COD_LANG_COMPILER_WORKSPACE_MODULE) {
         if (form->using_symbol || form->selected_members || form->exporting || form->name != COD_LANG_WORKSPACE_LIMIT_NAME ||
@@ -1940,7 +1961,7 @@ class ModuleBinder {
     std::vector<const Form *> definitions;
     std::vector<std::pair<size_t, const Token *>> region_references;
     for (const auto &form : forms) {
-      if (source.dependencies.contains(form.get())) continue;
+      if (source.dependencies.contains(form.get()) || form->path == COD_LANG_CALLABLE_MODULE) continue;
       if (form->kind == Form::Kind::compiler_default) continue;
       if (form->kind == Form::Kind::numeric_defaults) {
         auto &policy = module_names().numeric_defaults.emplace_back(form->span.past, std::vector<Type>{});

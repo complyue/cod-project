@@ -307,6 +307,8 @@ export func text_size_export() -> UInt8 { return 15:UInt8; }
 export func workspace_limit_export() -> UInt8 { return 19:UInt8; }
 export func raise_lookup_io_export() -> UInt8 { return 20:UInt8; }
 export func raise_lookup_oom_export() -> UInt8 { return 21:UInt8; }
+export func compose_export() -> UInt8 { return 22:UInt8 }
+export func map_action_export() -> UInt8 { return 23:UInt8 }
 export func lookup_failure_export(kind:UInt8) -> bool {
     return kind == raise_lookup_io_export() || kind == raise_lookup_oom_export()
 }

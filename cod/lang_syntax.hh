@@ -1239,6 +1239,7 @@ class Parser {
     return (token.kind == TokenKind::identifier && (intrinsic_name(token.text) || token.text == "not" || identity_operation(token.text))) ||
            (token.kind == TokenKind::punctuation &&
             (binary_precedence(token.text) >= 0 || token.text == "!" || token.text == "=" || token.text == "<-" ||
+             token.text == "·" || token.text == "<$>" ||
              swap_operation(token.text) || pipeline_operator(token.text)));
   }
   Token lexical_name(bool *operation = nullptr) {

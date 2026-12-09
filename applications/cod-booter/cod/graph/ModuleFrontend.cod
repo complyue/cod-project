@@ -77,6 +77,7 @@ using "./../semantics/NameResolution.cod" {
     ordinary_selection, symbolic_selection, record_type, caller_scope_result_owner,
 };
 using "./ModuleExports.cod" record_export;
+using "./ModuleExports.cod" compose_export;
 using "./../semantics/NativeDeclarations.cod" {
     NativeDeclarationResult, declared_exception_type, native_declaration_first, unsupported_owning_region_result,
     SuppliedViews, published_procedure_symbol_shape,
@@ -373,7 +374,11 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     (result.requires_operand_checks <- true):void;
                     0:UInt8
                 };
-                (LocalCallableSlot) -> { 41:UInt8 };
+                LocalCallableSlot { val function_form <-, } -> {
+                    if (!function_form) return 41:UInt8;
+                    (result.requires_operand_checks <- true):void;
+                    0:UInt8
+                };
                 ActionBinding -> {
                     result.has_scalar_symbols <- true;
                     (result.requires_operand_checks <- true):void;
@@ -768,7 +773,8 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 }
             };
             if (!result.requires_operand_checks &&
-                (bindings[at].kind == static_array_literal_binding() || host_argument_projection(work, at) ||
+                (bindings[at].kind == static_array_literal_binding() || selected[at:AstRow].kind == compose_export() ||
+                 host_argument_projection(work, at) ||
                  bound_host_path(bindings, work, at, used) != 0:UInt64 ||
                  case_requires_operand_check(case_pattern(nodes, used, at)))) {
                 scope <- enclosing_callable(nodes, bindings, bindings[at].scope);

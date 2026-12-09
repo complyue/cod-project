@@ -8650,6 +8650,26 @@ func source_here_view(nodes:const ExprNodes in N, names:const NameBindings in B,
             revision)
 }
 
+func source_unary_value_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in W,
+    signature:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner E, const owner W} {
+    ref input = make UInt64 { no_node() };
+    if (!signature_formals(nodes, revision, used, signature, input) || input >= used ||
+        work[input].next != no_node() || formal_variadic_at(nodes, revision, used, input) != no_node()) return no_node();
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (!typed_formal(nodes, revision, used, input, formal, binding) || binding.owner_name != no_node() ||
+        (formal.mode != ValueFormal && formal.mode != ExplicitValueFormal)) return no_node();
+    val marker <- binding.target_type;
+    val kind <- native_value_kind(names, selected, marker);
+    return if (native_loan_scalar_result(kind) || selected_brand_kind(names, selected, marker) != 0:UInt8) {
+        input
+    } else { no_node() }
+}
+
 func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
                      selected:const SelectedExports in E, work:const NameWork in W,
                      contracts:ModuleInterfaces in C, count:UInt64, defining_module:UInt64, declaration:UInt64,
@@ -8714,6 +8734,13 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (indexed_owners || scalar_source_body) {
         if (!signature_formals(nodes, revision, used, callable.signature, parameter)) return no_node();
     } else {};
+    val unary <- if (kind == callable_binding() && shape == ModuleCallable && callable.function_form &&
+        work[form].next_method == no_node() && (native_loan_scalar_result(result_kind) || brand_type(result_kind))) {
+        source_unary_value_formal(nodes, names, selected, work, callable.signature, used, revision)
+    } else { no_node() };
+    if (unary != no_node() && !indexed_owners && !scalar_source_body) {
+        (parameter <- unary):void;
+    };
     if (callback != no_node()) {
         val supplier <- work[callback].next;
         if (source_here) {
@@ -8775,7 +8802,7 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
                     !stage_checked_source_failure(nodes, names, selected, contracts[count:InterfaceRow], native_failure,
                         defining_module, used, revision)) return no_node()
             }
-            if (source_array_reader || scalar_source_body || scoped_routine || source_loan_procedure) {
+            if (source_array_reader || scalar_source_body || scoped_routine || source_loan_procedure || unary != no_node()) {
                 (contracts[count:InterfaceRow].failure_identity <- no_node()):void
             };
             if (result_kind == enum_type() || result_kind == sum_type() || brand_type(result_kind)) {

@@ -11,6 +11,7 @@ using "./OperandChecking.cod" {
 using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan, raw_layout_use, raw_layout_counted };
 using "./OperandChecking.cod" array_slot_loan;
 using "./OperandChecking.cod" bound_host_working_directory;
+using "./OperandChecking.cod" { static_function_value, StaticFunctionValue { UnaryFunctionValue, ComposedFunctionValue } };
 using "./OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call };
 using "./OperandChecking.cod" { requires_regional_owner, text_placement_owner, string_kind,
     OwnerRequirement { ManagedAllocator } };
@@ -25,7 +26,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     IndexSelection, NameReference, SymbolReference, IntegerLiteral, TypedIntegerLiteral, BooleanLiteral, ComparisonExpression,
     ReturningCondition, Conditional, Disjunction, Conjunction, Parenthesized, FieldSelection, EmptyCall,
     CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseFieldReceiver, BlockSyntax, BlockItem, ReturnValue,
-    Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, ValuePlaceAlias, ArithmeticExpression,
+    Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, LocalCallableSlot, ValuePlaceAlias, ArithmeticExpression,
 };
 using "./../syntax/ParserStorage.cod" ExprPayload {
     AnnotatedBinding, DeferredInvocation, NamedArgument, NullCasePattern,
@@ -1064,6 +1065,11 @@ func direct_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at
                     (child <- target.index):void;
                     true
                 };
+                LocalCallableSlot { val initializer <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, initializer)) return false;
+                    (child <- initializer.index):void;
+                    true
+                };
                 (PredicateAssertion { val predicate <-, }) -> {
                     if (!published_syntax_id(nodes, revision, at, predicate)) return false;
                     (child <- predicate.index):void;
@@ -1948,6 +1954,7 @@ func closed_primitive_nominal_origin(nodes:const ExprNodes in N, facts:const Ope
             Transfer -> true;
             LocalBinding -> true;
             ValuePlaceAlias -> true;
+            LocalCallableSlot -> true;
             AnnotatedBinding -> true;
             OwnerQualifiedType -> true;
             BlockSyntax -> true;
@@ -2437,6 +2444,22 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         val preparation <- route_failure(nodes, names, links, facts, sites, at, used, revision,
             invalid_slice_step_identity(), 0:UInt8, possible_failure());
         if (preparation != 0:UInt8) return preparation
+    };
+    if (invocation == OrdinaryInvocation && (case facts[at].function_value of {
+        UnaryFunctionValue -> true;
+        ComposedFunctionValue -> true;
+        _ -> false
+    }) && facts[at].kind != static_function_value()) {
+        if (delayed || sites[at].supplied_body != no_node()) return unproved_deferred_error();
+        val numeric <- case facts[at].function_value of {
+            UnaryFunctionValue { val method <-, } -> interfaces[method].source_numeric_fault;
+            ComposedFunctionValue { val inner <-, val outer <-, } ->
+                interfaces[inner].source_numeric_fault || interfaces[outer].source_numeric_fault;
+            _ -> false
+        };
+        if (numeric && !supports_immediate_numeric_exit(nodes, names, views, sites, at, used, root_postpon_first))
+            return unproved_numeric_fault_route();
+        return 0:UInt8
     };
     if (operands_complete && invocation == OrdinaryInvocation && facts[at].generic_array_read == ArrayReadMayFailBounds)
         return route_failure(nodes, names, links, facts, sites, at, used, revision,

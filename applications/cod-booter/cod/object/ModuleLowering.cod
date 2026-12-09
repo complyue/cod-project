@@ -1,4 +1,7 @@
 using "./../semantics/OperandChecking.cod" { CallTarget, CallTargets };
+using "./../semantics/OperandChecking.cod" {
+    static_function_value, StaticFunctionValue { UnaryFunctionValue, ComposedFunctionValue }
+};
 using "./../semantics/NameResolution.cod" implicit_receiver_binding;
 using "./../semantics/NameResolution.cod" fresh_policy_binding;
 using "./../semantics/NameResolution.cod" {
@@ -2612,10 +2615,41 @@ func lower_default_call(links:const NameWork in L, facts:const OperandFacts in F
     propagate_invocation_failure(code, plan, state, slot(at), no_node())
 }
 
+func invoke_unary_function(interfaces:const ModuleInterfaces in EC, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, method:InterfaceRow, input:UInt64, result:UInt64) -> void
+    where {const owner EC, owner C, owner P, owner R} {
+    emit(code, plan, pass_argument(), input, 0:UInt64);
+    command(code, plan, invoke_function(), interfaces[method].native_function, result, call_category(), call_site());
+    propagate_invocation_failure(code, plan, state, result, no_node())
+}
+
 func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                 facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                 plan:NativePlan in P, state:LoweringState in R, at:UInt64, arguments:UInt64, first:UInt64, symbolic:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    val direct <- case facts[at].function_value of {
+        UnaryFunctionValue { val method <-, } -> method;
+        ComposedFunctionValue { val inner <-, } -> inner;
+        _ -> (no_node()):InterfaceRow
+    };
+    if (direct != (no_node()):InterfaceRow) {
+        val input <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, arguments);
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        emit(code, plan, source_site(), call_site(), first);
+        val outer_method <- case facts[at].function_value of {
+            ComposedFunctionValue { val outer <-, } -> outer;
+            _ -> (no_node()):InterfaceRow
+        };
+        if (outer_method == (no_node()):InterfaceRow) {
+            invoke_unary_function(interfaces, code, plan, state, direct, slot(input), slot(at))
+        } else {
+            val intermediate <- new_slot(plan);
+            invoke_unary_function(interfaces, code, plan, state, direct, slot(input), intermediate);
+            invoke_unary_function(interfaces, code, plan, state, outer_method, intermediate, slot(at));
+        };
+        return
+    };
     if (facts[at].raises_lookup_failure) {
         source_failure(code, plan, facts[at].identity, first);
         finish_block(code, plan, state, state.exception_target);
@@ -10522,6 +10556,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     if (at >= state.syntax_used) { plan.diagnostic <- invalid_native_module(); return; };
     plan.node <- at;
+    if (facts[at].kind == static_function_value()) return;
     if (selected_indexed_call(links, at)) {
         ref indexed_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
         if (!checked_direct_invocation(nodes, links, state.syntax_revision, state.syntax_used, at, indexed_call)) {
