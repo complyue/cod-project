@@ -9312,6 +9312,11 @@ func lower_place_address(nodes:const ExprNodes in N, names:const NameBindings in
                          plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     if (name_syntax(nodes, state.syntax_used, at) == OrdinaryName) {
+        val declaration <- names[at].declaration;
+        if (declaration < at && links[declaration].value_place_target != no_node()) {
+            lower_bound_name(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
+            return
+        };
         val capture <- captured_place(code, plan, state, at);
         val place <- if (capture != no_node()) { capture } else { slot(names[at].declaration) };
         emit(code, plan, copy_word(), slot(at), place);
@@ -9587,6 +9592,18 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     val declaration <- names[at].declaration;
+    if (declaration < at && links[declaration].value_place_target != no_node()) {
+        val field_bytes <- selected_record_scalar(facts, state, at);
+        val alias_bytes <- if (field_bytes != 0:UInt64) { field_bytes } else { region_scalar_bytes(facts, at) };
+        if (alias_bytes == 0:UInt64) { plan.diagnostic <- native_unsupported(); return };
+        if (names[declaration].runtime_state == GuardsInitialization) {
+            storage_operation(code, plan, use_local(), 0:UInt64, 0:UInt64, declaration, at)
+        };
+        emit(code, plan, copy_word(), slot(at), slot(declaration));
+        resolve_storage_range_from(facts, code, plan, state, facts[at].owner,
+            direct_record_controller(facts, code, plan, state, at), slot(at), alias_bytes, alias_bytes);
+        return
+    };
     if (facts[at].kind == exception_type() && facts[at].reception == borrowed_ref()) {
         emit(code, plan, copy_word(), slot(at), slot(declaration));
         return
@@ -11249,6 +11266,18 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 syntax_first(nodes, state.syntax_used, at))
         } else { register_fixed_action(code, plan, state, at) };
         return;
+    };
+    val alias_target <- links[at].value_place_target;
+    if (alias_target != no_node()) {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, alias_target);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        emit(code, plan, copy_word(), slot(at), slot(alias_target));
+        retain_storage_address_from(facts, code, plan, state, facts[at].owner,
+            direct_record_controller(facts, code, plan, state, at), slot(at));
+        if (names[at].runtime_state == GuardsInitialization) {
+            storage_operation(code, plan, bind_local(), 0:UInt64, 0:UInt64, at, at)
+        };
+        return
     };
     ref binding = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
     if (inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, at, binding)) {

@@ -380,7 +380,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     0:UInt8
                 };
                 InvocationEffects -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
-                ValuePlaceAlias -> 190:UInt8;
+                ValuePlaceAlias -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 (RaiseWithCause) -> { 42:UInt8 };
                 (NamedThrow) -> { constructing_throw_profile(nodes, revision, used, at) };
                 (RethrowWithCause) -> { 44:UInt8 };

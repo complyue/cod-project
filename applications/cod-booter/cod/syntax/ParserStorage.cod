@@ -3302,6 +3302,26 @@ export func inspect_conditional(nodes:const ExprNodes in N, revision:UInt64, use
 
 export data LocalBindingSites { binding:UInt64, initializer:UInt64, mode:LocalMode, declaration_const:bool, }
 
+export data ValuePlaceAliasSites { binding:UInt64, target:UInt64, }
+
+export func inspect_value_place_alias(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ValuePlaceAliasSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ValuePlaceAlias { val binding <-, val target <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, binding) ||
+                    !published_syntax_id(nodes, revision, at, target)) return false;
+                sites.binding <- binding.index;
+                sites.target <- target.index;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
 export func inspect_local_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                   sites:LocalBindingSites in S) -> bool where {const owner N, owner S} {
     if (at >= used || at >= nodes.size) return false;
@@ -4038,6 +4058,7 @@ export func binds_local_storage(nodes:const ExprNodes in N, at:UInt64) -> bool w
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (LocalBinding { val mode <- mode, }) -> { mode != (ExceptionLocal:LocalMode) };
+                ValuePlaceAlias -> true;
                 (_) -> { false };
             }
         };

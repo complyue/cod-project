@@ -25,7 +25,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     IndexSelection, NameReference, SymbolReference, IntegerLiteral, TypedIntegerLiteral, BooleanLiteral, ComparisonExpression,
     ReturningCondition, Conditional, Disjunction, Conjunction, Parenthesized, FieldSelection, EmptyCall,
     CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseFieldReceiver, BlockSyntax, BlockItem, ReturnValue,
-    Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, ArithmeticExpression,
+    Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, ValuePlaceAlias, ArithmeticExpression,
 };
 using "./../syntax/ParserStorage.cod" ExprPayload {
     AnnotatedBinding, DeferredInvocation, NamedArgument, NullCasePattern,
@@ -91,7 +91,7 @@ using "./../syntax/ParserStorage.cod" SequenceSyntax {
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry, InvalidCallable };
 using "./../syntax/ParserStorage.cod" native_installation_input;
 using "./../syntax/ParserStorage.cod" { HereSites, HereSyntax { HereReady }, inspect_here_invocation, inspect_here_actual };
-using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause, OwnerSignatureClause };
+using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, OwnerSignatureClause };
 using "./NameResolution.cod" nominal_receiver_method_binding;
 using "./../syntax/ParserStorage.cod" {
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction, earlier_region_option
@@ -1059,6 +1059,11 @@ func direct_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at
                     child <- operand.index;
                     true
                 };
+                ValuePlaceAlias { val target <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, target)) return false;
+                    (child <- target.index):void;
+                    true
+                };
                 (PredicateAssertion { val predicate <-, }) -> {
                     if (!published_syntax_id(nodes, revision, at, predicate)) return false;
                     (child <- predicate.index):void;
@@ -1478,10 +1483,7 @@ export func can_miss_return(nodes:const ExprNodes in N, facts:const OperandFacts
     };
     if (!can_continue(sites, callable.body)) return false;
     if (!callable.function_form) {
-        if (facts[definition].kind != void_result()) return true;
-        ref result_clause = make UInt64 { no_node() };
-        return !find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result_clause) ||
-            result_clause == no_node()
+        return facts[definition].kind != void_result()
     };
     return facts[definition].kind != void_result() && !has_value_tail(facts, definition, callable.body, callable.function_form);
 }
@@ -1945,6 +1947,7 @@ func closed_primitive_nominal_origin(nodes:const ExprNodes in N, facts:const Ope
             FieldSelection -> true;
             Transfer -> true;
             LocalBinding -> true;
+            ValuePlaceAlias -> true;
             AnnotatedBinding -> true;
             OwnerQualifiedType -> true;
             BlockSyntax -> true;

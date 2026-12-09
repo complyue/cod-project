@@ -600,6 +600,12 @@ export func discover_declaration_demand(
             problem <- site;
             return false
         };
+        if (links[site].value_place_target != no_node() && scope < used &&
+            !names[scope].template_body && !uninstantiated_method(names[scope].kind) &&
+            !require_body(demand, scope, count, used, scope != root)) {
+            problem <- site;
+            return false
+        };
         if (inspect_scoped_procedure(nodes, revision, used, site, handler) &&
             (!require_body(demand, site, count, used, true) ||
              !require_capture_context(nodes, names, demand, scope, root, used, count))) {

@@ -361,6 +361,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
             imported_borrowed_aggregate_header(names, selected, interfaces, published, call.callee) != (no_node()):InterfaceRow)
             return true;
         if (names[at].kind == sum_constructor_binding() || work[at].receiver_parameter != no_node() ||
+            work[at].value_place_target != no_node() ||
             work[at].inline_sum_initializer || is_array_construction(work, at) ||
             indexed_receiver(nodes, revision, used, at) != no_node() ||
             case_pattern(nodes, used, at) == ConstructorCaseTarget)
@@ -993,7 +994,12 @@ func remember_array_field_record_formal(nodes:const ExprNodes in N, names:const 
             } else { UnrepresentedReferenceRecord:ReferenceRecordSchema }
         } }
     };
-    if (shape == UnrepresentedReferenceRecord:ReferenceRecordSchema) return false;
+    # A readonly owner constraint limits allocation. A writable record
+    # loan under that constraint still selects a live place in its backing.
+    val writable_bits_loan <- !readonly && owner_constraint_syntax(nodes, owner_site) == ReadonlyOwnerConstraint &&
+        case_bits_type(type, aggregate, interfaces, published) &&
+        !declared_c_layout(aggregate, interfaces, published, type.defining_module, type.identity);
+    if (shape == UnrepresentedReferenceRecord:ReferenceRecordSchema && !writable_bits_loan) return false;
     facts[formal] <- make ArrayFieldRecordFormal {
         definition <- definition; owner_site <- owner_site; value_type <- type; readonly <- readonly;
         stores_extent <- shape == (RegionalOfferRecord:ReferenceRecordSchema);

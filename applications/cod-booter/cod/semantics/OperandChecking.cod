@@ -9,6 +9,7 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./../syntax/ParserStorage.cod" {
     ActionSlotSites, inspect_action_slot, SequenceSyntax { ActionInputSequence, ActionEffectSequence },
 };
+using "./../syntax/ParserStorage.cod" { ValuePlaceAliasSites, inspect_value_place_alias };
 using "./../SourceStorage.cod" { SourceLines, SourcePosition };
 using "./../SourceAccess.cod" locate_source_position;
 using "./../graph/ModuleExportStorage.cod" published_slice_product;
@@ -2292,7 +2293,12 @@ func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, 
     };
     if (report.diagnostic != 0:UInt8 || facts[definition].kind != 0:UInt8) return;
     if (omits_callable_result(nodes, revision, used, callable.signature)) {
-        if (source_only && !callable.function_form) {
+        # A procedure tail is a statement. With no explicit return operand,
+        # this ordinary body has no value result to infer or publish.
+        if (!callable.function_form && (source_only ||
+            (module_callable && callable.body != no_node() && !links[definition].has_return_operand &&
+             names[definition].declaration == definition && links[definition].next_method == no_node() &&
+             links[definition].active == no_node()))) {
             only_void(facts, definition);
             return
         };
@@ -2560,6 +2566,44 @@ func check_typed_raw_local(nodes:const ExprNodes in N, names:const NameBindings 
     facts[at].array_scalar <- element;
     facts[at].target_presence <- if (present) { present_target() } else { absent_target() };
     facts[at].target_readonly <- if (binding.readonly) { 1:UInt8 } else { 0:UInt8 };
+    return 0:UInt8
+}
+
+func check_value_place_alias(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    facts:OperandFacts in F, cases:const ConstructorCaseFacts in C, at:UInt64, used:UInt64, revision:UInt64,
+    binding_site:UInt64, target:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner E, owner F, const owner C} {
+    if (target >= at) return invalid_operand_tree();
+    if (facts[target].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
+    val origin <- if (facts[target].selection < at) { (facts[target].selection) } else { target };
+    val direct_field <- origin < cases.size && (case cases[origin] of {
+        InlineProductField -> true;
+        RegionRootField { val stored <-, } -> !stored;
+        _ -> false
+    });
+    if ((!direct_field && facts[origin].product_field == no_node()) ||
+        !scalar_kind(facts[target].kind) || facts[target].reception != borrowed_ref() ||
+        facts[target].target_presence != present_target() || facts[target].owner >= used ||
+        case_place_requires_read(facts, target)) return 190:UInt8;
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_binding(nodes, revision, used, binding_site, binding) == InvalidBindingSyntax) return invalid_operand_tree();
+    val actual_owner <- facts[target].owner;
+    if (binding.owner_name != no_node()) {
+        val declared_owner <- names[binding.owner_name].declaration;
+        if (declared_owner != actual_owner) return owner_conflict(nodes, actual_owner, declared_owner)
+    };
+    if (binding.target_type != no_node()) {
+        ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+        if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) ||
+            declared_scalar(type.kind) != facts[target].kind ||
+            !compatible_operand_nominal(facts, target, facts[target].kind, type.identity, type.defining_module))
+            return wrong_operand_type()
+    };
+    copy_fact(facts, at, target);
+    facts[at].selection <- origin;
+    if (binding.readonly) { (facts[at].target_readonly <- 1:UInt8):void };
     return 0:UInt8
 }
 
@@ -5200,12 +5244,13 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             return unsupported_product_layout()
     };
     if (formal < cases.size && (case cases[formal] of {
-        ArrayFieldRecordFormal { val stores_extent <-, val lexical_self <-, } ->
-            stores_extent || lexical_self || !source_only || slot_call || mixed_aggregate_loan;
+        ArrayFieldRecordFormal { val stores_extent <-, val lexical_self <-, val readonly <-, val owner_site <-, } ->
+            stores_extent || lexical_self || !source_only || slot_call || mixed_aggregate_loan ||
+            (!readonly && owner_constraint_syntax(nodes, owner_site) == ReadonlyOwnerConstraint);
         _ -> false
     })) {
         if (operand >= used || checked_ref_argument(nodes, argument) ||
-            facts[operand].kind != source_product_loan() || facts[operand].reception != borrowed_ref() ||
+            !record_loan_operand(facts, operand) ||
             facts[operand].target_presence != present_target() || facts[operand].identity != facts[formal].identity ||
             facts[operand].identity_module != facts[formal].identity_module) return wrong_operand_type();
         if (facts[operand].target_readonly != 0:UInt8 && facts[formal].target_readonly == 0:UInt8)
@@ -15927,7 +15972,7 @@ func check_region_root_field(nodes:const ExprNodes in N, facts:OperandFacts in F
 
 func check_inline_product_field(nodes:const ExprNodes in N, facts:OperandFacts in F,
     at:UInt64, used:UInt64, revision:UInt64, receiver:UInt64, field:UInt64, ordinal:UInt64, readonly:bool,
-    writable:bool, guarded:bool, record:const DeclaredType in R, result:const DeclaredType in T) -> UInt8
+    writable:bool, guarded:bool, selects_place:bool, record:const DeclaredType in R, result:const DeclaredType in T) -> UInt8
     where {const owner N, owner F, const owner R, const owner T} {
     ref projection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     if (!inspect_field_selection(nodes, revision, used, at, projection) ||
@@ -15957,11 +16002,10 @@ func check_inline_product_field(nodes:const ExprNodes in N, facts:OperandFacts i
     };
     val field_kind <- declared_scalar(result.kind);
     if (field_kind == 0:UInt8) return unsupported_product_layout();
-    # Only a scalar field of a writable product needs a place receipt.
-    if (facts[receiver].target_readonly == 0:UInt8) {
+    if (selects_place || facts[receiver].target_readonly == 0:UInt8) {
         set_fact(facts, at, field_kind, borrowed_ref(), facts[receiver].owner, result.identity, 0:UInt8);
         facts[at].selection <- at;
-        (facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 }):void
+        (facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) }):void
     } else {
         set_fact(facts, at, field_kind, independent_value(), no_node(), result.identity, 0:UInt8)
     };
@@ -16029,7 +16073,7 @@ func check_product_value_field(source:const SourceBytes in S, nodes:const ExprNo
     if (field_row < published && interfaces[field_row:InterfaceRow].field_mode != ValueFormal &&
         interfaces[field_row:InterfaceRow].field_mode != ExplicitValueFormal) return unsupported_product_layout();
     val diagnostic <- check_inline_product_field(nodes, facts, at, used, revision,
-        receiver, field.field, ordinal, readonly, false, guarded, record, member);
+        receiver, field.field, ordinal, readonly, false, guarded, links[at].selects_value_place, record, member);
     if (diagnostic == 0:UInt8) { (facts[at].product_field <- ordinal):void };
     return diagnostic
 }
@@ -22858,7 +22902,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (facts[receiver].kind == source_product_loan() ||
                     facts[receiver].kind == never_result())
                     return check_inline_product_field(nodes, facts, at, used, revision, receiver, field,
-                        ordinal, readonly, writable, false, record, schema)
+                        ordinal, readonly, writable, false, links[at].selects_value_place, record, schema)
             };
             CaseProductField {
                 val receiver <- receiver, val field <- field, val ordinal <- ordinal,
@@ -23392,6 +23436,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         if (target_kind == builtin_c_string()) return check_text_assertion(facts, at, assertion.operand);
         return check_bound_assertion(nodes, links, facts, at, assertion.operand, source_only);
     };
+    ref place_alias = make ValuePlaceAliasSites { binding <- no_node(); target <- no_node() };
+    if (inspect_value_place_alias(nodes, revision, used, at, place_alias))
+        return check_value_place_alias(nodes, names, selected, facts, cases, at, used, revision,
+            place_alias.binding, links[at].value_place_target);
     ref local = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
     if (inspect_local_binding(nodes, revision, used, at, local) && local.mode != ExceptionLocal) {
         val root_projection <- if (at < cases.size) {

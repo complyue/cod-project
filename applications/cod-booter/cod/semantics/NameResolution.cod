@@ -34,7 +34,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     IndexSelection, BracketSelection, StaticArrayLiteral, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral, InitializeReservation,
     RaisePending, RaiseValue, NamedThrow, NullLiteral, CaseFallthrough, CaseFailure, CaseExpression,
         CaseArm,
-    LocalBinding, ActionBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
+    LocalBinding, ActionBinding, ValuePlaceAlias, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction,
     BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses,
     CallableDefinition, ScopedProcedureDefinition, ProcedureActivation,
@@ -318,6 +318,9 @@ export data NameWorkSlot {
     nominal_action_header:InterfaceRow,
     nominal_action_input:UInt64,
     nominal_action_failure:UInt64,
+    value_place_target:UInt64,
+    selects_value_place:bool,
+    has_return_operand:bool,
     first_promise:UInt64,
     recipe_callee:bool,
     next_promise:UInt64,
@@ -1415,6 +1418,13 @@ func resolve_bound_value(source:const SourceBytes in S, nodes:const ExprNodes in
          enclosing_callable(nodes, bindings, state.scope_node) !=
             enclosing_callable(nodes, bindings, bindings[declaration].scope))) {
         reject_name(state, name, 186:UInt8);
+        return
+    };
+    if (kind == local_binding() && work[declaration].value_place_target != no_node() &&
+        (state.here_group || state.supplier_delay != no_node() ||
+         enclosing_callable(nodes, bindings, state.scope_node) !=
+            enclosing_callable(nodes, bindings, bindings[declaration].scope))) {
+        reject_name(state, name, 190:UInt8);
         return
     };
     if (initialized_after_postpon(nodes, state, kind, declaration)) {
@@ -2563,6 +2573,45 @@ func local_declaration_allowed(nodes:const ExprNodes in N, state:NameState in R,
     return true;
 }
 
+func declare_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:NameWork in W, state:NameState in R, at:UInt64, name:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    declare_name(source, nodes, bindings, work, state, name, at, local_binding(), duplicate_binding());
+    if (state.diagnostic == 0:UInt8 && state.guard != no_node()) {
+        val scope <- state.scope_node;
+        bindings[at].runtime_state <- GuardsInitialization:LocalRuntimeState;
+        bindings[at].guarded_local_link <- bindings[scope].guarded_local_link;
+        (bindings[scope].guarded_local_link <- at):void
+    };
+}
+
+func resolve_value_place_alias(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:NameWork in W, state:NameState in R, at:UInt64, written:UInt64, target:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    if (!local_declaration_allowed(nodes, state, at)) return;
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_binding(nodes, state.syntax_revision, state.syntax_used, written, binding) == InvalidBindingSyntax) {
+        reject_name(state, written, invalid_module_tree());
+        return
+    };
+    if (binding.target_type != no_node()) {
+        resolve_type_name(source, nodes, bindings, work, state, binding.target_type);
+        if (state.diagnostic != 0:UInt8) return
+    };
+    if (binding.owner_name != no_node()) {
+        resolve_owner(source, nodes, bindings, work, state, binding.owner_name, state.used, true);
+        if (state.diagnostic != 0:UInt8) return
+    };
+    resolve_expression(source, nodes, bindings, work, state, target);
+    if (state.diagnostic != 0:UInt8) return;
+    val place <- ungrouped(nodes, state.syntax_revision, state.syntax_used, target);
+    work[at].value_place_target <- place;
+    work[place].selects_value_place <- true;
+    declare_local(source, nodes, bindings, work, state, at, binding.name)
+}
+
 func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                    work:NameWork in W, state:NameState in R, at:UInt64, binding:const NodeId in BIND,
                    initializer:const NodeId in INIT, mode:LocalMode) -> void
@@ -2620,13 +2669,8 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     state.lexical_reference_initializer <- previous_reference_initializer;
     state.inline_field_input <- previous_inline;
     if (state.diagnostic != 0:UInt8) return;
-    declare_name(source, nodes, bindings, work, state, binder_name(nodes, state.syntax_revision, state.syntax_used, binding.index), at, local_binding(), duplicate_binding());
-    if (state.diagnostic == 0:UInt8 && state.guard != no_node()) {
-        val scope <- state.scope_node;
-        bindings[at].runtime_state <- GuardsInitialization:LocalRuntimeState;
-        bindings[at].guarded_local_link <- bindings[scope].guarded_local_link;
-        (bindings[scope].guarded_local_link <- at):void;
-    } else {};
+    declare_local(source, nodes, bindings, work, state, at,
+        binder_name(nodes, state.syntax_revision, state.syntax_used, binding.index))
 }
 
 # Resolve an effect name as part of a contract. Reading the current binding
@@ -4816,6 +4860,15 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_action_local(source, nodes, bindings, work, state, at, binding.index, initializer.index);
                     return
                 };
+                ValuePlaceAlias { val binding <-, val target <-, } -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, binding) ||
+                        !published_syntax_id(nodes, state.syntax_revision, at, target)) {
+                        reject_name(state, at, invalid_module_tree());
+                        return
+                    };
+                    resolve_value_place_alias(source, nodes, bindings, work, state, at, binding.index, target.index);
+                    return
+                };
                 (OwningHandleBinding) -> { resolve_handle_local(source, nodes, bindings, work, state, at); return; };
                 (BorrowedHandleBinding) -> { resolve_handle_local(source, nodes, bindings, work, state, at); return; };
                 (OwnHandleConstruction) -> {
@@ -5302,6 +5355,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         reject_name(state, at, invalid_module_tree());
                         return;
                     };
+                    work[state.scope_node].has_return_operand <- true;
                     resolve_return_operand(source, nodes, bindings, work, state, value.index);
                     return;
                 };
