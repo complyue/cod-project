@@ -268,6 +268,7 @@ proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in
         !add_recipe_command(rows, recipes, dbmr_definition(), defining_module, 0:UInt64, 0:UInt64, 0:UInt64)) return false;
     val mode <- ValueFormal;
     val storage <- 0:UInt64;
+    val closed_root <- false;
     val target_kind <- 0:UInt8;
     val target <- no_node();
     val fixed <- false;
@@ -281,13 +282,14 @@ proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in
             else { if (mode == PointerFormal) { 2:UInt64 } else { no_node() } } };
         target_kind <- table[member:InterfaceRow].value_kind;
         if (storage == no_node() || (storage != 0:UInt64 && !backed)) return false;
-        if (root && storage == 1:UInt64 && target_kind == closed_product_binding()) {
-            target <- add_closed_root_target(interfaces, local_types, view, reachable, table, member:InterfaceRow)
+        closed_root <- root && storage == 1:UInt64 && target_kind == closed_product_binding();
+        if (storage != 0:UInt64 && !closed_root &&
+            target_kind != record_type() && !(target_kind == array_type() && storage == 1:UInt64)) return false;
+        target <- if (closed_root) {
+            add_closed_root_target(interfaces, local_types, view, reachable, table, member:InterfaceRow)
         } else {
-            if (storage != 0:UInt64 &&
-                target_kind != record_type() && !(target_kind == array_type() && storage == 1:UInt64)) return false;
-            (target <- add_dbmr_shape(interfaces, local_types, view, reachable, target_kind,
-                table[member:InterfaceRow].type_module, table[member:InterfaceRow].type_identity, storage != 0:UInt64)):void
+            add_dbmr_shape(interfaces, local_types, view, reachable, target_kind,
+                table[member:InterfaceRow].type_module, table[member:InterfaceRow].type_identity, storage != 0:UInt64)
         };
         if (target == no_node()) return false;
         fixed <- case table[member:InterfaceRow].payload of {
