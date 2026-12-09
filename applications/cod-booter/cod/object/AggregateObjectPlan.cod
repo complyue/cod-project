@@ -87,7 +87,7 @@ export data ObjectAggregateOperation =
     CaptureActionReceiver { input:UInt64, } |
     BindActionView { input:UInt64, } |
     ReadStoredAction { receiver:UInt64, offset32:UInt64, offset64:UInt64, } |
-    InvokeStoredAction { input:UInt64, result32:UInt64, result64:UInt64, } |
+    InvokeStoredAction { input:UInt64, argument:UInt64, result32:UInt64, result64:UInt64, } |
     ReceiveActionReceiver { controller_word:UInt64, size32:UInt64, size64:UInt64, } |
     InvokeNominalAction { receiver:UInt64, argument:UInt64, method:UInt64, local:bool, } |
     InvokeActionReceiver {
@@ -1581,8 +1581,10 @@ func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:
             };
             if (!read_record_layout(result_type, layouts, interfaces, published, result_layout)) return false
         };
+        ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+        if (inspect_invocation(nodes, revision, used, at, invocation) != OrdinaryInvocation) return false;
         (plans[at] <- make InvokeStoredAction {
-            input <- declaration; result32 <- result_layout.size32; result64 <- result_layout.size64
+            input <- declaration; argument <- invocation.arguments; result32 <- result_layout.size32; result64 <- result_layout.size64
         }):void;
         return true
     };

@@ -9050,7 +9050,7 @@ func load_stored_action(code:NativeCommands in C, plan:NativePlan in P, state:Lo
 
 func invoke_action_view(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
-    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, input:UInt64,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, input:UInt64, argument:UInt64,
     result32:UInt64, result64:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
@@ -9060,8 +9060,15 @@ func invoke_action_view(nodes:const ExprNodes in N, names:const NameBindings in 
     if (plan.diagnostic != 0:UInt8) return;
     val selected <- descriptor_load(code, plan, slot(input), 0:UInt64);
     val tag <- descriptor_load(code, plan, slot(input), 1:UInt64);
+    val operand <- no_node();
+    if (argument != no_node()) {
+        operand <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, argument);
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
+        if (!state.live || plan.diagnostic != 0:UInt8) return
+    };
     emit(code, plan, pass_argument(), selected, 0:UInt64);
     emit(code, plan, pass_argument(), controller, 0:UInt64);
+    if (operand != no_node()) { emit(code, plan, pass_argument(), slot(operand), 0:UInt64) };
     command(code, plan, invoke_stored_action(), tag, slot(at), call_category(), call_site());
     propagate_invocation_failure(code, plan, state, slot(at), no_node());
     if (result32 != 0:UInt64) {
@@ -10880,8 +10887,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     at, receiver, offset32, offset64);
                 return
             };
-            InvokeStoredAction { val input <-, val result32 <-, val result64 <-, } -> {
-                invoke_action_view(nodes, names, links, interfaces, facts, sites, code, plan, state, at, input, result32, result64);
+            InvokeStoredAction { val input <-, val argument <-, val result32 <-, val result64 <-, } -> {
+                invoke_action_view(nodes, names, links, interfaces, facts, sites, code, plan, state, at, input, argument, result32, result64);
                 return
             };
             InvokeNominalAction { val receiver <-, val argument <-, val method <-, val local <-, } -> {
