@@ -2518,7 +2518,10 @@ func append_receiver_call_chain(source:const SourceBytes in S, nodes:const ExprN
         if (inspect_sequence_entry(nodes, writer.revision, writer.used, invocation.arguments, entry) != ArgumentSequence ||
             entry.previous != no_node() || checked_ref_argument(nodes, invocation.arguments) ||
             inspect_named_argument(nodes, writer.revision, writer.used, entry.item, named)) return false;
-        (call <- entry.item):void
+        call <- ungrouped(nodes, writer.revision, writer.used, entry.item);
+        if (call < writer.used && names[call].kind == formal_binding()) {
+            return append_body_operand(source, nodes, names, work, interfaces, writer, call)
+        };
     };
     return false
 }
@@ -2599,7 +2602,8 @@ func stage_receiver_method(source:const SourceBytes in S, nodes:const ExprNodes 
     if (!append_recipe(interfaces, writer, head, 0:UInt64, 0:UInt64, make RecipeReceiver { owner_role <- owner_role }) ||
         !append_type_recipe(nodes, names, selected, work, interfaces, writer, receiver.target_type)) return false;
     val body_first <- writer.next;
-    if (generic && !callable.function_form && signature.parameter_tail == no_node() && field == no_node() &&
+    if (generic && !callable.function_form && field == no_node() &&
+        (signature.parameter_tail == no_node() || count != 0:UInt64) &&
         !append_receiver_invocations(source, nodes, names, work, interfaces, writer, site, callable.body)) {
         if (writer.exhausted) return false;
         (writer.next <- body_first):void
