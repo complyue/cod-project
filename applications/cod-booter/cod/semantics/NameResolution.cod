@@ -315,6 +315,9 @@ export data NameWorkSlot {
     receiver_specialization:UInt64,
     receiver_parameter:UInt64,
     receiver_failure:UInt64,
+    nominal_action_header:InterfaceRow,
+    nominal_action_input:UInt64,
+    nominal_action_failure:UInt64,
     first_promise:UInt64,
     recipe_callee:bool,
     next_promise:UInt64,
@@ -2758,7 +2761,6 @@ func resolve_action_local(source:const SourceBytes in S, nodes:const ExprNodes i
     };
     if (shape == TypedBinding) {
         if (!inspect_action_signature(nodes, state.syntax_revision, state.syntax_used, binding.annotation, signature) ||
-            signature.input_tail != no_node() || signature.throwing != no_node() || signature.incoming != no_node() ||
             (signature.result_mode != ValueFormal && signature.result_mode != ReferenceFormal)) {
             reject_name(state, at, 186:UInt8);
             return
@@ -7416,7 +7418,7 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
     if (type_parameters) { bindings[definition].template_body <- true };
     if (receiver_method || (type_parameters && (mode == ModuleCallable || mode == ModuleCallablePromise))) {
         state.generic_method <- definition;
-        if (!state.source_only && mode == ModuleCallable) {
+        if (!state.source_only && mode == ModuleCallable && bindings[definition].kind != nominal_receiver_method_binding()) {
             bindings[definition].object_body_deferred <- true;
             if (!constructor && !receiver_method) {
                 # A mixed family needs all its candidates before selection.

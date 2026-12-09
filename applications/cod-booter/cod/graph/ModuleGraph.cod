@@ -5,6 +5,8 @@ using "./../semantics/GenericInterfaces.cod" { action_field_value_term, stage_fi
 using "./../syntax/ParserStorage.cod" { AssignmentSites, inspect_assignment, AssignmentSyntax { FieldRebind }, checked_ref_argument };
 using "./ModuleExportStorage.cod" InterfacePayload { CheckedSelectorProjection };
 using "./ModuleExportStorage.cod" InterfacePayload { OrdinaryValueFamily };
+using "./ModuleExportStorage.cod" receiver_call_interface;
+using "./../semantics/NameResolution.cod" nominal_receiver_method_binding;
 using "./../syntax/ParserStorage.cod" ParameterDefaultRecipe { CallerSliceLiteral, CallerSliceInvocation };
 using "./../semantics/NameResolution.cod" DefaultArgumentBinding { NoDefaultArgument };
 using "./../CompilerSettings.cod" { CompilerSettings, resolve_compiler_settings };
@@ -887,9 +889,13 @@ proc append_symbol_needs(names:const NameBindings in N, requirements:const Symbo
         if ((rows[header:InterfaceRow].interface_kind == callable_binding() ||
              rows[header:InterfaceRow].interface_kind == shallow_array_spare_interface() ||
              rows[header:InterfaceRow].interface_kind == ordinary_value_family_interface() ||
-             rows[header:InterfaceRow].interface_kind == generic_callable_interface()) &&
+             rows[header:InterfaceRow].interface_kind == generic_callable_interface() ||
+             (rows[header:InterfaceRow].interface_kind == receiver_call_interface() &&
+                definition < used && names[definition].kind == nominal_receiver_method_binding())) &&
             rows[header:InterfaceRow].defining_module == home && definition < used) {
-            family <- names[definition].declaration;
+            family <- if (names[definition].kind == nominal_receiver_method_binding()) {
+                definition
+            } else { (names[definition].declaration) };
             procedure_family <- names[definition].kind == procedure_symbol_binding() &&
                 rows[header:InterfaceRow].interface_kind == ordinary_value_family_interface();
             first <- past;
@@ -1878,6 +1884,14 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     };
     checked <- checked && check_symbol_bindings(nodes, names, work, views, interfaces, interface_count, facts, owners, sites,
         policy_module, policy_symbol, symbol_needs, symbol_need_count, progress[0:UInt64].identity, result);
+    if (checked) {
+        val uncovered <- first_uncovered_receiver_symbol(names, symbol_needs, symbol_need_count,
+            local_types, type_prefix, progress[0:UInt64].identity);
+        if (uncovered != no_node()) {
+            binding_diagnostic(nodes, result, module_completion_failed(), 213:UInt8, uncovered);
+            (checked <- false):void
+        }
+    };
     if (checked && result.has_host_callables) {
         ref active_actor = make bool { false };
         val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, call_targets, sites, views, active_actor);
@@ -3739,6 +3753,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val defining_site <- no_node();
     for (index in 0:UInt64 .. interfaces) {
         defining_site <- staged_interfaces[index:InterfaceRow].declaration;
+        if (native && staged_interfaces[index:InterfaceRow].interface_kind == receiver_call_interface() &&
+            staged_interfaces[index:InterfaceRow].defining_module == publication.module_identity &&
+            defining_site < used && names[defining_site].kind == nominal_receiver_method_binding()) {
+            (staged_interfaces[index:InterfaceRow].native_function <- object_base + defining_site):void
+        };
         if (staged_interfaces[index:InterfaceRow].interface_kind == callable_binding() &&
             staged_interfaces[index:InterfaceRow].defining_module == publication.module_identity &&
             defining_site < used) {
@@ -4461,6 +4480,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             first_receiver_method <- no_node(); first_product_factory <- no_node(); factory_product <- no_node();
             product_public <- false; field_action_construction <- false; receiver_specialization <- no_node();
             receiver_parameter <- no_node(); receiver_failure <- no_node();
+            nominal_action_header <- (no_node()):InterfaceRow; nominal_action_input <- no_node(); nominal_action_failure <- no_node();
             first_promise <- no_node(); next_promise <- no_node(); recipe_callee <- false;
             imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;

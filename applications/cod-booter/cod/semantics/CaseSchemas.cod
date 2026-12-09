@@ -360,7 +360,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
         if (checked_direct_invocation(nodes, work, revision, used, at, call) &&
             imported_borrowed_aggregate_header(names, selected, interfaces, published, call.callee) != (no_node()):InterfaceRow)
             return true;
-        if (names[at].kind == sum_constructor_binding() ||
+        if (names[at].kind == sum_constructor_binding() || work[at].receiver_parameter != no_node() ||
             work[at].inline_sum_initializer || is_array_construction(work, at) ||
             indexed_receiver(nodes, revision, used, at) != no_node() ||
             case_pattern(nodes, used, at) == ConstructorCaseTarget)

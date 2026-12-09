@@ -374,7 +374,11 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     0:UInt8
                 };
                 (LocalCallableSlot) -> { 41:UInt8 };
-                ActionBinding -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
+                ActionBinding -> {
+                    result.has_scalar_symbols <- true;
+                    (result.requires_operand_checks <- true):void;
+                    0:UInt8
+                };
                 InvocationEffects -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 ValuePlaceAlias -> 190:UInt8;
                 (RaiseWithCause) -> { 42:UInt8 };

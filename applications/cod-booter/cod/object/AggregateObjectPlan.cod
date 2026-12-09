@@ -88,6 +88,8 @@ export data ObjectAggregateOperation =
     BindActionView { input:UInt64, } |
     ReadStoredAction { receiver:UInt64, offset32:UInt64, offset64:UInt64, } |
     InvokeStoredAction { input:UInt64, } |
+    ReceiveActionReceiver { controller_word:UInt64, size32:UInt64, size64:UInt64, } |
+    InvokeNominalAction { receiver:UInt64, argument:UInt64, method:UInt64, } |
     InvokeActionReceiver {
         receiver:UInt64, owner_site:UInt64, receiver32:UInt64, receiver64:UInt64,
         offset32:UInt64, offset64:UInt64, bytes:UInt64, result32:UInt64, result64:UInt64,
@@ -496,6 +498,8 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             BindActionView -> { (commands <- add_commands(commands, 2:UInt64)):void };
             ReadStoredAction -> { (commands <- add_commands(commands, 44:UInt64)):void };
             InvokeStoredAction -> { (commands <- add_commands(commands, 36:UInt64)):void };
+            ReceiveActionReceiver -> { (commands <- add_commands(commands, 16:UInt64)):void };
+            InvokeNominalAction -> { (commands <- add_commands(commands, 40:UInt64)):void };
             ConstructFreshLexicalMember { val words <-, } ->
                 (commands <- add_commands(commands, words * 3:UInt64 + 12:UInt64)):void;
             InitializeFittedMember { val count <-, } ->
@@ -1543,10 +1547,10 @@ func prepare_member_argument(facts:const OperandFacts in F, members:const Concre
     return true
 }
 
-func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:const OperandFacts in F,
+func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:const OperandFacts in F, links:const NameWork in W,
     layouts:const AggregateFacts in L, members:const ConcreteMembers in L, interfaces:const ModuleInterfaces in I,
     published:UInt64, plans:ObjectAggregateSites in P, at:UInt64, used:UInt64) -> bool
-    where {const owner S, const owner F, const owner L, const owner I, owner P} {
+    where {const owner S, const owner F, const owner W, const owner L, const owner I, owner P} {
     val declaration <- facts[at].action_declaration;
     if (declaration == at) {
         ref action = make ActionLocalSites { binding <- no_node(); initializer <- no_node() };
@@ -1560,6 +1564,18 @@ func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:
     };
     if (declaration < at && facts[declaration].kind == stored_action_loan()) {
         (plans[at] <- make InvokeStoredAction { input <- declaration }):void;
+        return true
+    };
+    if (declaration < at && links[declaration].nominal_action_header != (no_node()):InterfaceRow) {
+        ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
+        ref first = make UInt64 { no_node() };
+        if (inspect_invocation(nodes, revision, used, at, call) != OrdinaryInvocation ||
+            !first_sequence_entry(nodes, revision, used, call.arguments, ArgumentSequence, first) ||
+            links[at].imported_function == no_node()) return false;
+        val argument <- if (first == no_node()) { no_node() } else { ordinary_argument_value(nodes, used, revision, first) };
+        (plans[at] <- make InvokeNominalAction {
+            receiver <- declaration; argument <- argument; method <- links[at].imported_function
+        }):void;
         return true
     };
     if (declaration >= at || facts[declaration].identity >= members.product_count ||
@@ -1657,10 +1673,22 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val record_reuser <- no_node();
     val erase_operand <- no_node();
     val erase_stride <- 1:UInt64;
+    val self <- no_node();
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
+        self <- links[at].receiver_parameter;
+        if (self < at) {
+            argument_type.kind <- record_type();
+            argument_type.defining_module <- facts[self].identity_module;
+            argument_type.identity <- facts[self].identity;
+            if (facts[self].owner_chain == no_node() ||
+                !read_record_layout(argument_type, layouts, interfaces, published, graph_target)) return at;
+            (plans[self] <- make ReceiveActionReceiver {
+                controller_word <- facts[self].owner_chain; size32 <- graph_target.size32; size64 <- graph_target.size64
+            }):void
+        };
         if (facts[at].action_declaration != no_node() &&
-            !prepare_action_receiver(nodes, revision, facts, layouts, members, interfaces, published, plans, at, used))
+            !prepare_action_receiver(nodes, revision, facts, links, layouts, members, interfaces, published, plans, at, used))
             return at;
         if (action_record_result(facts, at) &&
             inspect_local_binding(nodes, revision, used, at, local_binding) && local_binding.mode == ReferenceLocal) {
