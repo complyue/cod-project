@@ -333,7 +333,8 @@ export data InterfacePayload =
     RecordReferenceField { fixed:bool, } |
     FixedValueField {} |
     CheckedReadonlyProductSignature {} |
-    NativeHereOffers { count:UInt64, };
+    NativeHereOffers { count:UInt64, } |
+    RecipeCallableKind { kind:UInt8, };
 
 # An interface header has value_kind zero and precedes its entries. A here
 # operation lists its supplier, the callback offers, then other C inputs.

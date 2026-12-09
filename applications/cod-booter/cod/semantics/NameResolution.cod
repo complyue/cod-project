@@ -133,7 +133,7 @@ using "./../syntax/ParserStorage.cod" {
     local_resource_name, inspect_default_set, BulkSelectionSites, inspect_bulk_selection,
     TypeApplicationSites, GenericProductSites, inspect_type_application, inspect_generic_product, type_list_count,
     type_parameter_default, type_parameter_bound, required_type_argument_count, type_item_modes,
-    written_specialization_mode, type_parameter_requires_bits,
+    written_specialization_mode, written_callable_kind, type_parameter_requires_bits,
     numeric_default_types, is_compiler_default,
 };
 using "./../syntax/ParserInput.cod" ParseResult;
@@ -1893,6 +1893,7 @@ func resolve_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N
 func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
     work:const NameWork in W, state:NameState in R, name:UInt64, accepts_constructor:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
+    if (written_callable_kind(nodes, name) != 0:UInt8) return;
     val template_scope <- generic_type_binding(bindings[state.scope_node].kind);
     if (name_syntax(nodes, state.syntax_used, name) != OrdinaryName) {
         ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
@@ -5554,17 +5555,18 @@ func product_mode_present(modes:UInt8, mode:UInt8) -> bool {
 }
 
 func product_modes_match(left:UInt8, right:UInt8, overlap:bool) -> bool {
-    if (overlap) {
-        if (left == 0:UInt8 || right == 0:UInt8) return true;
-        return (product_mode_present(left, 1:UInt8) && product_mode_present(right, 1:UInt8)) ||
-            (product_mode_present(left, 2:UInt8) && product_mode_present(right, 2:UInt8)) ||
-            (product_mode_present(left, 4:UInt8) && product_mode_present(right, 4:UInt8))
-    };
     if (right == 0:UInt8) return true;
-    if (left == 0:UInt8) return false;
-    return (!product_mode_present(right, 1:UInt8) || product_mode_present(left, 1:UInt8)) &&
-        (!product_mode_present(right, 2:UInt8) || product_mode_present(left, 2:UInt8)) &&
-        (!product_mode_present(right, 4:UInt8) || product_mode_present(left, 4:UInt8))
+    if (left == 0:UInt8) return overlap;
+    val domain_bit <- 1:UInt8;
+    for (ordinal in 0:UInt64 .. 5:UInt64) {
+        if (product_mode_present(right, domain_bit)) {
+            if (product_mode_present(left, domain_bit)) {
+                if (overlap) return true
+            } else { if (!overlap) return false }
+        };
+        (domain_bit <- domain_bit * 2:UInt8):void
+    };
+    return !overlap
 }
 
 enum ProductModeComparison:UInt8 { ContainsProductModes, NarrowsProductModes, OverlapsProductModes, WrittenProductModes }
@@ -6895,6 +6897,16 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
 
 enum FormalNameRole:UInt8 { OrdinaryParameters, OtherCallableParameters, AggregateFields, GenericProductFields, }
 
+func generic_product_owner(nodes:const ExprNodes in N, origin:UInt64, form:UInt64, written:UInt64,
+    revision:UInt64, used:UInt64) -> UInt64 where {const owner N} {
+    if (written != no_node() || form == origin) return written;
+    ref definition = make GenericProductSites {
+        name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+    };
+    if (!inspect_generic_product(nodes, revision, used, origin, definition)) return no_node();
+    return definition.owner_constraint
+}
+
 func resolve_action_field_type(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, annotation:UInt64, owner_past:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -6902,14 +6914,20 @@ func resolve_action_field_type(source:const SourceBytes in S, nodes:const ExprNo
         name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
     };
     if (!inspect_generic_product(nodes, state.syntax_revision, state.syntax_used, state.scope_node, product) ||
-        product.owner_constraint == no_node() || owner_past >= state.used) {
+        owner_past >= state.used) {
         reject_name(state, annotation, expected_owner_binding());
         return
     };
-    # The structural owner was introduced immediately before the field labels.
+    val owner_site <- generic_product_owner(nodes, bindings[state.scope_node].declaration, state.scope_node,
+        product.owner_constraint, state.syntax_revision, state.syntax_used);
+    if (owner_site == no_node()) {
+        reject_name(state, annotation, expected_owner_binding());
+        return
+    };
+    # The product owner was introduced immediately before the field labels.
     # Include that binder in the annotation's view without opening the labels.
     resolve_action_type(source, nodes, bindings, work, state, annotation, owner_past + 1:UInt64);
-    if (state.diagnostic == 0:UInt8 && bindings[annotation].declaration != product.owner_constraint) {
+    if (state.diagnostic == 0:UInt8 && bindings[annotation].declaration != owner_site) {
         reject_name(state, annotation, expected_owner_binding())
     }
 }
@@ -7973,14 +7991,19 @@ func bind_generic_parameters(source:const SourceBytes in S, nodes:const ExprNode
     val count <- type_list_count(nodes, parameters);
     val first <- parameter;
     for (ordinal in 0:UInt64 .. count) {
-        if (inspect_sequence_entry(nodes, revision, form, parameter, entry) != TypeSequence ||
-            name_syntax(nodes, form, entry.item) != OrdinaryName) {
+        if (inspect_sequence_entry(nodes, revision, form, parameter, entry) != TypeSequence) {
             reject_name(state, form, invalid_module_tree());
             return false
         };
-        declare_name(source, nodes, bindings, work, state, entry.item, parameter,
-            type_parameter_binding(), duplicate_binding());
-        if (state.diagnostic != 0:UInt8) return false;
+        if (written_callable_kind(nodes, entry.item) == 0:UInt8) {
+            if (name_syntax(nodes, form, entry.item) != OrdinaryName) {
+                reject_name(state, form, invalid_module_tree());
+                return false
+            };
+            declare_name(source, nodes, bindings, work, state, entry.item, parameter,
+                type_parameter_binding(), duplicate_binding());
+            if (state.diagnostic != 0:UInt8) return false
+        };
         parameter <- work[parameter].next
     };
     if (parameter != no_node()) {
@@ -8114,12 +8137,14 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
             return
         }
     };
+    val owner_site <- generic_product_owner(nodes, bindings[form].declaration, form, product.owner_constraint,
+        state.syntax_revision, state.syntax_used);
     ref owner_requirement = make StructuralOwnerSites {
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
-    if (product.owner_constraint != no_node()) {
-        if (!inspect_product_owner(nodes, state.syntax_revision, state.syntax_used, product.owner_constraint, owner_requirement)) {
-            reject_name(state, product.owner_constraint, unsupported_structural_owner());
+    if (owner_site != no_node()) {
+        if (!inspect_product_owner(nodes, state.syntax_revision, state.syntax_used, owner_site, owner_requirement)) {
+            reject_name(state, owner_site, unsupported_structural_owner());
             return
         };
         if (owner_requirement.schema != no_node()) {
@@ -8133,7 +8158,7 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
         if (state.diagnostic != 0:UInt8) return
     };
     if (owner_requirement.name != no_node()) {
-        declare_name(source, nodes, bindings, work, state, owner_requirement.name, product.owner_constraint,
+        declare_name(source, nodes, bindings, work, state, owner_requirement.name, owner_site,
             owner_binding(), duplicate_binding());
         if (state.diagnostic != 0:UInt8) return
     };

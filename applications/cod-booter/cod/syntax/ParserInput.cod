@@ -6,15 +6,15 @@ using "ASCII" ASCII {
 using "./Lexer.cod" {
     symbol_name, const_word, exception_word, identifier, in_word, lexical_error, not_word, own_word, owner_word, punctuation,
     reserved_lexical_binder, reserved_module_name, postpon_word, catch_word, eager_arithmetic_code,
-    val_word, ref_word, ptr_word, by_word, source_spelling_is, action_word, throwing_word, from_word, func_word,
+    val_word, ref_word, ptr_word, by_word, source_spelling_is, action_word, throwing_word, from_word, func_word, proc_word,
 };
 using "./ParserStorage.cod" {
-    AstRow, ExprNodes, ExprNode, ExprPayload, SourceSpan, NodeId, Tokens, len, no_node, syntax_first, syntax_past, parse_report_code,
+    AstRow, ExprNodes, ExprNode, ExprPayload, SourceSpan, NodeId, Tokens, len, no_node, syntax_first, syntax_past, parse_report_code, function_kind_mask, procedure_kind_mask,
 };
 using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./ParserStorage.cod" ExprPayload {
     SymbolReference, NameReference, ModuleSyntax, ModuleItem, BlockSyntax, ScopeSyntax, BlockItem, AnnotatedBinding,
-        OwnerQualifiedType, AppliedType, TypeListItem, OwnerConstraint, StructuralOwnerConstraint, SliceCasePattern,
+        OwnerQualifiedType, AppliedType, TypeListItem, CallableKindArgument, OwnerConstraint, StructuralOwnerConstraint, SliceCasePattern,
     ProcedureTypeAnnotation, ProcedureTypeInput, ActionTypeInput, ReceiverCallableType, ActionEffectTerm, InvocationEffects,
 };
 using "./ParserStorage.cod" FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal };
@@ -575,25 +575,58 @@ func take_element_mode(source:const SourceBytes in S, tokens:const Tokens in T, 
     return mode
 }
 
+func callable_kind_at(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64)
+    -> UInt8 where {const owner S, const owner T} {
+    if (at >= past) return 0:UInt8;
+    if (func_word(source, tokens[at])) return function_kind_mask();
+    if (proc_word(source, tokens[at])) return procedure_kind_mask();
+    return 0:UInt8
+}
+
+func parse_callable_kind_argument(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> UInt8
+    where {const owner S, const owner T, owner A, owner R} {
+    val at <- result.next;
+    val kind <- callable_kind_at(source, tokens, at, past);
+    if (kind == 0:UInt8) return kind;
+    val following <- punct_at(source, tokens, at + 1:UInt64, past);
+    if (following != COMMA && following != RIGHT_BRACKET) return 0:UInt8;
+    result.next <- at + 1:UInt64;
+    append_syntax_node(nodes, result, tokens[at].first, tokens[at].past, make CallableKindArgument { kind <- kind });
+    return kind
+}
+
 export func read_element_modes(source:const SourceBytes in S, tokens:const Tokens in T, result:ParseResult in R,
     past:UInt64) -> UInt8 where {const owner S, const owner T, owner R} {
+    return read_parameter_domain(source, tokens, result, past, false)
+}
+
+func read_parameter_domain(source:const SourceBytes in S, tokens:const Tokens in T, result:ParseResult in R,
+    past:UInt64, callable_kinds:bool) -> UInt8 where {const owner S, const owner T, owner R} {
     result.next <- result.next + 1:UInt64;
+    val expected <- if (callable_kinds) { 236:UInt8 } else { 75:UInt8 };
+    val duplicate <- if (callable_kinds) { 236:UInt8 } else { 76:UInt8 };
     val modes <- 0:UInt8;
     val at <- no_node();
     val selected <- 0:UInt8;
     val delimiter <- 0:UInt8;
     for (ordinal in 0:UInt64 .. 4:UInt64) {
         at <- result.next;
-        selected <- take_element_mode(source, tokens, result, past);
+        selected <- if (callable_kinds) {
+            callable_kind_at(source, tokens, at, past)
+        } else {
+            take_element_mode(source, tokens, result, past)
+        };
         if (selected == 0:UInt8) {
-            result.diagnostic <- 75:UInt8;
+            result.diagnostic <- expected;
             return 0:UInt8
         };
         if ((modes / selected) % 2:UInt8 != 0:UInt8) {
             result.next <- at;
-            result.diagnostic <- 76:UInt8;
+            result.diagnostic <- duplicate;
             return 0:UInt8
         };
+        if (callable_kinds) { (result.next <- at + 1:UInt64):void };
         modes <- modes + selected;
         delimiter <- punct_at(source, tokens, result.next, past);
         if (delimiter == RIGHT_PAREN) {
@@ -601,12 +634,12 @@ export func read_element_modes(source:const SourceBytes in S, tokens:const Token
             return modes
         };
         if (delimiter != PIPE) {
-            result.diagnostic <- 75:UInt8;
+            result.diagnostic <- expected;
             return 0:UInt8
         };
         (result.next <- result.next + 1:UInt64):void
     };
-    result.diagnostic <- 75:UInt8;
+    result.diagnostic <- expected;
     return 0:UInt8
 }
 
@@ -626,6 +659,7 @@ func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, no
     val defaulted <- false;
     val required <- 0:UInt64;
     val specialized <- false;
+    val callable_kind <- 0:UInt8;
     for (ordinal in 0:UInt64 .. past - result.next) {
         at <- result.next;
         if (role == ProductParameters:TypeListRole && at + 1:UInt64 < past && owner_word(source, tokens[at]) &&
@@ -643,9 +677,16 @@ func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, no
         };
         modes <- 0:UInt8;
         specialized <- false;
-        if (role != TypeArguments:TypeListRole) {
+        callable_kind <- if (role == TypeParameters:TypeListRole) { 0:UInt8 } else {
+            parse_callable_kind_argument(source, tokens, nodes, result, past)
+        };
+        if (callable_kind != 0:UInt8) {
+            modes <- callable_kind;
+            (specialized <- role == ProductParameters:TypeListRole):void
+        } else { if (role != TypeArguments:TypeListRole) {
             if (punct_at(source, tokens, at, past) == LEFT_PAREN) {
-                modes <- read_element_modes(source, tokens, result, past);
+                modes <- read_parameter_domain(source, tokens, result, past,
+                    role == ProductParameters:TypeListRole && callable_kind_at(source, tokens, at + 1:UInt64, past) != 0:UInt8);
                 if (result.diagnostic != 0:UInt8) return false
             } else {
                 if (role == ProductParameters:TypeListRole) {
@@ -657,7 +698,7 @@ func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, no
         } else {
             modes <- take_element_mode(source, tokens, result, past);
             if (!parse_named_type_at(source, tokens, nodes, result, past, depth)) return false
-        };
+        } };
         item <- result.root;
         fallback <- no_node();
         fallback_mode <- 0:UInt8;
@@ -665,7 +706,8 @@ func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, no
             if (punct_at(source, tokens, result.next, past) == EQUAL) {
                 result.next <- result.next + 1:UInt64;
                 fallback_mode <- take_element_mode(source, tokens, result, past);
-                if (!parse_named_type_at(source, tokens, nodes, result, past, 1:UInt64)) return false;
+                if (parse_callable_kind_argument(source, tokens, nodes, result, past) == 0:UInt8 &&
+                    !parse_named_type_at(source, tokens, nodes, result, past, 1:UInt64)) return false;
                 fallback <- result.root;
                 (defaulted <- true):void
             } else { if (defaulted) {

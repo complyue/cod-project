@@ -3,13 +3,13 @@ using "./../syntax/ParserStorage.cod" { no_node, FormalMode, FormalMode { ValueF
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow, ModuleInterfaces, find_interface, generic_recipe_arity, closed_member_term_interface,
     InterfaceCallableKind { CheckedFunction }, RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
-    InterfacePayload { RecipeActionType, RecipeActionException, RecipeActionSymbol, GenericArray, GenericProduct, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeUpperBound, CallablePromise },
+    InterfacePayload { RecipeActionType, RecipeActionException, RecipeActionSymbol, GenericArray, GenericProduct, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeCallableKind, RecipeNominal, RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeUpperBound, CallablePromise },
 };
 
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
 export enum TypeCategory:UInt8 {
     UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType,
-    CheckedExceptionSet, IncomingSymbolSet, ActionEffectMember, ClosedActionType,
+    CheckedExceptionSet, IncomingSymbolSet, ActionEffectMember, ClosedActionType, CallableKindArgument,
 }
 export data TypeKey { category:TypeCategory, type_kind:UInt8, mode:UInt8, module:UInt64, identity:UInt64, }
 export array TypeKeys[UInt64]:TypeKey;
@@ -454,6 +454,15 @@ func read_member_application(members:const ConcreteMembers in M, actual:const Ty
         application.arity <= members.arguments.size - application.arguments
 }
 
+export func type_argument_domain_choice(type:const TypeKey in T) -> UInt8 where {const owner T} {
+    if (type.category == CallableKindArgument:TypeCategory) return type.identity:UInt8;
+    return if (type.mode == 0:UInt8) { 1:UInt8 } else { type.mode }
+}
+
+func matches_callable_kind(type:const TypeKey in T, kind:UInt8) -> bool where {const owner T} {
+    return type.category == CallableKindArgument:TypeCategory && type.mode == 0:UInt8 && type.identity == kind:UInt64
+}
+
 func type_term_end(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, term:UInt64,
     members:const ConcreteMembers in M, actual:const TypeKey in A, arguments:UInt64, arity:UInt64, depth:UInt64) -> UInt64
     where {const owner I, const owner M, const owner A} {
@@ -468,6 +477,9 @@ func type_term_end(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, 
         RecipeBuiltin { val kind <-, val mode <-, } -> {
             if (matches_builtin_term(actual, kind, mode)) return next;
             return no_node()
+        };
+        RecipeCallableKind { val kind <- } -> {
+            return if (matches_callable_kind(actual, kind)) { next } else { no_node() }
         };
         RecipeNominal { val defining_module <-, val declaration <-, val mode <-, } -> {
             if ((actual.category == (BitsNominal:TypeCategory) || actual.category == (NonBitsNominal:TypeCategory)) &&
@@ -564,6 +576,7 @@ export func compare_closed_type(rows:const ModuleInterfaces in I, past:UInt64,
     val bound <- no_node();
     return case rows[first:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, val mode <-, } | matches_builtin_term(type, kind, mode) -> next;
+        RecipeCallableKind { val kind <- } | matches_callable_kind(type, kind) -> next;
         RecipeNominal { val defining_module <-, val origin <- declaration, val mode <-, } |
             (type.category == (BitsNominal:TypeCategory) || type.category == (NonBitsNominal:TypeCategory)) &&
             type.module == defining_module && type.identity == origin && type.mode == canonical_element_mode(mode) -> next;
@@ -640,6 +653,9 @@ export func match_promise_term(rows:const ModuleInterfaces in I, first:UInt64, p
     case rows[term:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, val mode <-, } -> {
             return if (matches_builtin_term(actual, kind, mode)) { next } else { no_node() }
+        };
+        RecipeCallableKind { val kind <- } -> {
+            return if (matches_callable_kind(actual, kind)) { next } else { no_node() }
         };
         RecipeNominal { val defining_module <-, val declaration <-, val mode <-, } -> {
             if (actual.mode != canonical_element_mode(mode)) return no_node();
@@ -976,7 +992,8 @@ export func append_specialization_term(members:const ConcreteMembers in M, actua
         return true
     };
     if (actual.category == (ScalarType:TypeCategory) || actual.category == (BitsNominal:TypeCategory) ||
-        actual.category == (NonBitsNominal:TypeCategory)) return append_specialization_word(keys, next, actual);
+        actual.category == (NonBitsNominal:TypeCategory) || actual.category == (CallableKindArgument:TypeCategory))
+        return append_specialization_word(keys, next, actual);
     ref application = make MemberApplication {
         module <- 0:UInt64; declaration <- no_node(); arguments <- 0:UInt64; arity <- 0:UInt64
     };

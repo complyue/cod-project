@@ -242,7 +242,8 @@ export data ExprPayload =
     | OwnerRootRename { previous:NodeLink, actual:NodeId, required:NodeId, }
     | OwnerRootView { actual_owner:NodeId, schema:NodeId, renames:NodeId, }
     | ManagedConstruction { requested:NodeId, initializer:NodeId, reuser:NodeId, }
-    | FittedResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, };
+    | FittedResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, }
+    | CallableKindArgument { kind:UInt8, };
 
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };
@@ -2354,6 +2355,21 @@ export func type_item_modes(nodes:const ExprNodes in N, at:UInt64, fallback:bool
         Occupied { val syntax <- node, } -> case syntax.payload of {
             TypeListItem { val modes <-, val fallback_mode <-, } -> if (fallback) { fallback_mode } else { modes };
             TypeConstraint { val modes <-, } | !fallback -> modes;
+            _ -> 0:UInt8
+        };
+        Vacant -> 0:UInt8
+    }
+}
+
+# Disjoint from the val, ref and ptr parameter-domain bits.
+export func function_kind_mask() -> UInt8 { return 8:UInt8 }
+export func procedure_kind_mask() -> UInt8 { return 16:UInt8 }
+
+export func written_callable_kind(nodes:const ExprNodes in N, at:UInt64) -> UInt8 where {const owner N} {
+    if (at >= nodes.size) return 0:UInt8;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node } -> case syntax.payload of {
+            CallableKindArgument { val kind <- } -> kind;
             _ -> 0:UInt8
         };
         Vacant -> 0:UInt8

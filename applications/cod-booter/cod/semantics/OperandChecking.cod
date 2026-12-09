@@ -16693,7 +16693,7 @@ func infer_niladic_action(rows:const ModuleInterfaces in I, published:UInt64,
         result <- no_node(); owner_role <- no_node(); body_past <- no_node(); effects_past <- no_node();
         readonly <- false; family_effects <- false
     };
-    val issue <- select_action_method(rows, published, members, member, receiver_readonly, true, chosen);
+    val issue <- select_action_method(rows, published, members, member, receiver_readonly, NiladicAction:ReceiverActionShape, chosen);
     if (issue != 0:UInt8) return issue;
     if (chosen.field == no_node()) {
         if (!allow_body || !check_receiver_invocations(rows, published, members, member,
@@ -18136,8 +18136,10 @@ data ActionMethodSelection {
     body_past:UInt64, effects_past:UInt64, readonly:bool, family_effects:bool,
 }
 
+enum ReceiverActionShape:UInt8 { NiladicAction, UnaryAction, AnyAction, }
+
 func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M,
-    member:UInt64, receiver_readonly:bool, without_input:bool, chosen:ActionMethodSelection in C) -> UInt8
+    member:UInt64, receiver_readonly:bool, shape:ReceiverActionShape, chosen:ActionMethodSelection in C) -> UInt8
     where {const owner I, const owner M, owner C} {
     const ref product = members.products[member];
     val definition <- product.first_receiver_method;
@@ -18161,6 +18163,7 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
     val niladic <- false;
     val eligible <- false;
     val ambiguous <- false;
+    val matching <- 0:UInt64;
     ref scope = make ClosedTypeScope {
         published <- published; parameters <- 0:UInt64; arguments <- product.arguments; arity <- product.arity
     };
@@ -18168,7 +18171,9 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
         if (definition == no_node()) {
             if (ambiguous) return ambiguous_value_call();
             if (chosen.method == no_node()) return wrong_operand_type();
-            return if (chosen.field == no_node() && chosen.past == chosen.body_past) { 186:UInt8 } else { 0:UInt8 }
+            if (chosen.field == no_node() && (chosen.past == chosen.body_past || matching != 1:UInt64))
+                return 186:UInt8;
+            return 0:UInt8
         };
         head <- (find_interface(rows, published, product.module, definition)):UInt64;
         if (head >= published || rows[head:InterfaceRow].entry_count >= published - head)
@@ -18186,40 +18191,42 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
             };
             _ -> { return invalid_operand_tree() }
         };
-        if (effects != 0:UInt64) { (chosen.family_effects <- true):void };
-        if (niladic == without_input && (!receiver_readonly || readonly)) {
-            first <- head + 1:UInt64;
-            # The effect rows belong to invocation. They aren't part of
-            # the receiver, formal or result type terms.
-            entries <- rows[head:InterfaceRow].entry_count;
-            if (effects > entries || body_terms > entries - effects) return invalid_operand_tree();
-            past <- first + (entries - effects - body_terms);
-            receiver <- no_node();
-            signature_result <- no_node();
-            ordinal <- 0:UInt64;
-            eligible <- parameters == product.arity;
-            for (row in first .. past) {
-                case rows[row:InterfaceRow].payload of {
-                    RecipeParameter { val bits_required <-, } -> {
-                        if (ordinal >= product.arity) return unsupported_generic_type();
-                        eligible <- eligible &&
-                            (!bits_required || type_key_has_bits(members, members.arguments[product.arguments + ordinal]));
-                        (ordinal <- ordinal + 1:UInt64):void
-                    };
-                    RecipeReceiver { val owner_role <-, } -> {
-                        owner <- owner_role;
-                        (receiver <- row + 1:UInt64):void
-                    };
-                    RecipeResult -> { (signature_result <- row):void };
-                    RecipeUpperBound -> { return unsupported_generic_type() };
-                    _ -> {}
-                }
-            };
-            if (receiver >= past || signature_result >= past || ordinal != product.arity)
-                return unsupported_generic_type();
-            scope.parameters <- first;
-            if (eligible && compare_closed_type(rows, past, members.products, members.arrays, members.arguments,
-                key, receiver, 0:UInt64, scope) != no_node()) {
+        first <- head + 1:UInt64;
+        # The effect rows belong to invocation. They aren't part of
+        # the receiver, formal or result type terms.
+        entries <- rows[head:InterfaceRow].entry_count;
+        if (effects > entries || body_terms > entries - effects) return invalid_operand_tree();
+        past <- first + (entries - effects - body_terms);
+        receiver <- no_node();
+        signature_result <- no_node();
+        ordinal <- 0:UInt64;
+        eligible <- parameters == product.arity;
+        for (row in first .. past) {
+            case rows[row:InterfaceRow].payload of {
+                RecipeParameter { val bits_required <-, } -> {
+                    if (ordinal >= product.arity) return unsupported_generic_type();
+                    eligible <- eligible &&
+                        (!bits_required || type_key_has_bits(members, members.arguments[product.arguments + ordinal]));
+                    (ordinal <- ordinal + 1:UInt64):void
+                };
+                RecipeReceiver { val owner_role <-, } -> {
+                    owner <- owner_role;
+                    (receiver <- row + 1:UInt64):void
+                };
+                RecipeResult -> { (signature_result <- row):void };
+                RecipeUpperBound -> { return unsupported_generic_type() };
+                _ -> {}
+            }
+        };
+        if (receiver >= past || signature_result >= past || ordinal != product.arity)
+            return unsupported_generic_type();
+        scope.parameters <- first;
+        if (eligible && compare_closed_type(rows, past, members.products, members.arrays, members.arguments,
+            key, receiver, 0:UInt64, scope) != no_node()) {
+            matching <- matching + 1:UInt64;
+            if (effects != 0:UInt64) { (chosen.family_effects <- true):void };
+            if ((shape == AnyAction:ReceiverActionShape || niladic == (shape == NiladicAction:ReceiverActionShape)) &&
+                (!receiver_readonly || readonly)) {
                 if (chosen.method != no_node() && chosen.readonly == readonly) { (ambiguous <- true):void };
                 if (chosen.method == no_node() || (chosen.readonly && !readonly)) {
                     ambiguous <- false;
@@ -18248,7 +18255,7 @@ func check_action_result(rows:const ModuleInterfaces in I, published:UInt64, mem
         result <- no_node(); owner_role <- no_node(); body_past <- no_node(); effects_past <- no_node();
         readonly <- false; family_effects <- false
     };
-    val issue <- select_action_method(rows, published, members, member, receiver_readonly, true, chosen);
+    val issue <- select_action_method(rows, published, members, member, receiver_readonly, NiladicAction:ReceiverActionShape, chosen);
     if (issue != 0:UInt8) return issue;
     if (chosen.family_effects || chosen.field == no_node()) return 186:UInt8;
     const ref product = members.products[member];
@@ -18901,19 +18908,16 @@ data ComposedActionMethod {
 }
 
 func read_composed_action_method(rows:const ModuleInterfaces in I, published:UInt64,
-    product:const Product in P, header:UInt64, method:ComposedActionMethod in R) -> bool
-    where {const owner I, const owner P, owner R} {
+    header:UInt64, method:ComposedActionMethod in R) -> bool
+    where {const owner I, owner R} {
+    # Selection establishes that this is the sole method for the concrete member.
     if (header >= published || rows[header:InterfaceRow].entry_count >= published - header) return false;
-    # This invocation profile completes the incoming union from a single
-    # receiver method. Other families need their whole visible view checked.
-    if (product.first_receiver_method != rows[header:InterfaceRow].declaration) return false;
     val first <- header + 1:UInt64;
     val end <- first + rows[header:InterfaceRow].entry_count;
     val body_terms <- 0:UInt64;
     val effects <- 0:UInt64;
     case rows[header:InterfaceRow].payload of {
-        ReceiverCallMethod { val body <- body_terms, val count <- effects, val next_method <-, } -> {
-            if (next_method != no_node()) return false;
+        ReceiverCallMethod { val body <- body_terms, val count <- effects, } -> {
             body_terms <- body;
             (effects <- count):void
         };
@@ -18965,7 +18969,7 @@ func check_composed_action_call(rows:const ModuleInterfaces in I, published:UInt
         first <- 0:UInt64; body <- 0:UInt64; body_past <- 0:UInt64; past <- 0:UInt64;
         input <- no_node(); result <- no_node(); receiver_owner <- no_node()
     };
-    if (!read_composed_action_method(rows, published, members.products[member], header, method)) return 186:UInt8;
+    if (!read_composed_action_method(rows, published, header, method)) return 186:UInt8;
     if (method.input != no_node()) return wrong_argument_count();
     ref type = make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
     if (!scalar_generic_term(rows, method.first, method.body, method.result, members.arguments,
@@ -19956,7 +19960,7 @@ func prepare_composed_action_actual(rows:const ModuleInterfaces in I, published:
         first <- 0:UInt64; body <- 0:UInt64; body_past <- 0:UInt64; past <- 0:UInt64;
         input <- no_node(); result <- no_node(); receiver_owner <- no_node()
     };
-    if (!read_composed_action_method(rows, published, members.products[member], header, method))
+    if (!read_composed_action_method(rows, published, header, method))
         return unsupported_generic_type();
     return prepare_composed_action_contract(rows, published, members, member, header, method, actual)
 }
@@ -20010,12 +20014,12 @@ func prepare_composed_functor_contract(rows:const ModuleInterfaces in I, publish
         result <- no_node(); owner_role <- no_node(); body_past <- no_node(); effects_past <- no_node();
         readonly <- false; family_effects <- false
     };
-    val issue <- select_action_method(rows, published, members, member, readonly, false, chosen);
+    val issue <- select_action_method(rows, published, members, member, readonly, UnaryAction:ReceiverActionShape, chosen);
     if (issue != 0:UInt8) return issue;
     val header <- chosen.first - 1:UInt64;
     if (rows[header:InterfaceRow].callable_kind != CheckedFunction) return wrong_operand_type();
     if (chosen.field != no_node() ||
-        !read_composed_action_method(rows, published, members.products[member], header, method))
+        !read_composed_action_method(rows, published, header, method))
         return unsupported_generic_type();
     return prepare_composed_action_contract(rows, published, members, member, header, method, actual)
 }
@@ -20114,38 +20118,27 @@ func prepare_nominal_action_actual(rows:const ModuleInterfaces in I, published:U
 }
 
 func prepare_direct_composed_action(rows:const ModuleInterfaces in I, published:UInt64,
-    members:ConcreteMembers in M, member:UInt64, readonly:bool, without_input:bool,
+    members:ConcreteMembers in M, member:UInt64, readonly:bool, shape:ReceiverActionShape,
     actual:PreparedActionActual in A) -> UInt8 where {const owner I, owner M, owner A} {
     ref selected = make ActionMethodSelection {
         method <- no_node(); first <- no_node(); past <- no_node(); field <- no_node();
         result <- no_node(); owner_role <- no_node(); body_past <- no_node(); effects_past <- no_node();
         readonly <- false; family_effects <- false
     };
-    val issue <- select_action_method(rows, published, members, member, readonly, without_input, selected);
+    val issue <- select_action_method(rows, published, members, member, readonly, shape, selected);
     if (issue != 0:UInt8) return issue;
     if (selected.field != no_node()) return unsupported_generic_type();
-    if (without_input && !check_receiver_invocations(rows, published, members, member, selected.first,
+    val niladic <- case rows[(selected.first - 1:UInt64):InterfaceRow].payload of {
+        ReceiverCallMethod { val niladic <- } -> niladic;
+        _ -> { return invalid_operand_tree() }
+    };
+    if (niladic && !check_receiver_invocations(rows, published, members, member, selected.first,
         selected.result, selected.owner_role, no_node(), selected.past, selected.body_past, selected.effects_past))
         return unsupported_generic_type();
     actual.member <- member;
     actual.method <- selected.first - 1:UInt64;
     actual.method_module <- members.products[member].module;
     return prepare_composed_action_actual(rows, published, members, member, actual.method, actual)
-}
-
-# A factory result carries its receiver, so the argument can expose
-# the completed invocation contract without executing that receiver.
-func prepare_composed_action_argument(rows:const ModuleInterfaces in I, published:UInt64,
-    members:ConcreteMembers in M, member:UInt64, readonly:bool,
-    actual:PreparedActionActual in A) -> UInt8 where {const owner I, owner M, owner A} {
-    const ref product = members.products[member];
-    val header <- find_interface(rows, published, product.module, product.first_receiver_method);
-    if (header >= published:InterfaceRow) return unsupported_generic_type();
-    return case rows[header].payload of {
-        ReceiverCallMethod { val niladic <-, val next_method <-, } | next_method == no_node() ->
-            prepare_direct_composed_action(rows, published, members, member, readonly, niladic, actual);
-        _ -> unsupported_generic_type()
-    }
 }
 
 func prepare_stored_action_actual(facts:const OperandFacts in F, operand:UInt64, module:UInt64,
@@ -20278,9 +20271,9 @@ func prepare_action_actuals(nodes:const ExprNodes in N, names:const NameBindings
                     prepare_nominal_action_actual(source, local_count, members, module,
                         members.products[member].declaration, method, actuals[count])
                 } else { if (members.products[member].module == module) {
-                    prepare_composed_action_argument(source, local_count, members, member, readonly, actuals[count])
+                    prepare_direct_composed_action(source, local_count, members, member, readonly, AnyAction:ReceiverActionShape, actuals[count])
                 } else {
-                    prepare_composed_action_argument(defining, published, members, member, readonly, actuals[count])
+                    prepare_direct_composed_action(defining, published, members, member, readonly, AnyAction:ReceiverActionShape, actuals[count])
                 } }):void
             } else { if (record_loan_operand(facts, operand)) {
                 home <- if (facts[operand].identity_module == 0:UInt64) { module } else { (facts[operand].identity_module) };
@@ -20991,7 +20984,7 @@ func retain_composed_action_operand(rows:const ModuleInterfaces in I, published:
         first <- 0:UInt64; body <- 0:UInt64; body_past <- 0:UInt64; past <- 0:UInt64;
         input <- no_node(); result <- no_node(); receiver_owner <- no_node()
     };
-    if (!read_composed_action_method(rows, published, product, header, method)) return unsupported_generic_type();
+    if (!read_composed_action_method(rows, published, header, method)) return unsupported_generic_type();
     return retain_action_entry(work, product, member, argument, method.first, method.body, method.body_past)
 }
 
@@ -21090,7 +21083,8 @@ func check_composed_action_return(rows:const ModuleInterfaces in I, published:UI
     };
     val issue <- if (method == no_node()) {
         prepare_direct_composed_action(rows, published, members, member,
-            facts[value].target_readonly != 0:UInt8, input == no_node(), action)
+            facts[value].target_readonly != 0:UInt8,
+            if (input == no_node()) { NiladicAction:ReceiverActionShape } else { UnaryAction:ReceiverActionShape }, action)
     } else { prepare_composed_action_actual(rows, published, members, member, method, action) };
     if (issue != 0:UInt8) return issue;
     if (facts[result].action_function_only && !action.function_only) return wrong_return_type();

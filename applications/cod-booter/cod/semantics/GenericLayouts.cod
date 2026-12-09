@@ -8,7 +8,7 @@ using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow,
     ModuleInterfaces, find_interface, generic_product_interface, generic_array_interface, generic_abstract_interface, generic_callable_interface,
     generic_recipe_arity, enum_type, sum_type,
-    InterfacePayload { GenericProduct, ProductSpecialization, GenericArray, GenericAbstract, GenericCallable, RecipeParameter, RecipeField, RecipeBuiltin, RecipeNominal,
+    InterfacePayload { GenericProduct, ProductSpecialization, GenericArray, GenericAbstract, GenericCallable, RecipeParameter, RecipeField, RecipeBuiltin, RecipeCallableKind, RecipeNominal,
         RecipeTypeParameter, RecipeApplication, RecipeFormal, RecipeHereFormal, RecipeOwner, RecipeRequiredRoot, RecipeResult, RecipeNullInitializer, RecipeWordInitializer },
     RecipeResultMode { ReferenceRecipe },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
@@ -20,9 +20,9 @@ using "./NativeDeclarations.cod" {
 
 using "./GenericTypes.cod" {
     ConcreteMembers, Product, TypeKey, TypeKeys, MemberField, MemberInitializerWrite, same_type,
-    TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType },
+    TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType, CallableKindArgument },
     matches_member_application, find_member_field, type_key_has_bits, intrinsic_array_declaration, array_recipe_past, array_recipe_body,
-    find_intrinsic_array_member, write_intrinsic_array_member, type_argument_ordinal, action_effect_set,
+    find_intrinsic_array_member, write_intrinsic_array_member, type_argument_ordinal, action_effect_set, type_argument_domain_choice, store_type_key,
 };
 
 array ConstructorChecks[UInt64]:bool;
@@ -327,8 +327,7 @@ func select_product_specialization(rows:const ModuleInterfaces in I, published:U
                 RecipeParameter { val mode_mask <- modes } -> mode_mask;
                 _ -> { return false }
             };
-            mode <- arguments[start + ordinal].mode;
-            if (mode == 0:UInt8) { (mode <- 1:UInt8):void };
+            mode <- type_argument_domain_choice(arguments[start + ordinal]);
             matches <- matches && (modes == 0:UInt8 || (modes / mode) % 2:UInt8 != 0:UInt8)
         };
         if (matches) {
@@ -655,7 +654,6 @@ func complete_type_arguments(names:const NameBindings in B, work:const NameWork 
     val active <- 0:UInt64;
     val ready <- false;
     val admitted <- 0:UInt8;
-    val selected <- 0:UInt8;
     val choice <- 0:UInt8;
     ref fallback = make TypeCursor {
         next <- no_node(); past <- no_node(); parameters <- parameter; arguments <- arguments; arity <- 0:UInt64
@@ -690,11 +688,11 @@ func complete_type_arguments(names:const NameBindings in B, work:const NameWork 
             layouts.active_count <- active;
             if (!ready || fallback.next != fallback.past) return false
         };
-        selected <- members.arguments[arguments + ordinal].mode;
         if (admitted == 0:UInt8) {
-            if (selected != 0:UInt8) return false
+            if (members.arguments[arguments + ordinal].mode != 0:UInt8 ||
+                members.arguments[arguments + ordinal].category == CallableKindArgument:TypeCategory) return false
         } else {
-            choice <- if (selected == 0:UInt8) { 1:UInt8 } else { selected };
+            choice <- type_argument_domain_choice(members.arguments[arguments + ordinal]);
             if ((admitted / choice) % 2:UInt8 == 0:UInt8) return false;
             if (choice == 1:UInt8) { (members.arguments[arguments + ordinal].mode <- 0:UInt8):void }
         };
@@ -731,6 +729,10 @@ func read_type(names:const NameBindings in B, work:const NameWork in J, schemas:
             result.type_kind <- kind;
             result.mode <- mode;
             (result.identity <- 0:UInt64):void;
+            return true
+        };
+        RecipeCallableKind { val kind <- } -> {
+            store_type_key(result, CallableKindArgument:TypeCategory, 0:UInt8, 0:UInt8, 0:UInt64, kind:UInt64);
             return true
         };
         RecipeNominal { val defining_module <-, val declaration <-, val mode <-, } -> {
@@ -784,8 +786,9 @@ func read_type(names:const NameBindings in B, work:const NameWork in J, schemas:
                     members.arguments[first + argument], depth + 1:UInt64)) return false
             };
             if (intrinsic) {
-                if (members.arguments[first].mode != 0:UInt8 || members.arguments[first + 1:UInt64].mode != 0:UInt8)
-                    return false;
+                if (members.arguments[first].mode != 0:UInt8 || members.arguments[first + 1:UInt64].mode != 0:UInt8 ||
+                    members.arguments[first].category == CallableKindArgument:TypeCategory ||
+                    members.arguments[first + 1:UInt64].category == CallableKindArgument:TypeCategory) return false;
                 member <- complete_intrinsic_array(members, layouts, first, arguments);
                 if (member == no_node()) return false;
                 result.category <- (ConcreteArrayType:TypeCategory);

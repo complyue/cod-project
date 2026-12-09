@@ -5,7 +5,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./NameResolution.cod" { action_signature_type, action_local_binding, owned_region_binding, symbolic_selection, procedure_symbol_binding };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
-using "./NameResolution.cod" { bound_type_application, written_product_specialization };
+using "./NameResolution.cod" { bound_type_application, written_product_specialization, applied_product_binding };
 using "./NameResolution.cod" TypeAssertionSelection { ConstantEnumAssertion, ConstantNumericAssertion };
 using "./NameResolution.cod" { static_array_literal_binding, builtin_bool };
 using "./../NativeLLVM.cod" llvm_decimal_bits;
@@ -20,7 +20,7 @@ using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,
-    type_parameter_default, type_parameter_bound, type_parameter_requires_bits, required_type_argument_count, type_item_modes,
+    type_parameter_default, type_parameter_bound, type_parameter_requires_bits, required_type_argument_count, type_item_modes, written_callable_kind,
     DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration, GenericAbstractTypeDeclaration, NamedRegion, NominalRecord },
     StructuralOwnerSites, inspect_product_owner,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
@@ -76,7 +76,7 @@ using "./../graph/ModuleExportStorage.cod" {
         RecipeActionType, RecipeActionSlot, RecipeActionException, RecipeActionSymbol,
         RecipeActionEffectParameter, CallablePromise, ClosedMemberTerm, RecipeParameter, RecipeOwner, RecipeUpperBound,
         RecipeRequiredRoot,
-        RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication, RawExtentField,
+        RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeField, RecipeResult, RecipeBuiltin, RecipeCallableKind, RecipeNominal, RecipeTypeParameter, RecipeApplication, RawExtentField,
         RecipeNullInitializer, RecipeWordInitializer, RecipeArgumentInitializer, RecipeReturnNull,
         RecipeBodyLoanCall, RecipeBodyHereCall, RecipeBodyFamilyCall, RecipeBodyNestedCall,
         RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeManagedClaim, RecipeBodyMake, RecipeBodyCopyString, RecipeBodyMakeOffer, RecipeBodyBoolean, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyPredicate, RecipeBodyRelation, RecipeBodyShortCircuit, RecipeBodyNot, RecipeBodyConditionalWord, RecipeBodyWord, RecipeBodyEnum, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyArithmetic, RecipeBodyWordLocal, RecipeBodyWordStore, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedWrite, RecipeBodyIndexedReturn, RecipeBodyIndex },
@@ -129,6 +129,9 @@ func append_type_term(nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, marker:UInt64, mode:UInt8) -> bool
     where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     if (marker >= writer.used) return false;
+    val callable_kind <- written_callable_kind(nodes, marker);
+    if (callable_kind != 0:UInt8) return (mode == 0:UInt8 || mode == callable_kind) &&
+        append_recipe(interfaces, writer, marker, 0:UInt64, 0:UInt64, make RecipeCallableKind { kind <- callable_kind });
     val kind <- names[marker].kind;
     if (kind == action_signature_type()) {
         return mode == 0:UInt8 && append_action_type(nodes, names, selected, work, interfaces, writer, marker)
@@ -2585,14 +2588,13 @@ func stage_receiver_method(source:const SourceBytes in S, nodes:const ExprNodes 
     } else { no_node() };
     val nominal <- names[site].declaration;
     val generic <- names[nominal].kind == generic_product_binding();
-    if (generic && receiver.target_type != no_node() && names[receiver.target_type].kind != closed_product_binding() &&
-        field == no_node() && effects_site == no_node()) return false;
     val start <- writer.next;
     if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {})) return false;
     val count <- append_callable_signature(nodes, names, selected, work, interfaces, writer, site, head, false, no_node());
     if (count == no_node() ||
         !append_members(nodes, names, selected, work, interfaces, writer, signature.parameter_tail, false)) return false;
-    if (generic && count == 0:UInt64 && effects_site != no_node()) {
+    if (generic && count == 0:UInt64 && (effects_site != no_node() ||
+        (field == no_node() && names[receiver.target_type].kind == applied_product_binding()))) {
         ref product = make GenericProductSites {
             name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
         };
@@ -2608,7 +2610,8 @@ func stage_receiver_method(source:const SourceBytes in S, nodes:const ExprNodes 
     if (generic && field == no_node() &&
         ((!callable.function_form && signature.parameter_tail == no_node()) || count != 0:UInt64) &&
         !append_receiver_invocations(source, nodes, names, work, interfaces, writer, site, callable.body)) {
-        if (writer.exhausted) return false;
+        if (writer.exhausted ||
+            (effects_site == no_node() && names[receiver.target_type].kind != closed_product_binding())) return false;
         (writer.next <- body_first):void
     };
     val effect_first <- writer.next;
