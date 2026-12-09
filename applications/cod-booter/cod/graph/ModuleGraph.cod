@@ -6045,12 +6045,12 @@ func write_dbmr_caller(edges:DbmrCallers in E, at:UInt64, scope:UInt64, next:UIn
 }
 
 proc report_dbmr_binding_limit(handle diagnostic:DiagnosticDestination in D, strings:const StringTable in G,
-    index:const ModuleIndex in G, use:const ImportedSelectionUse in U, run:DiagnosticRuns in G)
-    -> CompilerStatus where {owner D, const owner U, owner G} {
+    index:const ModuleIndex in G, module:UInt64, line:UInt64, column:UInt64, run:DiagnosticRuns in G)
+    -> CompilerStatus where {owner D, owner G} {
     ref path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
-    if (!checked_module_key(index.visits, index.visits.length, strings.used, use.module, path))
+    if (!checked_module_key(index.visits, index.visits.length, strings.used, module, path))
         return ScratchFailed;
-    ref position = make SourcePosition { line <- use.line; column <- use.column };
+    ref position = make SourcePosition { line <- line; column <- column };
     ref absent = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64 };
     return rejected_after(report_stored_rejection(diagnostic, 0:UInt8, 248:UInt8, position, position, absent,
         strings.bytes, path.first, path.past, run))
@@ -6168,7 +6168,8 @@ proc complete_dbmr_binding_uses(handle diagnostic:DiagnosticDestination in D, st
             if (definition == 0:UInt64 ||
                 !checked_module_key(index.visits, index.visits.length, strings.used, definition, path) ||
                 path.first != units[unit].name_first || path.past != units[unit].name_past)
-                return report_dbmr_binding_limit(diagnostic, strings, index, demand[use], run);
+                return report_dbmr_binding_limit(diagnostic, strings, index,
+                    demand[use].module, demand[use].line, demand[use].column, run);
             (covered[target] <- covered[target] + 1:UInt64):void
         }
     };
@@ -6207,7 +6208,8 @@ proc complete_dbmr_binding_uses(handle diagnostic:DiagnosticDestination in D, st
     };
     for (use in 0:UInt64 .. objects.imported_selection_used) {
         if (covered[demand[use].entry] != 0:UInt64)
-            return report_dbmr_binding_limit(diagnostic, strings, index, demand[use], run)
+            return report_dbmr_binding_limit(diagnostic, strings, index,
+                    demand[use].module, demand[use].line, demand[use].column, run)
     };
     return Complete
 }
