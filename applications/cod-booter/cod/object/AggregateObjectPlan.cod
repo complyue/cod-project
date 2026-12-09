@@ -1694,6 +1694,18 @@ func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:
     return true
 }
 
+func prepare_inferred_member_projection(members:const ConcreteMembers in L, plans:ObjectAggregateSites in P,
+    at:UInt64, receiver:UInt64, index:UInt64) -> bool where {const owner L, owner P} {
+    if (index >= members.field_count) return false;
+    const ref field = members.fields[index];
+    if (field.object_offset == no_node() || field.backed.size32 == 0:UInt64) return false;
+    (plans[at] <- make ProjectRecordField {
+        receiver <- receiver; offset <- field.object_offset; offset32 <- field.backed.offset32;
+        offset64 <- field.backed.offset64; scalar_bytes <- field.backed.size32
+    }):void;
+    return true
+}
+
 export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt64,
     cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     facts:const OperandFacts in F, layouts:const AggregateFacts in L, views:const SuppliedViews in L, members:const ConcreteMembers in L,
@@ -1942,17 +1954,21 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 };
                 if (facts[at].product_field != no_node()) {
                     if (!inspect_field_selection(nodes, revision, used, at, projection)) return at;
-                    argument_type.kind <- record_type();
-                    argument_type.defining_module <- facts[projection.receiver].identity_module;
-                    argument_type.identity <- facts[projection.receiver].identity;
-                    if (facts[at].kind == source_array_loan()) {
-                        field_row <- product_field_row(interfaces, published, argument_type.defining_module,
-                            argument_type.identity, facts[at].product_field);
-                        if (field_row == no_node() || !prepare_stored_array_projection(layouts, interfaces, published,
-                            argument_type.defining_module, field_row, projection.receiver, facts[at].owner, plans, at, false)) return at
+                    if (facts[projection.receiver].kind == generic_member_loan()) {
+                        if (!prepare_inferred_member_projection(members, plans, at, projection.receiver, facts[at].product_field)) return at
                     } else {
-                        if (!prepare_record_projection(interfaces, local_types, prefixes, argument_type, facts[at].product_field,
-                            projection.receiver, plans, at)) return at
+                        argument_type.kind <- record_type();
+                        argument_type.defining_module <- facts[projection.receiver].identity_module;
+                        argument_type.identity <- facts[projection.receiver].identity;
+                        if (facts[at].kind == source_array_loan()) {
+                            field_row <- product_field_row(interfaces, published, argument_type.defining_module,
+                                argument_type.identity, facts[at].product_field);
+                            if (field_row == no_node() || !prepare_stored_array_projection(layouts, interfaces, published,
+                                argument_type.defining_module, field_row, projection.receiver, facts[at].owner, plans, at, false)) return at
+                        } else {
+                            if (!prepare_record_projection(interfaces, local_types, prefixes, argument_type, facts[at].product_field,
+                                projection.receiver, plans, at)) return at
+                        }
                     }
                 };
                 if (facts[at].kind == prepared_product_argument() || facts[at].kind == prepared_slice_product_argument()) {

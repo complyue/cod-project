@@ -36,7 +36,7 @@ using "./NameResolution.cod" { unsupported_parameter_default, prepared_parameter
     DefaultArgumentBinding { DefaultLiteral, DefaultCallTarget } };
 using "./../syntax/ParserStorage.cod" { callable_group_header, first_parameter_default };
 using "./../syntax/ParserStorage.cod" { collect_default_recipe, ParameterDefaultRecipe { UnrepresentedDefault } };
-using "./CaseSchemas.cod" published_lexical_self_record;
+using "./CaseSchemas.cod" { published_lexical_self_record, lookup_product_member_field, member_field_kind };
 using "./CaseSchemas.cod" { bundled_reuse_type, ConstructorCaseFact { LexicalProductRoot, FreshRegionalRoot } };
 using "reuse/vector" { vector };
 using "./NameResolution.cod" { layout_nbytes_spelling, layout_alignment_spelling, shallow_spare_selector };
@@ -24999,6 +24999,35 @@ func check_composed_generic_call(source:const SourceBytes in S, nodes:const Expr
         revision, header, published, tail, supplier, links[at].forwarding_context_owner, !source_only, false)
 }
 
+# Inferred construction completes its member during operand checking. Field
+# selection uses that completed member and keeps the selected owner's place.
+func check_inferred_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    links:const NameWork in L, facts:OperandFacts in F, members:const ConcreteMembers in M,
+    interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I,
+    spelling_used:UInt64, module:UInt64, at:UInt64, used:UInt64, revision:UInt64,
+    selection:const FieldSelectionSites in X) -> UInt8
+    where {const owner S, const owner N, const owner L, owner F, const owner M, const owner I, const owner X} {
+    val receiver <- selection.receiver;
+    val owner_site <- facts[receiver].owner;
+    val member <- facts[receiver].identity;
+    if (facts[receiver].reception != borrowed_ref() || owner_site >= used ||
+        facts[receiver].target_presence != present_target()) return unproved_owner();
+    val field <- lookup_product_member_field(source, nodes, links, members.products, members.fields,
+        module, spellings, spelling_used, interfaces, published, member, selection.field, used, revision);
+    if (field == no_node()) return unknown_product_field();
+    val kind <- member_field_kind(members.arrays, members.fields, field);
+    val scalar_type <- declared_scalar(kind);
+    if (scalar_type == 0:UInt8) return unsupported_product_layout();
+    const ref checked = members.fields[field];
+    set_fact(facts, at, scalar_type, borrowed_ref(), owner_site,
+        if (brand_type(kind)) { checked.target.identity } else { 0:UInt64 }, 0:UInt8);
+    if (checked.target.module != module) { (facts[at].identity_module <- checked.target.module):void };
+    facts[at].target_readonly <- if (checked.readonly || checked.fixed) { 1:UInt8 }
+        else { (facts[receiver].target_readonly) };
+    (facts[at].product_field <- field):void;
+    return 0:UInt8
+}
+
 func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:NameWork in L,
                    selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
                    fields:const CaughtFieldUses in X, views:const SuppliedViews in H, members:ConcreteMembers in M, schemas:const AggregateFacts in A,
@@ -26337,6 +26366,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             return check_raw_layout_member(nodes, facts, at, receiver, names[field.field].kind);
         if (facts[receiver].kind == fitted_extent() || facts[receiver].kind == erased_extent())
             return check_extent_member(source, nodes, names, facts, at, used, field);
+        if (facts[receiver].kind == generic_member_loan())
+            return check_inferred_member_field(source, nodes, links, facts, members, interfaces, published,
+                spellings, spelling_used, generic.module, at, used, revision, field);
         val selected_result <- facts[receiver].selection;
         val operator_result <- selected_result < at &&
             arithmetic_call_kind(facts, selected_result) == selected_arithmetic_call();

@@ -2626,7 +2626,7 @@ func locate_local_product_member_field(source:const SourceBytes in S, nodes:cons
 
 # The placed path admits scalar words, required record references, and
 # required closed arrays with a supported element representation.
-func member_field_kind(arrays:const ArrayMembers in M, member_fields:const MemberFields in M, field:UInt64)
+export func member_field_kind(arrays:const ArrayMembers in M, member_fields:const MemberFields in M, field:UInt64)
     -> UInt8 where {const owner M} {
     val category <- member_fields[field].target.category;
     val kind <- member_fields[field].target.type_kind;
@@ -2676,6 +2676,20 @@ func read_member_array_schema(views:const SuppliedViews in V, interfaces:const M
     element.defining_module <- interfaces[header:InterfaceRow].type_module;
     (element.identity <- interfaces[header:InterfaceRow].type_identity):void;
     return true
+}
+
+export func lookup_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    work:const NameWork in W, products:const Products in M, fields:const MemberFields in M,
+    module:UInt64, spellings:const SourceBytes in G, spelling_used:UInt64,
+    interfaces:const ModuleInterfaces in G, published:UInt64, member:UInt64,
+    name:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner S, const owner N, const owner W, const owner M, const owner G} {
+    if (member >= products.size || !products[member].complete) return no_node();
+    if (products[member].module == module)
+        return locate_local_product_member_field(source, nodes, work, products, fields, module, member, name, used, revision);
+    val header <- (find_interface(interfaces, published, products[member].module, products[member].declaration)):UInt64;
+    return published_product_member_field(source, nodes, spellings, spelling_used, interfaces, published,
+        header, products, fields, member, name, used)
 }
 
 func prepare_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -2776,17 +2790,8 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
     if (member == no_node()) return true;
     if (member >= products.size || !products[member].complete)
         return case_problem(report, selection.field, unsupported_bits_construction());
-    val imported <- products[member].module != module;
-    val header <- if (imported) {
-        (find_interface(interfaces, published, products[member].module, products[member].declaration)):UInt64
-    } else { no_node() };
-    val field <- if (imported) {
-        published_product_member_field(source, nodes, spellings, spelling_used, interfaces, published,
-            header, products, member_fields, member, selection.field, used)
-    } else {
-        locate_local_product_member_field(source, nodes, work, products, member_fields, module, member,
-            selection.field, used, revision)
-    };
+    val field <- lookup_product_member_field(source, nodes, work, products, member_fields,
+        module, spellings, spelling_used, interfaces, published, member, selection.field, used, revision);
     if (field == no_node()) return case_problem(report, selection.field, unknown_inline_field());
     if (member_fields[field].mode == ValueFormal && member_fields[field].target.category == ConcreteProductType) {
         (facts[site] <- make ProductMemberInlineField {
