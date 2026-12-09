@@ -8930,7 +8930,8 @@ func read_stored_action(nodes:const ExprNodes in N, names:const NameBindings in 
 
 func invoke_action_view(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
-    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, input:UInt64) -> void
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, input:UInt64,
+    result32:UInt64, result64:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
@@ -8942,7 +8943,14 @@ func invoke_action_view(nodes:const ExprNodes in N, names:const NameBindings in 
     emit(code, plan, pass_argument(), selected, 0:UInt64);
     emit(code, plan, pass_argument(), controller, 0:UInt64);
     command(code, plan, invoke_stored_action(), tag, slot(at), call_category(), call_site());
-    propagate_invocation_failure(code, plan, state, slot(at), no_node())
+    propagate_invocation_failure(code, plan, state, slot(at), no_node());
+    if (result32 != 0:UInt64) {
+        val width <- new_slot(plan);
+        val extent <- new_slot(plan);
+        command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+        choose_graph_word(code, plan, state, extent, width, result32, result64);
+        command(code, plan, region_address(), slot(at), controller, slot(at), extent)
+    }
 }
 
 func invoke_nominal_action(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -10748,8 +10756,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     at, receiver, offset32, offset64);
                 return
             };
-            InvokeStoredAction { val input <-, } -> {
-                invoke_action_view(nodes, names, links, interfaces, facts, sites, code, plan, state, at, input);
+            InvokeStoredAction { val input <-, val result32 <-, val result64 <-, } -> {
+                invoke_action_view(nodes, names, links, interfaces, facts, sites, code, plan, state, at, input, result32, result64);
                 return
             };
             InvokeNominalAction { val receiver <-, val argument <-, val method <-, val local <-, } -> {
@@ -13998,7 +14006,11 @@ func lower_stored_action_entry(code:NativeCommands in C, plan:NativePlan in P, s
     choose_graph_word(code, plan, state, extent, width, size32, size64);
     command(code, plan, region_address(), receiver, controller, locator, extent);
     graph_field_address(code, plan, state, field, receiver, width, projection32, projection64);
-    transfer_record_scalar(code, plan, state, field, returned_word(), controller, bytes, false);
+    if (bytes == 0:UInt64) {
+        access_graph_edge(code, plan, state, width, field, returned_word(), false)
+    } else {
+        transfer_record_scalar(code, plan, state, field, returned_word(), controller, bytes, false)
+    };
     command(code, plan, return_outcome(), returned_word(), pending_category(), pending_site(),
         if (plan.here_outcomes) { pending_target() } else { 0:UInt64 });
 }

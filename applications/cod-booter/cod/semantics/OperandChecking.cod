@@ -1,5 +1,5 @@
 using "./NameResolution.cod" { action_signature_type, nominal_receiver_method_binding, implicit_receiver_binding };
-using "./GenericInterfaces.cod" action_member_value_term;
+using "./GenericInterfaces.cod" action_member_result_term;
 using "./../syntax/ParserStorage.cod" { ActionLocalSites, ActionSignatureSites, inspect_action_local, inspect_action_signature };
 using "./NameResolution.cod" action_local_binding;
 using "./NameResolution.cod" function_local_binding;
@@ -16559,16 +16559,25 @@ func action_receiver_scalar_projection(rows:const ModuleInterfaces in I, publish
     return 0:UInt8
 }
 
-func matches_action_field_result(rows:const ModuleInterfaces in I, published:UInt64, product_module:UInt64,
-    product:UInt64, signature:UInt64, kind:UInt8, module:UInt64, identity:UInt64) -> bool where {const owner I} {
-    val term <- action_member_value_term(rows, published, product_module, product, signature);
-    if (term == no_node() || !scalar_kind(kind)) return false;
-    return case rows[term:InterfaceRow].payload of {
+func check_stored_action_result(rows:const ModuleInterfaces in I, published:UInt64, product_module:UInt64,
+    product:UInt64, signature:UInt64, kind:UInt8, module:UInt64, identity:UInt64, readonly:bool) -> UInt8
+    where {const owner I} {
+    val term <- action_member_result_term(rows, published, product_module, product, signature);
+    if (term == no_node()) return wrong_operand_type();
+    case rows[(term - 1:UInt64):InterfaceRow].payload of {
+        RecipeActionSlot { val mode <-, val target_readonly <- readonly, } -> {
+            if ((mode == ReferenceFormal) != (kind == record_type())) return wrong_operand_type();
+            if (readonly && !target_readonly) return expected_writable_place()
+        };
+        _ -> { return invalid_operand_tree() }
+    };
+    val matches <- case rows[term:InterfaceRow].payload of {
         RecipeBuiltin { val result <- kind, } -> native_scalar(kind) && kind == declared_scalar(result);
         RecipeNominal { val defining_module <-, val declaration <-, } ->
-            module == defining_module && identity == declaration;
+            (kind == record_type() || scalar_kind(kind)) && module == defining_module && identity == declaration;
         _ -> false
-    }
+    };
+    return if (matches) { 0:UInt8 } else { wrong_operand_type() }
 }
 
 func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -16586,11 +16595,13 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
     val kind <- 0:UInt8;
     val result_module <- 0:UInt64;
     val identity <- no_node();
+    val result_readonly <- false;
     if (selected_view) {
         kind <- facts[input].scalar_backing;
-        result_module <- if (brand_type(kind) && facts[input].identity_module == 0:UInt64) { module }
+        result_module <- if ((brand_type(kind) || kind == record_type()) && facts[input].identity_module == 0:UInt64) { module }
             else { (facts[input].identity_module) };
-        (identity <- facts[input].identity):void
+        identity <- facts[input].identity;
+        (result_readonly <- facts[input].target_readonly != 0:UInt8):void
     } else {
         val member <- facts[input].identity;
         if (member >= members.product_count || !members.products[member].complete) return unsupported_generic_type();
@@ -16598,30 +16609,36 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
             val declaration <- names[input].declaration;
             if (declaration >= input || facts[declaration].kind != action_receiver_loan()) return unsupported_generic_type();
             field <- facts[declaration].action_field;
-            if (field >= members.field_count ||
-                (members.fields[field].mode != ValueFormal && members.fields[field].mode != ExplicitValueFormal))
-                return wrong_operand_type()
+            if (field >= members.field_count) return wrong_operand_type();
+            if (members.fields[field].mode == ReferenceFormal) {
+                if (members.fields[field].target.type_kind != record_type()) return wrong_operand_type();
+                (result_readonly <- facts[declaration].target_readonly != 0:UInt8):void
+            } else {
+                if (members.fields[field].mode != ValueFormal && members.fields[field].mode != ExplicitValueFormal)
+                    return wrong_operand_type()
+            }
         } else {
             val readonly <- facts[input].target_readonly != 0:UInt8;
-            val issue <- if (members.products[member].module == module) {
+            val projection_issue <- if (members.products[member].module == module) {
                 action_receiver_scalar_projection(local, local_count, members, member, readonly, field)
             } else {
                 action_receiver_scalar_projection(interfaces, published, members, member, readonly, field)
             };
-            if (issue != 0:UInt8) return issue
+            if (projection_issue != 0:UInt8) return projection_issue
         };
-        kind <- declared_scalar(members.fields[field].target.type_kind);
+        kind <- if (members.fields[field].mode == ReferenceFormal) { record_type() }
+            else { declared_scalar(members.fields[field].target.type_kind) };
         result_module <- members.fields[field].target.module;
         (identity <- members.fields[field].target.identity):void
     };
     val home <- members.products[product].module;
     val definition <- members.products[product].declaration;
-    val matches <- if (home == module) {
-        matches_action_field_result(local, local_count, home, definition, signature, kind, result_module, identity)
+    val issue <- if (home == module) {
+        check_stored_action_result(local, local_count, home, definition, signature, kind, result_module, identity, result_readonly)
     } else {
-        matches_action_field_result(interfaces, published, home, definition, signature, kind, result_module, identity)
+        check_stored_action_result(interfaces, published, home, definition, signature, kind, result_module, identity, result_readonly)
     };
-    if (!matches) return wrong_operand_type();
+    if (issue != 0:UInt8) return issue;
     facts[initializer].action_field <- field;
     return 0:UInt8
 }
@@ -16632,32 +16649,53 @@ func stored_result_brand(rows:const ModuleInterfaces in I, published:UInt64, mod
     return head < published && rows[head:InterfaceRow].interface_kind == numeric_brand_type()
 }
 
-func prepare_stored_action_view(rows:const ModuleInterfaces in I, published:UInt64,
+func prepare_stored_action_view(names:const NameBindings in B, rows:const ModuleInterfaces in I, published:UInt64,
     product_module:UInt64, product:UInt64, signature:UInt64, facts:OperandFacts in F, site:UInt64, owner_site:UInt64,
     module:UInt64, local:const ModuleInterfaces in L, local_count:UInt64,
     imported:const ModuleInterfaces in G, imported_count:UInt64) -> UInt8
-    where {const owner I, owner F, const owner L, const owner G} {
-    val result <- action_member_value_term(rows, published, product_module, product, signature);
+    where {const owner B, const owner I, owner F, const owner L, const owner G} {
+    val result <- action_member_result_term(rows, published, product_module, product, signature);
     if (result == no_node()) return unsupported_generic_type();
     # Effectful views still need ordinary admission under their declared ceilings.
     if (!(case rows[(result - 2:UInt64):InterfaceRow].payload of {
         RecipeActionType { val entries <-, } -> entries == 2:UInt64;
         _ -> false
     })) return unsupported_generic_type();
+    val by_reference <- false;
+    val readonly <- false;
+    val target <- (no_node()):InterfaceRow;
+    case rows[(result - 1:UInt64):InterfaceRow].payload of {
+        RecipeActionSlot { val mode <-, val access <- readonly, } -> {
+            by_reference <- mode == ReferenceFormal;
+            (readonly <- access):void
+        };
+        _ -> { return invalid_operand_tree() }
+    };
     case rows[result:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, } -> {
-            if (!scalar_kind(declared_scalar(kind))) return wrong_operand_type();
+            if (by_reference || !scalar_kind(declared_scalar(kind))) return wrong_operand_type();
             set_fact(facts, site, stored_action_loan(), borrowed_ref(), owner_site, 0:UInt64, 0:UInt8);
             (facts[site].scalar_backing <- declared_scalar(kind)):void
         };
         RecipeNominal { val defining_module <-, val declaration <-, } -> {
-            if (!(if (defining_module == module) {
-                stored_result_brand(local, local_count, defining_module, declaration)
+            if (by_reference) {
+                if (defining_module == module) {
+                    if (declaration >= names.size || names[declaration].kind != record_type()) return wrong_operand_type()
+                } else {
+                    target <- find_interface(imported, imported_count, defining_module, declaration);
+                    if (target >= imported_count:InterfaceRow || imported[target].interface_kind != record_type())
+                        return wrong_operand_type()
+                }
             } else {
-                stored_result_brand(imported, imported_count, defining_module, declaration)
-            })) return unsupported_generic_type();
+                if (!(if (defining_module == module) {
+                    stored_result_brand(local, local_count, defining_module, declaration)
+                } else {
+                    stored_result_brand(imported, imported_count, defining_module, declaration)
+                })) return unsupported_generic_type()
+            };
             set_fact(facts, site, stored_action_loan(), borrowed_ref(), owner_site, declaration, 0:UInt8);
-            facts[site].scalar_backing <- numeric_brand_type();
+            facts[site].scalar_backing <- if (by_reference) { record_type() } else { numeric_brand_type() };
+            facts[site].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
             (facts[site].identity_module <- if (defining_module == module) { 0:UInt64 } else { defining_module }):void
         };
         _ -> { return wrong_operand_type() }
@@ -16665,17 +16703,17 @@ func prepare_stored_action_view(rows:const ModuleInterfaces in I, published:UInt
     return 0:UInt8
 }
 
-func check_stored_action_field(members:const ConcreteMembers in M, member:UInt64, signature:UInt64,
+func check_stored_action_field(names:const NameBindings in B, members:const ConcreteMembers in M, member:UInt64, signature:UInt64,
     facts:OperandFacts in F, site:UInt64, owner_site:UInt64, module:UInt64,
     local:const ModuleInterfaces in L, local_count:UInt64, imported:const ModuleInterfaces in I, published:UInt64)
-    -> UInt8 where {const owner M, owner F, const owner L, const owner I} {
+    -> UInt8 where {const owner B, const owner M, owner F, const owner L, const owner I} {
     val home <- members.products[member].module;
     val definition <- members.products[member].declaration;
     return if (home == module) {
-        prepare_stored_action_view(local, local_count, home, definition, signature, facts, site, owner_site,
+        prepare_stored_action_view(names, local, local_count, home, definition, signature, facts, site, owner_site,
             module, local, local_count, imported, published)
     } else {
-        prepare_stored_action_view(imported, published, home, definition, signature, facts, site, owner_site,
+        prepare_stored_action_view(names, imported, published, home, definition, signature, facts, site, owner_site,
             module, local, local_count, imported, published)
     }
 }
@@ -16688,6 +16726,9 @@ func compatible_action_view(nodes:const ExprNodes in N, facts:const OperandFacts
         facts[expected].identity_module != facts[actual].identity_module) return wrong_operand_type();
     if (facts[expected].owner != facts[actual].owner)
         return owner_conflict(nodes, facts[expected].owner, facts[actual].owner);
+    if (facts[expected].scalar_backing == record_type() &&
+        facts[expected].target_readonly == 0:UInt8 && facts[actual].target_readonly != 0:UInt8)
+        return expected_writable_place();
     return 0:UInt8
 }
 
@@ -16701,23 +16742,39 @@ func check_action_view_type(nodes:const ExprNodes in N, names:const NameBindings
     ref result = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (!inspect_action_signature(nodes, revision, used, annotation, signature) ||
         signature.input_tail != no_node() || signature.throwing != no_node() ||
-        signature.incoming != no_node() || signature.result_mode != ValueFormal ||
+        signature.incoming != no_node() ||
+        (signature.result_mode != ValueFormal && signature.result_mode != ReferenceFormal) ||
         !describe_type(nodes, names, selected, signature.result_type, 0:UInt64, revision, used, result))
         return unsupported_generic_type();
-    val kind <- declared_scalar(result.kind);
-    if (!native_scalar(kind) && kind != numeric_brand_type()) return unsupported_generic_type();
+    val reference <- signature.result_mode == ReferenceFormal;
+    val kind <- if (reference) { (result.kind) } else { declared_scalar(result.kind) };
+    if (reference) {
+        if (kind != record_type()) return unsupported_generic_type()
+    } else {
+        if (!native_scalar(kind) && kind != numeric_brand_type()) return unsupported_generic_type()
+    };
     val owner_site <- names[signature.owner_name].declaration;
     if (owner_site >= site || (!owner_parameter(nodes, owner_site) &&
         region_placement_access(nodes, owner_site) == NotRegionHolder)) return unproved_owner();
+    if (reference && (signature.result_owner >= site || names[signature.result_owner].declaration != owner_site))
+        return unproved_owner();
     set_fact(facts, site, stored_action_loan(), borrowed_ref(), owner_site,
-        if (kind == numeric_brand_type()) { result.identity } else { 0:UInt64 }, 0:UInt8);
+        if (reference || kind == numeric_brand_type()) { result.identity } else { 0:UInt64 }, 0:UInt8);
+    facts[site].target_readonly <- if (reference && signature.readonly) { 1:UInt8 } else { 0:UInt8 };
     facts[site].scalar_backing <- kind;
     facts[site].identity_module <- result.defining_module;
     return 0:UInt8
 }
 
 func check_stored_action_call(facts:OperandFacts in F, call:UInt64, callee:UInt64) -> UInt8 where {owner F} {
-    set_fact(facts, call, facts[callee].scalar_backing, independent_value(), no_node(), facts[callee].identity, 0:UInt8);
+    if (facts[callee].scalar_backing == record_type()) {
+        set_fact(facts, call, source_product_loan(), borrowed_ref(), facts[callee].owner, facts[callee].identity, 0:UInt8);
+        facts[call].selection <- call;
+        facts[call].target_readonly <- facts[callee].target_readonly;
+        mark_storage_locator_operand(facts, call)
+    } else {
+        set_fact(facts, call, facts[callee].scalar_backing, independent_value(), no_node(), facts[callee].identity, 0:UInt8)
+    };
     facts[call].identity_module <- facts[callee].identity_module;
     facts[call].action_declaration <- callee;
     return 0:UInt8
@@ -23260,7 +23317,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     } else {
                         if (region_placement_access(nodes, owner_site) == NotRegionHolder) return unproved_owner()
                     };
-                    return check_stored_action_field(members, member, value_type.identity, facts, at, owner_site,
+                    return check_stored_action_field(names, members, member, value_type.identity, facts, at, owner_site,
                         generic.module, local_interfaces, local_count, interfaces, published)
                 };
                 if (value_type.kind != array_type()) {

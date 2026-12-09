@@ -2673,24 +2673,25 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
     return writer.next
 }
 
-# Recover the declared value result of a closed niladic action field.
-# This construction shape uses one concrete value type, so the result
-# term is a single builtin or nominal row. The caller checks the selected
-# constructor and receiver method against the actual operand and view.
-export func action_field_value_term(rows:const ModuleInterfaces in I, past:UInt64,
+# Read one closed niladic result term from a field's completed action view.
+func action_field_result_term(rows:const ModuleInterfaces in I, past:UInt64,
     type_row:UInt64) -> UInt64 where {const owner I} {
     if (type_row >= past || past > rows.size) return no_node();
     val end <- no_node();
+    val receiver <- no_node();
     case rows[type_row:InterfaceRow].payload of {
-        RecipeActionType { val entries <-, val inputs <-, } -> {
+        RecipeActionType { val entries <-, val inputs <-, val receiver_role <-, } -> {
             if (inputs != 0:UInt64 || entries < 2:UInt64 || entries >= past - type_row) return no_node();
+            receiver <- receiver_role;
             (end <- type_row + 1:UInt64 + entries):void
         };
         _ -> { return no_node() }
     };
     val slot <- type_row + 1:UInt64;
     if (!(case rows[slot:InterfaceRow].payload of {
-        RecipeActionSlot { val mode <-, val owner_role <-, } -> mode == ValueFormal && owner_role == no_node();
+        RecipeActionSlot { val mode <-, val owner_role <-, } ->
+            (mode == ValueFormal && owner_role == no_node()) ||
+            (mode == ReferenceFormal && owner_role != no_node() && owner_role == receiver);
         _ -> false
     })) return no_node();
     val result <- slot + 1:UInt64;
@@ -2709,7 +2710,18 @@ export func action_field_value_term(rows:const ModuleInterfaces in I, past:UInt6
     return result
 }
 
-export func action_member_value_term(rows:const ModuleInterfaces in I, published:UInt64,
+# The contextual receiver constructor still takes an independent value.
+export func action_field_value_term(rows:const ModuleInterfaces in I, past:UInt64,
+    type_row:UInt64) -> UInt64 where {const owner I} {
+    val result <- action_field_result_term(rows, past, type_row);
+    if (result == no_node()) return no_node();
+    return case rows[(result - 1:UInt64):InterfaceRow].payload of {
+        RecipeActionSlot { val mode <-, } | mode == ValueFormal -> result;
+        _ -> no_node()
+    }
+}
+
+export func action_member_result_term(rows:const ModuleInterfaces in I, published:UInt64,
     module:UInt64, product:UInt64, signature:UInt64) -> UInt64 where {const owner I} {
     val header <- (find_interface(rows, published, module, product)):UInt64;
     if (header >= published || rows[header:InterfaceRow].interface_kind != generic_product_interface()) return no_node();
@@ -2717,7 +2729,7 @@ export func action_member_value_term(rows:const ModuleInterfaces in I, published
     for (row in header + 1:UInt64 .. past) {
         if (rows[row:InterfaceRow].declaration == signature &&
             (case rows[row:InterfaceRow].payload of { RecipeActionType -> true; _ -> false })) {
-            return action_field_value_term(rows, past, row)
+            return action_field_result_term(rows, past, row)
         }
     };
     return no_node()
