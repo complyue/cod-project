@@ -7538,19 +7538,12 @@ func resolve_receiver_type(source:const SourceBytes in S, nodes:const ExprNodes 
     }
 }
 
-func owner_bound_action_result(nodes:const ExprNodes in N, signature:UInt64, receiver:UInt64,
-    revision:UInt64, used:UInt64) -> bool where {const owner N} {
+func owner_bound_receiver(nodes:const ExprNodes in N, receiver:UInt64, revision:UInt64, used:UInt64) -> bool
+    where {const owner N} {
     ref type = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
-    ref result = make UInt64 { no_node() };
-    ref clause = make SignatureSites {
-        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
-    };
-    return inspect_type_annotation(nodes, revision, used, receiver, type) && type.owner_name != no_node() &&
-        find_signature_clause(nodes, revision, used, signature, ValueResultClause, result) && result < used &&
-        inspect_signature(nodes, revision, used, result, clause) == ValueResultClause &&
-        syntax_is_action_type(nodes, used, clause.annotation)
+    return inspect_type_annotation(nodes, revision, used, receiver, type) && type.owner_name != no_node()
 }
 
 func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -7571,15 +7564,15 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         reject_name(state, definition, invalid_module_tree());
         return;
     };
-    if (bindings[definition].kind == receiver_method_binding() &&
-        placement_only_product(nodes, bindings[definition].declaration, state.syntax_used, state.syntax_revision) &&
-        owner_bound_action_result(nodes, callable.signature, header.annotation, state.syntax_revision, state.syntax_used)) {
-        # There are no member arguments to substitute in this ordinary body.
-        (bindings[definition].kind <- nominal_receiver_method_binding()):void
-    };
     val type_parameters <- register_constraints(source, nodes, bindings, work, state, head,
         mode == ModuleCallable && !constructor && !sum_constructor);
     if (state.diagnostic != 0:UInt8) return;
+    if (!type_parameters && bindings[definition].kind == receiver_method_binding() &&
+        placement_only_product(nodes, bindings[definition].declaration, state.syntax_used, state.syntax_revision) &&
+        owner_bound_receiver(nodes, header.annotation, state.syntax_revision, state.syntax_used)) {
+        # There are no member arguments to substitute in this ordinary body.
+        (bindings[definition].kind <- nominal_receiver_method_binding()):void
+    };
     if (type_parameters) { bindings[definition].template_body <- true };
     if (receiver_method || (type_parameters && (mode == ModuleCallable || mode == ModuleCallablePromise))) {
         state.generic_method <- definition;

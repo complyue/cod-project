@@ -758,7 +758,10 @@ export func discover_declaration_demand(
                     demand[site].next_call <- demand[scope].first_call;
                     (demand[scope].first_call <- site):void
                 };
-                checked_call <- family_needs_checked_operands(links, demand, definition, used) ||
+                # Entry calls need the checked use edge even when their own
+                # signatures are scalar. The body can invoke an action with effects.
+                checked_call <- (scope == root && shape == OrdinaryInvocation) ||
+                    family_needs_checked_operands(links, demand, definition, used) ||
                     prepared_byte_function(views, definition, true);
                 if (shape == OrdinaryInvocation) {
                     needs_receipt <- collect_aggregate_loan_demand(nodes, names, links, cases,
