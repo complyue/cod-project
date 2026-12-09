@@ -20,7 +20,7 @@ using "./NameResolution.cod" {
     NameBindings, NameWork, IntegerContext { NoIntegerContext }, enclosing_callable, host_argument_projection, bound_host_path, named_override,
     callable_binding, function_value_reference, local_binding, formal_binding, record_type,
     builtin_bool, builtin_u8, numeric_brand_type,
-    uninstantiated_method, procedure_symbol_binding, selected_scoped_handler, inspect_checked_invocation
+    uninstantiated_method, nominal_receiver_method_binding, function_local_binding, procedure_symbol_binding, selected_scoped_handler, inspect_checked_invocation
 };
 using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { CaughtField } };
 using "./ExceptionTypes.cod" ExceptionType;
@@ -595,6 +595,18 @@ export func discover_declaration_demand(
                 }
             }
         };
+        if (names[site].kind == nominal_receiver_method_binding() && !names[site].object_body_deferred &&
+            !require_body(demand, site, count, used, true)) {
+            problem <- site;
+            return false
+        };
+        if ((links[site].value_place_target != no_node() ||
+             (names[site].kind == function_local_binding() && names[site].declaration == site)) && scope < used &&
+            !names[scope].template_body && !uninstantiated_method(names[scope].kind) &&
+            !require_body(demand, scope, count, used, scope != root)) {
+            problem <- site;
+            return false
+        };
         if (inspect_scoped_procedure(nodes, revision, used, site, handler) &&
             (!require_body(demand, site, count, used, true) ||
              !require_capture_context(nodes, names, demand, scope, root, used, count))) {
@@ -741,7 +753,10 @@ export func discover_declaration_demand(
                     demand[site].next_call <- demand[scope].first_call;
                     (demand[scope].first_call <- site):void
                 };
-                checked_call <- family_needs_checked_operands(links, demand, definition, used) ||
+                # Entry calls need the checked use edge even when their own
+                # signatures are scalar. The body can invoke an action with effects.
+                checked_call <- (scope == root && shape == OrdinaryInvocation) ||
+                    family_needs_checked_operands(links, demand, definition, used) ||
                     prepared_byte_function(views, definition, true);
                 if (shape == OrdinaryInvocation) {
                     needs_receipt <- collect_aggregate_loan_demand(nodes, names, links, cases,

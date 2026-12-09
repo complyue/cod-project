@@ -16,7 +16,8 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     ProcedureSymbol, ScopedProcedureDefinition, ProcedureActivation, SymbolicInvocation, ValueSymbol,
     Publication, Call, EmptyCall,
     BareReferenceBinding, ReferenceBindingGroup, InitializeReservation, BoundedErasure, PredicateAssertion, ReferenceIdentity,
-    ReturningCondition, AppliedType,
+    ReturningCondition, AppliedType, ReceiverCallableBinding, InvocationEffects,
+    ValuePlaceAlias,
 };
 using "./../syntax/ParserStorage.cod" ConstructionSyntax {
     OtherConstruction, InvalidConstruction, ExceptionConstructionSyntax, PositionalConstruction,
@@ -89,7 +90,7 @@ using "./../semantics/ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { 
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./../semantics/OperandChecking.cod" complete_operand_owner_views;
 using "./../semantics/OperandChecking.cod" {
-    OperandFacts, CallTargets, ScopedTextOutcomes, CallOwners, OperandCheckResult, ReturnRecovery, OmittedVoidNeeds,
+    ConstructorAlternatives, OperandFacts, CallTargets, ScopedTextOutcomes, CallOwners, OperandCheckResult, ReturnRecovery, OmittedVoidNeeds,
     unsupported_case_subject, unsupported_case_pattern, unsupported_product_layout, unsupported_text_operation,
     unsupported_transfer_signature, unproved_transfer_owner, unsupported_imported_call, unproved_call_target,
 };
@@ -372,7 +373,18 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     (result.requires_operand_checks <- true):void;
                     0:UInt8
                 };
-                (LocalCallableSlot) -> { 41:UInt8 };
+                LocalCallableSlot { val function_form <-, } -> {
+                    if (!function_form) return 41:UInt8;
+                    (result.requires_operand_checks <- true):void;
+                    0:UInt8
+                };
+                ReceiverCallableBinding -> {
+                    result.has_scalar_symbols <- true;
+                    (result.requires_operand_checks <- true):void;
+                    0:UInt8
+                };
+                InvocationEffects -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
+                ValuePlaceAlias -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 (RaiseWithCause) -> { 42:UInt8 };
                 (NamedThrow) -> { constructing_throw_profile(nodes, revision, used, at) };
                 (RethrowWithCause) -> { 44:UInt8 };
@@ -760,7 +772,8 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 }
             };
             if (!result.requires_operand_checks &&
-                (bindings[at].kind == static_array_literal_binding() || host_argument_projection(work, at) ||
+                (bindings[at].kind == static_array_literal_binding() ||
+                 host_argument_projection(work, at) ||
                  bound_host_path(bindings, work, at, used) != 0:UInt64 ||
                  case_requires_operand_check(case_pattern(nodes, used, at)))) {
                 scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
@@ -870,28 +883,23 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
                                    spellings:const SourceBytes in I, spelling_used:UInt64,
                                    module:UInt64, facts:OperandFacts in F, ref var call_targets:CallTargets in F,
                                    owners:CallOwners in O, views:const SuppliedViews in H,
-                                   cases:const ConstructorCaseFacts in H, members:ConcreteMembers in M,
+                                   cases:const ConstructorCaseFacts in H, members:ConcreteMembers in M, schemas:const AggregateFacts in A,
                                    entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G,
                                    published_fields:const GenericBodyOperations in G,
                                    ref var bodies:GenericObjectBodies in P, ref var operations:GenericBodyOperations in P,
                                    ref var staged_arguments:TypeKeys in P,
                                    counts:GenericObjectCounts in P, method_base:UInt64,
                                    ref var omitted_void:OmittedVoidNeeds in U,
+                                   operands:OperandCheckResult in Q, recovery:ReturnRecovery in Q,
+                                   ref var alternatives:ConstructorAlternatives in Q,
                                    result:ModuleBindingResult in R) -> bool
     where {const owner S, const owner N, const owner X, const owner Y, owner W, const owner I, owner J,
-           owner F, owner O, const owner H, owner M, const owner G, owner P, owner U, owner R} {
+           owner F, owner O, const owner H, owner M, const owner A, const owner G, owner P, owner U, owner Q, owner R} {
     val declaration <- first_extended_declaration(nodes, work, result.frontend.tree, true);
     if (declaration != no_node()) {
         binding_diagnostic(nodes, result, module_binding_failed(), unsupported_module_declaration(), declaration);
         return false;
     } else {};
-    ref operands = make OperandCheckResult {
-        actor_use <- false; managed_scopes <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
-        first_slice_field_call <- no_node(); call_targets_used <- 0:UInt64; selector_products <- false
-    };
-    ref recovery = make ReturnRecovery {
-        maximum <- 0:UInt64; rejected <- 0:UInt64; operand_past <- no_node(); outstanding <- false; budget_stopped <- false
-    };
     ref fields = make CaughtFieldUses(0:UInt64, make NoCaughtField {});
     ref executable = make DeclarationDemands(0:UInt64, make DeclarationDemand {
         scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
@@ -902,8 +910,8 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     });
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, local, local_count, owners, fields, views,
-        members, cases, executable,
-        entries, method_count, published_arguments, published_fields, bodies, operations, staged_arguments, counts, method_base, omitted_void, call_targets, operands, recovery) ||
+        members, schemas, cases, executable,
+        entries, method_count, published_arguments, published_fields, bodies, operations, staged_arguments, counts, method_base, omitted_void, call_targets, operands, recovery, alternatives) ||
         !complete_operand_owner_views(nodes, result.frontend.tree, bindings, work, views, cases, facts, call_targets, owners, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
         return false;

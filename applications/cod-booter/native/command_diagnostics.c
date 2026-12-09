@@ -181,6 +181,10 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: expected val, ref or ptr joined by '|' in the element-mode set\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 76)
         fputs(": error: duplicate element mode\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 77)
+        fputs(": error: parenthesize this combination of action and expression operators\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 78)
+        fputs(": error: declare the receiver before .(()) and put the remaining parameters in the list\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 254)
         fputs(": error: a type default can use only earlier type parameters\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 255)
@@ -347,6 +351,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: no such initializer field in the selected construction\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 176)
         fputs(": error: no such root field in the selected region schema\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 236)
+        fputs(": error: expected distinct callable kinds 'func' or 'proc' joined by '|'\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 236)
         fputs(": error: placement requires an initialized matching reference root declared in the selected lexical owner\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 234)
@@ -369,6 +375,16 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: the selected case place has no proved lifetime beyond its arm\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 185)
         fputs(": error: case pattern type cannot match the subject type\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 186)
+        fputs(": error: action signatures and receiver call methods are outside the supported checking profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 188)
+        fputs(": error: a type-family specialization must narrow its defining mode domain\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 189)
+        fputs(": error: bits constraints are outside the supported checking profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 190)
+        fputs(": error: declared value-place aliases are outside the supported checking profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 191)
+        fputs(": error: type-family specialization overlaps another narrower head\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 194)
         fputs(": error: membership test cannot match the operand type\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 195)
@@ -433,9 +449,9 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 3 && diagnostic->code == 70)
         fputs(": error: a function cannot invoke a procedure\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 72)
-        fputs(": error: const owner requires an input under that owner\n", stderr);
+        fputs(": error: an owner requires an input that selects it\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 73)
-        fputs(": error: owner requires a writable-target input under that owner\n", stderr);
+        fputs(": error: allocation through an owner requires a writable-target input or declared result under that owner\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 75)
         fputs(": error: conflicting public alias\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 78)
@@ -528,6 +544,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: the selected method cannot supply the declared here parameter\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 253)
         fputs(": error: no linked claim for this allocation under the active Reuse scope\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 254)
+        fputs(": error: the selected callable family needs an own func or own proc declaration to construct a forwarding receiver\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 147)
         fputs(": error: assertion condition is provably false\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 20)
@@ -730,12 +748,12 @@ static void report_symbol(const cod_booter_symbol_diagnostic *diagnostic) {
 
 typedef cod_enum_CompilerStatusx2ecod_14_CompilerStatus compiler_status;
 
-static void report_dependency_notes(const cod_booter_diagnostic_event *event, size_t index) {
-    for (const cod_booter_dependency_note *note = event->first_note; note; note = note->next) {
+static void report_diagnostic_notes(const cod_booter_diagnostic_event *event, size_t index) {
+    for (const cod_booter_diagnostic_note *note = event->first_note; note; note = note->next) {
         if (note->finding - event->first_finding == index)
             fprintf(stderr, "%s:%" PRIu64 ":%" PRIu64 ": note: %s\n",
                 note->path, note->first.line, note->first.column,
-                note->dependent_call ? "selector field used in this call" : "selected source dependency here");
+                note->text);
     }
 }
 
@@ -750,13 +768,13 @@ static void report_command(const char *input, compiler_status status, cod_booter
             const cod_booter_package_diagnostic *package = (const cod_booter_package_diagnostic *)event;
             report_package(package);
             ++retained;
-            report_dependency_notes(event, 0);
+            report_diagnostic_notes(event, 0);
             package_failure |= package->kind != package_shadow;
         } else if (event->kind == cod_booter_symbol_report) {
             const cod_booter_symbol_diagnostic *symbol = (const cod_booter_symbol_diagnostic *)event;
             report_symbol(symbol);
             ++retained;
-            report_dependency_notes(event, 0);
+            report_diagnostic_notes(event, 0);
             has_source_reports = true;
             latest_source_stage = symbol->location.stage;
         } else {
@@ -764,7 +782,7 @@ static void report_command(const char *input, compiler_status status, cod_booter
             const char *path = (const char *)(batch->reports + batch->count);
             for (size_t i = 0; i < batch->count; ++i) {
                 report(path, status, &batch->reports[i]);
-                report_dependency_notes(event, i);
+                report_diagnostic_notes(event, i);
             }
             retained += batch->count;
             has_source_reports = true;
@@ -811,8 +829,8 @@ cod_native_status cod_native_LauncherDiagnostics_construct_impl(uint64_t limit, 
 void cod_native_LauncherDiagnostics_destroy_impl(uint64_t resource) {
     cod_booter_diagnostic_sink *sink = (cod_booter_diagnostic_sink *)(uintptr_t)resource;
     for (cod_booter_diagnostic_event *event = sink->first_event; event;) {
-        for (cod_booter_dependency_note *note = event->first_note; note;) {
-            cod_booter_dependency_note *next = note->next;
+        for (cod_booter_diagnostic_note *note = event->first_note; note;) {
+            cod_booter_diagnostic_note *next = note->next;
             free(note);
             note = next;
         }

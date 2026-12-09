@@ -56,7 +56,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_WRAP_ADD, COD_LLVM_WRAP_SUBTRACT, COD_LLVM_WORD_AND,
   /* 138 is the compiler's pre-publication concrete type command. */
   COD_LLVM_MANAGER_CURRENT = 139, COD_LLVM_MANAGER_INSTALL, COD_LLVM_MANAGER_RESTORE, COD_LLVM_COPY_BYTES,
-  COD_LLVM_EXCEPTION_STORAGE, COD_LLVM_LEXICAL_SPAN_WIDTH
+  COD_LLVM_EXCEPTION_STORAGE, COD_LLVM_LEXICAL_SPAN_WIDTH, COD_LLVM_ACTION_TAG,
+  COD_LLVM_INVOKE_ACTION
 } cod_llvm_command_kind;
 
 /* DBMR_SCHEMA defines both immutable width descriptors under module-wide ID a.
@@ -162,7 +163,7 @@ typedef enum cod_llvm_actor_completion_operation {
    and an optional result pointer of width d % 16. Its next c rows are
    NATIVE_ENTRY_PARAMETER, with a holding the input width (0 for a pointer). */
 
-/* DECLARE.d distinguishes an outlined here entry, whose first parameter is
+/* DECLARE.d = 1 marks an outlined here entry, whose first parameter is
    the address of a borrowed descriptor. HERE_ENTRY writes that outline's
    address to a slot. The command producer stores it in descriptor word 0
    and owns the layout of the remaining capture and destination words.
@@ -223,6 +224,11 @@ typedef enum cod_llvm_actor_completion_operation {
 /* FUNCTION_VALUE_ENTRY writes the selected private niladic entry b to word
    slot a. INVOKE_FUNCTION_VALUE reads that word from a and delivers the
    ordinary invocation outcome to the same slots as INVOKE. */
+
+/* DECLARE.d = 2 registers a private entry in the artifact's action table.
+   ACTION_TAG writes its one-based table index to a from entry ordinal b.
+   INVOKE_ACTION reads the index from a. Its prepared word arguments start
+   with the retained locator and the actual owner controller. */
 
 /* NATIVE_ARGUMENT passes a checked scalar word from slot a with byte width b.
    Width zero passes the address held in that slot, including a handle pair.

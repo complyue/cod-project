@@ -51,21 +51,21 @@ typedef enum {
     cod_booter_symbol_report,
 } cod_booter_diagnostic_kind;
 
-typedef struct cod_booter_dependency_note {
-    struct cod_booter_dependency_note *next;
+typedef struct cod_booter_diagnostic_note {
+    struct cod_booter_diagnostic_note *next;
     uint64_t finding;
     cod_booter_position first;
     cod_booter_position past;
-    bool dependent_call;
+    const char *text;
     char path[];
-} cod_booter_dependency_note;
+} cod_booter_diagnostic_note;
 
 typedef struct cod_booter_diagnostic_event {
     struct cod_booter_diagnostic_event *next;
     cod_booter_diagnostic_kind kind;
     uint64_t first_finding;
-    cod_booter_dependency_note *first_note;
-    cod_booter_dependency_note *last_note;
+    cod_booter_diagnostic_note *first_note;
+    cod_booter_diagnostic_note *last_note;
 } cod_booter_diagnostic_event;
 
 typedef struct {

@@ -1210,6 +1210,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         if (field == no_node()) {
             write_interface_header(interfaces[count:InterfaceRow], defining_module, record,
                 if (region_schema) { named_region_interface() } else { record_type() }, 0:UInt8, next - count - 1:UInt64);
+            interfaces[count:InterfaceRow].first_receiver_method <- work[record].first_receiver_method;
             interfaces[count:InterfaceRow].name_first <- syntax_first(nodes, used, name);
             interfaces[count:InterfaceRow].name_past <- syntax_past(nodes, used, name);
             interfaces[count:InterfaceRow].aggregate_storage <- storage;
@@ -1263,7 +1264,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         interfaces[next:InterfaceRow].name_past <- syntax_past(nodes, used, binding.name);
         interfaces[next:InterfaceRow].field_mode <- formal.mode;
         interfaces[next:InterfaceRow].target_readonly <- if (binding.readonly) { 1:UInt8 } else { 0:UInt8 };
-        if (formal.mode == ReferenceFormal && type.kind == array_type()) {
+        if ((formal.mode == ReferenceFormal || formal.mode == PointerFormal) && type.kind == array_type()) {
             if (raw_target) {
                 (interfaces[next:InterfaceRow].payload <- make RawArrayField {
                     fixed <- formal_binding_is_fixed(nodes, revision, used, field)

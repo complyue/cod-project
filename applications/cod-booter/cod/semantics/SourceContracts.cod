@@ -31,7 +31,8 @@ using "./NativeDeclarations.cod" {
     prepared_parser_writer, prepared_workspace_writer, source_call_allocates, prepared_array_inspector, prepared_array_length_call, checked_literal_call, checked_source_array_call, checked_scalar_call, readonly_indexed_byte_reader
 };
 using "./CompletionChecking.cod" { can_miss_return, possible_failure, definite_failure, skipped_operand, invocation_reached, no_user_nominal_exit };
-using "./OperandChecking.cod" { array_bounds_checked };
+using "./OperandChecking.cod" { array_bounds_checked, arithmetic_call_kind, selected_arithmetic_call };
+using "./../syntax/ParserStorage.cod" ArithmeticOperation { Division };
 using "./OperandChecking.cod" { declared_scalar, scalar_u8, scalar_u32, scalar_u64, completed_lexical_bits_target, allocated_source_array, borrowed_ref, source_sum_target, void_result, never_result, independent_value, independent_sum_bits, immutable_text_kind, source_builder_loan, present_target };
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, boolean_literal, inspect_group, inspect_logical, LogicalSites,
@@ -651,6 +652,26 @@ func checked_unsigned_arithmetic_kind(kind:UInt8) -> bool {
     return kind == scalar_u8() || kind == scalar_u64()
 }
 
+func may_fail_unsigned_arithmetic(nodes:const ExprNodes in N, facts:const OperandFacts in F, at:UInt64)
+    -> bool where {const owner N, const owner F} {
+    if (!checked_unsigned_arithmetic_kind(scalar_representation(facts, at))) return false;
+    val divisor <- no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ArithmeticExpression { val operands <-, val operation <-, } -> {
+                divisor <- operands.right_operand.index;
+                # A nonzero divisor makes builtin unsigned division total. Each
+                # operand still contributes its own exits to this summary.
+                operation != Division || arithmetic_call_kind(facts, at) == selected_arithmetic_call() ||
+                    divisor >= at || facts[divisor].constant_value == 0:UInt8 || facts[divisor].value_bits == 0:UInt64
+            };
+            AugmentedTransfer -> true;
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
 func prepared_synchronous_here(views:const SuppliedViews in V, site:UInt64, call:UInt64)
     -> bool where {const owner V} {
     if (site >= views.size) return false;
@@ -980,15 +1001,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                 };
                 if (can_continue(sites, at)) {
                     if ((imported_effects && work[at].imported_numeric_fault) ||
-                        (checked_unsigned_arithmetic_kind(scalar_representation(facts, at)) &&
-                         (case nodes[at:AstRow] of {
-                            Occupied { val syntax <- node, } -> case syntax.payload of {
-                                ArithmeticExpression -> true;
-                                AugmentedTransfer -> true;
-                                _ -> false
-                            };
-                            Vacant -> false
-                         }))) {
+                        may_fail_unsigned_arithmetic(nodes, facts, at)) {
                         (local[definition].numeric <- true):void
                     };
                 };

@@ -106,6 +106,16 @@ export proc report_dependency_note(source:const SourceBytes in S, lines:const So
         start.line, start.column, end.line, end.column, false) == 0:UInt8
 }
 
+func "C" append_text_note(handle diagnostic:DiagnosticDestination in D, finding:UInt64,
+    keys:const SourceBytes in K, first:UInt64, past:UInt64, text:const SourceBytes in T,
+    line:UInt64, column:UInt64) -> UInt8 where {owner D, const owner K, const owner T};
+
+export proc report_text_note(handle diagnostic:DiagnosticDestination in D, finding:UInt64,
+    keys:const SourceBytes in K, first:UInt64, past:UInt64, text:const SourceBytes in T,
+    line:UInt64, column:UInt64) -> bool where {owner D, const owner K, const owner T} {
+    return append_text_note(diagnostic, finding, keys, first, past, text, line, column) == 0:UInt8
+}
+
 export proc report_dependent_call_note(handle diagnostic:DiagnosticDestination in D, finding:UInt64,
     keys:const SourceBytes in K, first:UInt64, past:UInt64, line:UInt64, column:UInt64) -> bool
     where {owner D, const owner K} {

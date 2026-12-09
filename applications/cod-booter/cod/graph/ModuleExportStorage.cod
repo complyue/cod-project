@@ -103,6 +103,7 @@ export func shallow_array_spare_interface() -> UInt8 { return 54:UInt8 }
 export func symbol_need_interface() -> UInt8 { return 55:UInt8 }
 export func generic_abstract_interface() -> UInt8 { return 56:UInt8 }
 export func startup_procedure_interface() -> UInt8 { return 57:UInt8 }
+export func receiver_call_interface() -> UInt8 { return 58:UInt8 }
 
 export data CallableUseProof =
     UnselectedCallable {} |
@@ -207,7 +208,11 @@ export data InterfacePayload =
     ConstructorReference { defining_module:UInt64, declaration:UInt64, } |
     ConstructorInterface { sum_module:UInt64, sum_declaration:UInt64, } |
     ConstructorField { field_kind:UInt8, field_module:UInt64, field_identity:UInt64, mode:FormalMode, readonly:bool, } |
-    GenericProduct { parameters:UInt64, required:UInt64, defaults:UInt64, constructor:UInt64, placement_member:UInt64, parent_terms:UInt64, } |
+    GenericProduct {
+        parameters:UInt64, required:UInt64, defaults:UInt64, constructor:UInt64, placement_member:UInt64,
+        parent_terms:UInt64, first_specialization:UInt64, first_receiver_method:UInt64, public_factory:UInt64,
+    } |
+    ProductSpecialization { parameters:UInt64, next:UInt64, } |
     GenericArray { parameters:UInt64, required:UInt64, defaults:UInt64, } |
     GenericAbstract { parameters:UInt64, required:UInt64, defaults:UInt64, } |
     ClosedMemberTerm { marker:UInt64, } |
@@ -221,6 +226,17 @@ export data InterfacePayload =
         parameters:UInt64, constructor_of:UInt64, function_form:bool, field_initialization:bool,
         method_exit:GenericMethodExit, source_bytes:UInt64, dependency_sites:UInt64, next_method:UInt64, first_promise:UInt64,
     } |
+    ReceiverCallMethod {
+        parameters:UInt64, readonly:bool, niladic:bool, field:UInt64, body_terms:UInt64, effects:UInt64, next_method:UInt64, source_bytes:UInt64,
+    } |
+    RecipeReceiver { owner_role:UInt64, } |
+    RecipeReceiverInvoke { fields:UInt64, unary:bool, invoke_result:bool, } |
+    RecipeReceiverInvokeField { specialization:UInt64, } |
+    RecipeActionType { entries:UInt64, inputs:UInt64, receiver_role:UInt64, function_only:bool, } |
+    RecipeActionSlot { mode:FormalMode, readonly:bool, owner_role:UInt64, } |
+    RecipeActionException { defining_module:UInt64, identity:UInt64, checked:bool, } |
+    RecipeActionSymbol { defining_module:UInt64, identity:UInt64, procedure_symbol:bool, } |
+    RecipeActionEffectParameter { binder:UInt64, incoming:bool, } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
     RecipeBodyHereCall { formal:UInt64, arguments:UInt64, } |
     RecipeBodyOfferField {
@@ -240,6 +256,9 @@ export data InterfacePayload =
     } |
     RecipeManagedClaim { definition:UInt64, } |
     RecipeBodyMake { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
+    RecipeBodyConstructProduct {
+        binding:UInt64, module:UInt64, family:UInt64, owner_role:UInt64, source_offset:UInt64, operands:UInt64, fixed:bool,
+    } |
     RecipeBodyCopyString { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
     RecipeBodyBoolean { value:bool, } |
     RecipeBodyMakeOffer { binding:UInt64, owner_role:UInt64, source_offset:UInt64, erased_owner:UInt64, } |
@@ -292,7 +311,8 @@ export data InterfacePayload =
     RecipeReturnNull { owner_role:UInt64, } |
     RecipeNullInitializer { field:UInt64, nested:UInt64, owner_role:UInt64, } |
     RecipeWordInitializer { field:UInt64, nested:UInt64, value:UInt64, } |
-    RecipeParameter { default_terms:UInt64, modes:UInt8, } |
+    RecipeArgumentInitializer { field:UInt64, argument:UInt64, binds_target:bool, } |
+    RecipeParameter { default_terms:UInt64, modes:UInt8, bits_required:bool, } |
     RecipeUpperBound { terms:UInt64, } |
     RecipeOwner { readonly:bool, } |
     RecipeRequiredRoot {
@@ -316,7 +336,8 @@ export data InterfacePayload =
     RecordReferenceField { fixed:bool, } |
     FixedValueField {} |
     CheckedReadonlyProductSignature {} |
-    NativeHereOffers { count:UInt64, };
+    NativeHereOffers { count:UInt64, } |
+    RecipeCallableKind { kind:UInt8, };
 
 # An interface header has value_kind zero and precedes its entries. A here
 # operation lists its supplier, the callback offers, then other C inputs.
@@ -349,6 +370,8 @@ export data ModuleInterfaceRow {
     enum_code:UInt64,
     native_function:UInt64,
     callable_kind:InterfaceCallableKind,
+    # A declaration opts its visible family into forwarding receiver construction.
+    forwarding:bool,
     membership:FamilyMembership,
     # Ordinary scalar-loan results record their ref/ptr mode on the
     # callable header. Parameter rows carry the incoming operand mode.
@@ -385,6 +408,7 @@ export data ModuleInterfaceRow {
     no_user_nominal_exit:bool,
     symbol_needs_first:UInt64,
     symbol_needs_count:UInt64,
+    first_receiver_method:UInt64,
 }
 export type InterfaceRow =: UInt64
 export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -> bool where {const owner I} {
@@ -393,6 +417,7 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyManagedArray -> true;
         RecipeBodyManagedProduct -> true;
         RecipeBodyMake -> true;
+        RecipeBodyConstructProduct -> true;
         RecipeBodyCopyString -> true;
         RecipeBodyMakeOffer -> true;
         RecipeBodyNominalStore -> true;
@@ -465,6 +490,7 @@ export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:
     row.enum_code <- 0:UInt64;
     row.native_function <- no_node();
     row.callable_kind <- (NoCallableKind:InterfaceCallableKind);
+    row.forwarding <- false;
     row.membership <- (UnprovedMembership:FamilyMembership);
     row.native_reception <- 0:UInt8;
     row.native_passes_owner <- 0:UInt8;
@@ -499,6 +525,7 @@ export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:
     row.no_user_nominal_exit <- false;
     row.symbol_needs_first <- 0:UInt64;
     row.symbol_needs_count <- 0:UInt64;
+    row.first_receiver_method <- no_node();
     return;
 }
 
@@ -541,7 +568,7 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
         failure_module <- 0:UInt64; failure_identity <- 0:UInt64; name_first <- first; name_past <- past;
         enum_code <- 0:UInt64; native_function <- no_node(); callable_kind <-
             (NoCallableKind:InterfaceCallableKind); native_reception <- 0:UInt8;
-        native_passes_owner <- 0:UInt8; payload <- payload;
+        native_passes_owner <- 0:UInt8; payload <- payload; forwarding <- false;
         membership <- (UnprovedMembership:FamilyMembership);
         aggregate_storage <- (UnprovedAggregate:AggregateStorage);
         exception_schema <- (OrdinarySchema:ExceptionSchema); field_mode <- ValueFormal;
@@ -549,6 +576,7 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
         symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
+        first_receiver_method <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -569,6 +597,7 @@ export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publi
         failure_module <- 0:UInt64; failure_identity <- no_node(); name_first <- 0:UInt64; name_past <- 0:UInt64;
         enum_code <- 0:UInt64; native_function <- no_node(); callable_kind <- (NoCallableKind:InterfaceCallableKind);
         native_reception <- 0:UInt8; native_passes_owner <- 0:UInt8; membership <- (UnprovedMembership:FamilyMembership);
+        forwarding <- false;
         payload <- make NoInterfacePayload {};
         aggregate_storage <- (UnprovedAggregate:AggregateStorage);
         exception_schema <- (OrdinarySchema:ExceptionSchema); field_mode <- ValueFormal;
@@ -577,6 +606,7 @@ export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publi
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
         symbol_needs_first <- 0:UInt64; symbol_needs_count <- 0:UInt64;
+        first_receiver_method <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -642,17 +672,13 @@ export func generic_recipe_arity(interfaces:const ModuleInterfaces in I, publish
     val arity <- 0:UInt64;
     val minimum <- 0:UInt64;
     val terms <- 0:UInt64;
-    val placement_only <- false;
+    val product <- false;
     case interfaces[header:InterfaceRow].payload of {
         GenericProduct { val parameters <-, val required <-, val defaults <-, } -> {
             arity <- parameters;
             minimum <- required;
             terms <- defaults;
-            (placement_only <- parameters == 0:UInt64 && entries != 0:UInt64 &&
-                (case interfaces[(header + 1:UInt64):InterfaceRow].payload of {
-                    RecipeRequiredRoot -> true;
-                    _ -> false
-                })):void
+            (product <- true):void
         };
         GenericArray { val parameters <-, val required <-, val defaults <-, } -> {
             arity <- parameters;
@@ -666,7 +692,8 @@ export func generic_recipe_arity(interfaces:const ModuleInterfaces in I, publish
         };
         _ -> { return no_node() }
     };
-    if ((arity == 0:UInt64 && (!placement_only || terms != 0:UInt64)) ||
+    # A completed product can have only a placement owner in its head.
+    if ((arity == 0:UInt64 && (!product || terms != 0:UInt64)) ||
         arity > entries || minimum > arity || terms > entries - arity) return no_node();
     required <- minimum;
     return arity

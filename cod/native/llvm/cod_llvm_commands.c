@@ -19,6 +19,7 @@ static inline uint64_t cod_llvm_fatal_category(cod_llvm_fatal_reason fault) {
 typedef struct cod_llvm_function {
   LLVMValueRef value;
   size_t unit;
+  uint32_t action_tag;
   bool begun;
   bool here_entry;
 } cod_llvm_function;
@@ -42,6 +43,8 @@ typedef struct cod_llvm_construction {
   LLVMBasicBlockRef *blocks;
   LLVMValueRef current, print, format, program, entry_active, entry_failure;
   LLVMValueRef host_arguments, actor_pending, actor_called;
+  LLVMValueRef action_table;
+  LLVMTypeRef action_table_type;
   LLVMBasicBlockRef entry;
   const cod_llvm_command_unit *units;
   cod_llvm_exception_name *exception_names;
@@ -942,6 +945,12 @@ static bool cod_llvm_invoke_words(cod_llvm_construction *state, cod_llvm_command
     if (command.a >= slots || count) return false;
     function = cod_llvm_read_address(state, command.a);
     type = LLVMFunctionType(state->result, NULL, 0, false);
+  } else if (command.opcode == COD_LLVM_INVOKE_ACTION) {
+    if (command.a >= slots || !state->action_table || count < 2) return false;
+    LLVMValueRef indices[] = {cod_llvm_word(state, 0), cod_llvm_read_word(state, command.a)};
+    LLVMValueRef cell = LLVMBuildGEP2(builder, state->action_table_type, state->action_table, indices, 2, "");
+    function = LLVMBuildLoad2(builder, state->pointer, cell, "action.entry");
+    type = LLVMFunctionType(state->result, state->word_parameters, count, false);
   } else {
     if (command.a >= state->function_count) return false;
     const cod_llvm_function *selected = &state->functions[command.a];
@@ -1683,7 +1692,8 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       if (command.opcode != COD_LLVM_NATIVE_ARGUMENT && command.opcode != COD_LLVM_NATIVE_CALL &&
           command.opcode != COD_LLVM_NATIVE_CONSTRUCT && command.opcode != COD_LLVM_NATIVE_HERE_CALL) return false;
     } else if (command.opcode != COD_LLVM_ARGUMENT &&
-               command.opcode != COD_LLVM_INVOKE && command.opcode != COD_LLVM_INVOKE_HERE) return false;
+               command.opcode != COD_LLVM_INVOKE && command.opcode != COD_LLVM_INVOKE_HERE &&
+               command.opcode != COD_LLVM_INVOKE_ACTION) return false;
   }
   if (command.opcode == COD_LLVM_DECLARE || command.opcode == COD_LLVM_EXCEPTION_NAME ||
       command.opcode == COD_LLVM_NATIVE_ENTRY || command.opcode == COD_LLVM_NATIVE_ENTRY_PARAMETER) return true;
@@ -2228,9 +2238,15 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, function->value, state->word, ""));
       return true;
     }
+    case COD_LLVM_ACTION_TAG: {
+      if (a >= slots || b >= state->function_count || c || d || !state->functions[b].action_tag) return false;
+      cod_llvm_write_word(state, a, cod_llvm_word(state, state->functions[b].action_tag));
+      return true;
+    }
     case COD_LLVM_INVOKE:
     case COD_LLVM_INVOKE_HERE:
     case COD_LLVM_INVOKE_FUNCTION_VALUE:
+    case COD_LLVM_INVOKE_ACTION:
       return cod_llvm_invoke_words(state, command);
     case COD_LLVM_NATIVE_ARGUMENT:
       return cod_llvm_native_argument(state, command);
@@ -2441,6 +2457,7 @@ static bool cod_llvm_finish_exception_names(cod_llvm_construction *state) {
 static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_llvm_limits *limits) {
   cod_llvm_session *session = state->session;
   bool entry_declared = false;
+  uint32_t actions = 0;
   uint64_t site_base = state->site_base;
   for (size_t u = 0; u < state->unit_count; ++u) {
     const cod_llvm_command_unit *unit = &state->units[u];
@@ -2449,12 +2466,14 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
       if (command.opcode == COD_LLVM_EXCEPTION_NAME &&
           !cod_llvm_collect_exception_name(state, unit, site_base, command)) return false;
       if (command.opcode != COD_LLVM_DECLARE) continue;
-      if (command.a >= state->function_count || state->functions[command.a].value || command.c > 1 || command.d > 1)
+      if (command.a >= state->function_count || state->functions[command.a].value || command.c > 1 || command.d > 2)
         return false;
       const bool entry = command.c != 0;
-      const bool here_entry = command.d != 0;
-      if (entry && (entry_declared || command.b != 0 || here_entry)) return false;
+      const bool here_entry = command.d == 1;
+      const bool action_entry = command.d == 2;
+      if (entry && (entry_declared || command.b != 0 || command.d)) return false;
       if (here_entry && command.b == 0) return false;
+      if (action_entry && (command.b < 2 || actions == UINT32_MAX)) return false;
       LLVMTypeRef result = entry ? LLVMInt32TypeInContext(session->context) : state->result;
       LLVMTypeRef signature = LLVMFunctionType(result, state->word_parameters, (unsigned)command.b, 0);
       char name[32];
@@ -2463,11 +2482,29 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
           entry ? (cod_llvm_needs_host_main(limits) ? "cod.program" : "main") : name, signature);
       if (!entry || cod_llvm_needs_host_main(limits)) LLVMSetLinkage(function, LLVMInternalLinkage);
       if (entry) state->program = function;
-      state->functions[command.a] = (cod_llvm_function){.value = function, .unit = u, .here_entry = here_entry};
+      state->functions[command.a] = (cod_llvm_function){
+          .value = function, .unit = u, .here_entry = here_entry, .action_tag = action_entry ? ++actions : 0};
       ++state->functions_to_begin;
       entry_declared = entry_declared || entry;
     }
     if (state->unit_count > 1) site_base += unit->source_size + UINT64_C(1);
+  }
+  if (actions) {
+    const uint64_t count = (uint64_t)actions + 1;
+    if (count > PTRDIFF_MAX / sizeof(LLVMValueRef)) return false;
+    LLVMValueRef *entries = malloc((size_t)count * sizeof(*entries));
+    if (!entries) return false;
+    entries[0] = LLVMConstNull(state->pointer);
+    for (size_t index = 0; index < state->function_count; ++index) {
+      const cod_llvm_function *function = &state->functions[index];
+      if (function->action_tag) entries[function->action_tag] = function->value;
+    }
+    state->action_table_type = LLVMArrayType2(state->pointer, count);
+    state->action_table = LLVMAddGlobal(session->module, state->action_table_type, "cod.action.entries");
+    LLVMSetLinkage(state->action_table, LLVMInternalLinkage);
+    LLVMSetGlobalConstant(state->action_table, true);
+    LLVMSetInitializer(state->action_table, LLVMConstArray2(state->pointer, entries, count));
+    free(entries);
   }
   return (entry_declared || (limits->native_entries && !cod_llvm_needs_host_main(limits))) &&
       cod_llvm_finish_exception_names(state);

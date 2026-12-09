@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-09 — Compile the shared shipment and archive
+
+<a id="k-booter-shared-shipment-20261209"></a>
+**K-BOOTER-SHARED-SHIPMENT-20261209.** The booter compiles the maintained monad library and its returned and joined shipment. Both composition layouts run through explicit and inferred constructors. Same-owner action and functor fields retain the selected receiver through rebind and movement. Both widths observe report correction, saved and fresh filing, original quote failure, and independent runtime archive policies for shelves 17 and 99. Direct make skips operand evaluation on refusal. An ordinary factory prepares its operands before reserving. Supported constructor ties report concrete alternatives through renamed imports and preserve prior outputs. The checked compiler rebuilds and links itself on an 8 MiB stack with seed-identical C providers. The successor runs the maintained shipment and repeats all 134 comparator observations. [Compiler profile](applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser) · [Maintained source](https://github.com/e-wrks/cod-effects/pull/4)
+
+## 2026-12-09 — Keep ordinary callable operators in the monad library
+
+<a id="h-monad-operator-placement-20261209"></a>
+**H-MONAD-OPERATOR-PLACEMENT-20261209.** The project user assigned `·`, `>>=`, `<$>` and the related ordinary library operators to `monad`, with direct imports at their uses. The placement also excludes a re-export through `cod/lang`, whose facilities are closely tied to language intrinsics. The booter roadmap continues the same-owner action and archive acceptance. The seed's build-and-link scope continues. [User decision](codex://threads/01a25acb-27c3-7420-abf7-87f58399fb28) · [Published module scope](https://github.com/e-wrks/cod-lang/blob/a7aaa6f496b057f12a335a6463432a8da655df01/design/ModuleWorlds.md#scope-of-the-bundled-codlang-module) · [Booter roadmap](applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser)
+
 ## 2026-12-08 — Reuse one worktree per development chat
 
 <a id="h-one-worktree-per-development-chat-20261208"></a>

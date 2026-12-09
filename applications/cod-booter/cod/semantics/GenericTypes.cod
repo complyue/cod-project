@@ -3,13 +3,22 @@ using "./../syntax/ParserStorage.cod" { no_node, FormalMode, FormalMode { ValueF
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow, ModuleInterfaces, find_interface, generic_recipe_arity, closed_member_term_interface,
     InterfaceCallableKind { CheckedFunction }, RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
-    InterfacePayload { GenericArray, GenericProduct, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeUpperBound, CallablePromise },
+    InterfacePayload { RecipeActionType, RecipeActionException, RecipeActionSymbol, GenericArray, GenericProduct, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeCallableKind, RecipeNominal, RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeUpperBound, CallablePromise, RecipeActionEffectParameter, RecipeActionSlot },
 };
 
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
-export enum TypeCategory:UInt8 { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType, }
+export enum TypeCategory:UInt8 {
+    UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, ConcreteAbstractType,
+    CheckedExceptionSet, IncomingSymbolSet, ActionEffectMember, ClosedActionType, CallableKindArgument,
+}
 export data TypeKey { category:TypeCategory, type_kind:UInt8, mode:UInt8, module:UInt64, identity:UInt64, }
 export array TypeKeys[UInt64]:TypeKey;
+
+export func reset_type_arguments(ref var types:TypeKeys in T, parameters:UInt64) -> void where {owner T} {
+    (types = make TypeKeys(parameters, make TypeKey {
+        category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    }) in T):void
+}
 
 # Module zero has no source declarations. This key names the intrinsic array family.
 using "./../syntax/ParserStorage.cod" no_node as intrinsic_array_declaration;
@@ -45,6 +54,17 @@ export func same_type(left:const TypeKey in L, right:const TypeKey in R) -> bool
 export func same_underlying_type(left:const TypeKey in L, right:const TypeKey in R) -> bool
     where {const owner L, const owner R} {
     return left.category == right.category && left.type_kind == right.type_kind &&
+        left.module == right.module && left.identity == right.identity
+}
+
+# A callable signature can name a nominal type without supplying its
+# storage classification. The defining identity still determines the type.
+export func same_contract_type(left:const TypeKey in L, right:const TypeKey in R) -> bool
+    where {const owner L, const owner R} {
+    if (same_underlying_type(left, right)) return true;
+    return (left.type_kind == 0:UInt8 || right.type_kind == 0:UInt8) &&
+        (left.category == BitsNominal:TypeCategory || left.category == NonBitsNominal:TypeCategory) &&
+        (right.category == BitsNominal:TypeCategory || right.category == NonBitsNominal:TypeCategory) &&
         left.module == right.module && left.identity == right.identity
 }
 
@@ -86,6 +106,8 @@ export func find_generic_method(entries:const GenericMethodEntries in E, publish
 export data Product {
     module:UInt64,
     declaration:UInt64,
+    specialization:UInt64,
+    first_receiver_method:UInt64,
     arguments:UInt64,
     arity:UInt64,
     complete:bool,
@@ -129,7 +151,7 @@ export data MemberField {
     backed:BackedLayout,
 }
 export array MemberFields[UInt64]:MemberField;
-export data MemberInitializerWrite { field:UInt64, nested:UInt64, value:UInt64, }
+export data MemberInitializerWrite { field:UInt64, nested:UInt64, value:UInt64, argument:UInt64, }
 export array MemberInitializerWrites[UInt64]:MemberInitializerWrite;
 export data ArrayMember {
     module:UInt64,
@@ -145,7 +167,10 @@ export data ImportedProductField { site:UInt64, term:UInt64, member:UInt64, }
 export array ImportedProductFields[InterfaceRow]:ImportedProductField;
 export data ConcreteMembers {
     array_count:UInt64,
+    abstract_count:UInt64,
     argument_count:UInt64,
+    effect_sets:UInt64,
+    closed_actions:UInt64,
     product_count:UInt64,
     field_count:UInt64,
     initializer_count:UInt64,
@@ -158,6 +183,13 @@ export data ConcreteMembers {
     const ref imported_fields:ImportedProductFields,
 }
 
+export func type_key_has_bits(members:const ConcreteMembers in M, key:const TypeKey in T) -> bool
+    where {const owner M, const owner T} {
+    if (key.category == (ScalarType:TypeCategory) || key.category == (BitsNominal:TypeCategory)) return true;
+    return key.category == (ConcreteProductType:TypeCategory) && key.identity < members.products.size &&
+        members.products[key.identity].complete && members.products[key.identity].bits
+}
+
 export func retain_type_arguments(members:ConcreteMembers in M, types:const TypeKeys in T) -> UInt64
     where {owner M, const owner T} {
     val first <- members.argument_count;
@@ -168,6 +200,197 @@ export func retain_type_arguments(members:ConcreteMembers in M, types:const Type
     };
     members.argument_count <- first + types.size;
     return first
+}
+
+export func action_recipe_end(rows:const ModuleInterfaces in I, header:UInt64, limit:UInt64)
+    -> UInt64 where {const owner I} {
+    if (header >= limit) return no_node();
+    return case rows[header:InterfaceRow].payload of {
+        RecipeActionType { val entries <-, } | entries < limit - header -> header + 1:UInt64 + entries;
+        _ -> no_node()
+    }
+}
+
+export data ActionRecipeShape {
+    receiver:UInt64, slots:UInt64, result:UInt64, effects:UInt64, past:UInt64, function_only:bool,
+}
+
+export func read_action_recipe(rows:const ModuleInterfaces in I, header:UInt64, limit:UInt64,
+    shape:ActionRecipeShape in S) -> bool where {const owner I, owner S} {
+    if (header >= limit) return false;
+    val past <- no_node();
+    val result <- no_node();
+    val effects <- no_node();
+    return case rows[header:InterfaceRow].payload of {
+        RecipeActionType { val entries <-, val inputs <-, val receiver_role <-, val function_only <-, } -> {
+            # Admitted inputs are single type terms. A returned action
+            # occupies a nested range before the outer effect terms.
+            if (inputs > 1:UInt64 || entries >= limit - header ||
+                entries < (inputs + 1:UInt64) * 2:UInt64) return false;
+            past <- header + 1:UInt64 + entries;
+            result <- header + 2:UInt64 + inputs * 2:UInt64;
+            effects <- if (case rows[result:InterfaceRow].payload of { RecipeActionType -> true; _ -> false }) {
+                action_recipe_end(rows, result, past)
+            } else { result + 1:UInt64 };
+            if (effects == no_node()) return false;
+            shape.receiver <- receiver_role;
+            shape.slots <- inputs + 1:UInt64;
+            shape.result <- result;
+            shape.effects <- effects;
+            shape.past <- past;
+            shape.function_only <- function_only;
+            true
+        };
+        _ -> false
+    }
+}
+
+export func action_effect_set(kind:TypeCategory) -> bool {
+    return kind == (CheckedExceptionSet:TypeCategory) || kind == (IncomingSymbolSet:TypeCategory)
+}
+
+# Read canonical identities from a completed, closed action recipe. An atom's
+# declaration identifies it even when the source uses a different name.
+export func action_effect_member(rows:const ModuleInterfaces in I, row:UInt64, kind:TypeCategory,
+    atom:TypeKey in T) -> bool where {const owner I, owner T} {
+    return case rows[row:InterfaceRow].payload of {
+        RecipeActionException { val defining_module <-, val identity <-, val checked <-, } | kind == (CheckedExceptionSet:TypeCategory) -> {
+            store_type_key(atom, (ActionEffectMember:TypeCategory), if (checked) { 1:UInt8 } else { 0:UInt8 },
+                0:UInt8, defining_module, identity);
+            true
+        };
+        RecipeActionSymbol { val defining_module <-, val identity <-, val procedure_symbol <-, } | kind == (IncomingSymbolSet:TypeCategory) -> {
+            store_type_key(atom, (ActionEffectMember:TypeCategory), 0:UInt8,
+                if (procedure_symbol) { 1:UInt8 } else { 0:UInt8 }, defining_module, identity);
+            true
+        };
+        _ -> false
+    }
+}
+
+func effect_member_before(left:const TypeKey in L, right:const TypeKey in R) -> bool
+    where {const owner L, const owner R} {
+    return left.module < right.module || (left.module == right.module && left.identity < right.identity)
+}
+
+func effect_insertion_index(ordered:const TypeKeys in T, count:UInt64, atom:const TypeKey in A)
+    -> UInt64 where {const owner T, const owner A} {
+    for (at in 0:UInt64 .. count) {
+        if (!effect_member_before(ordered[at], atom)) return at
+    };
+    return count
+}
+
+func find_action_effect_set(members:const ConcreteMembers in M, kind:TypeCategory,
+    ordered:const TypeKeys in T, count:UInt64) -> UInt64 where {const owner M, const owner T} {
+    val entry <- members.effect_sets;
+    val equal <- false;
+    for (unused in 0:UInt64 .. members.argument_count) {
+        if (entry == no_node()) return no_node();
+        if (members.arguments[entry].category == kind && members.arguments[entry].identity == count) {
+            equal <- true;
+            for (at in 0:UInt64 .. count) {
+                if (!same_type(members.arguments[entry + 1:UInt64 + at], ordered[at])) { (equal <- false):void }
+            };
+            if (equal) return entry
+        };
+        entry <- members.arguments[entry].module
+    };
+    return no_node()
+}
+
+func insert_action_effect(ordered:TypeKeys in T, count:UInt64, atom:const TypeKey in A) -> bool
+    where {owner T, const owner A} {
+    val index <- effect_insertion_index(ordered, count, atom);
+    if (index < count && same_type(ordered[index], atom)) return false;
+    val position <- count;
+    for (unused in index .. count) {
+        ordered[position] <- ordered[position - 1:UInt64];
+        (position <- position - 1:UInt64):void
+    };
+    store_type_key(ordered[index], atom.category, atom.type_kind, atom.mode, atom.module, atom.identity);
+    return true
+}
+
+func retain_ordered_action_effects(members:ConcreteMembers in M, kind:TypeCategory,
+    ordered:const TypeKeys in T, count:UInt64) -> UInt64 where {owner M, const owner T} {
+    val existing <- find_action_effect_set(members, kind, ordered, count);
+    if (existing != no_node()) return existing;
+    val entry <- members.argument_count;
+    if (entry >= members.arguments.size || count >= members.arguments.size - entry) return no_node();
+    store_type_key(members.arguments[entry], kind, 0:UInt8, 0:UInt8, members.effect_sets, count);
+    for (at in 0:UInt64 .. count) {
+        (members.arguments[entry + 1:UInt64 + at] <- ordered[at]):void
+    };
+    members.argument_count <- entry + 1:UInt64 + count;
+    members.effect_sets <- entry;
+    return entry
+}
+
+# A selected method can supply an already closed union. Use the same
+# canonical set for its generic argument as for an explicitly written action.
+export func retain_action_effect_atoms(members:ConcreteMembers in M, kind:TypeCategory,
+    atoms:const TypeKeys in A, first:UInt64, past:UInt64) -> UInt64 where {owner M, const owner A} {
+    if (!action_effect_set(kind) || past < first || past > atoms.size) return no_node();
+    ref ordered = make TypeKeys(past - first, make TypeKey {
+        category <- (ActionEffectMember:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    });
+    val count <- 0:UInt64;
+    for (row in first .. past) {
+        if (atoms[row].category != (ActionEffectMember:TypeCategory)) return no_node();
+        if (insert_action_effect(ordered, count, atoms[row])) { (count <- count + 1:UInt64):void }
+    };
+    return retain_ordered_action_effects(members, kind, ordered, count)
+}
+
+# Private visit storage holds a header followed by its sorted members. Only
+# the header is linked. An argument term names the header in this visit;
+# the published method key encodes the kind, count and members explicitly.
+export func retain_action_effect_set(members:ConcreteMembers in M, rows:const ModuleInterfaces in I,
+    first:UInt64, past:UInt64, kind:TypeCategory) -> UInt64
+    where {owner M, const owner I} {
+    if (!action_effect_set(kind) || past < first || past > rows.size) return no_node();
+    ref atom = make TypeKey {
+        category <- (ActionEffectMember:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    ref ordered = make TypeKeys(past - first, atom);
+    val count <- 0:UInt64;
+    for (row in first .. past) {
+        if (action_effect_member(rows, row, kind, atom) && insert_action_effect(ordered, count, atom)) {
+            (count <- count + 1:UInt64):void
+        }
+    };
+    return retain_ordered_action_effects(members, kind, ordered, count)
+}
+
+func find_closed_action(members:const ConcreteMembers in M, result:const TypeKey in T,
+    throwing:UInt64, incoming:UInt64) -> UInt64 where {const owner M, const owner T} {
+    val entry <- members.closed_actions;
+    for (unused in 0:UInt64 .. members.argument_count) {
+        if (entry == no_node()) return no_node();
+        if (same_type(members.arguments[entry + 1:UInt64], result) &&
+            members.arguments[entry + 2:UInt64].identity == throwing &&
+            members.arguments[entry + 3:UInt64].identity == incoming) return entry;
+        (entry <- members.arguments[entry].module):void
+    };
+    return no_node()
+}
+
+# A closed niladic action term carries its result and both independent
+# effect sets. Its receiver and any stored selection belong to the use.
+export func retain_closed_action(members:ConcreteMembers in M, result:const TypeKey in T,
+    throwing:UInt64, incoming:UInt64) -> UInt64 where {owner M, const owner T} {
+    val previous <- find_closed_action(members, result, throwing, incoming);
+    if (previous != no_node()) return previous;
+    val entry <- members.argument_count;
+    if (entry > members.arguments.size || members.arguments.size - entry < 4:UInt64) return no_node();
+    store_type_key(members.arguments[entry], (ClosedActionType:TypeCategory), 0:UInt8, 0:UInt8, members.closed_actions, 3:UInt64);
+    store_type_key(members.arguments[entry + 1:UInt64], result.category, result.type_kind, result.mode, result.module, result.identity);
+    store_type_key(members.arguments[entry + 2:UInt64], (CheckedExceptionSet:TypeCategory), 0:UInt8, 0:UInt8, 0:UInt64, throwing);
+    store_type_key(members.arguments[entry + 3:UInt64], (IncomingSymbolSet:TypeCategory), 0:UInt8, 0:UInt8, 0:UInt64, incoming);
+    members.argument_count <- entry + 4:UInt64;
+    members.closed_actions <- entry;
+    return entry
 }
 
 export func find_intrinsic_array_member(members:const ConcreteMembers in M, count:UInt64,
@@ -248,6 +471,15 @@ func read_member_application(members:const ConcreteMembers in M, actual:const Ty
         application.arity <= members.arguments.size - application.arguments
 }
 
+export func type_argument_domain_choice(type:const TypeKey in T) -> UInt8 where {const owner T} {
+    if (type.category == CallableKindArgument:TypeCategory) return type.identity:UInt8;
+    return if (type.mode == 0:UInt8) { 1:UInt8 } else { type.mode }
+}
+
+func matches_callable_kind(type:const TypeKey in T, kind:UInt8) -> bool where {const owner T} {
+    return type.category == CallableKindArgument:TypeCategory && type.mode == 0:UInt8 && type.identity == kind:UInt64
+}
+
 func type_term_end(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, term:UInt64,
     members:const ConcreteMembers in M, actual:const TypeKey in A, arguments:UInt64, arity:UInt64, depth:UInt64) -> UInt64
     where {const owner I, const owner M, const owner A} {
@@ -262,6 +494,9 @@ func type_term_end(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, 
         RecipeBuiltin { val kind <-, val mode <-, } -> {
             if (matches_builtin_term(actual, kind, mode)) return next;
             return no_node()
+        };
+        RecipeCallableKind { val kind <- } -> {
+            return if (matches_callable_kind(actual, kind)) { next } else { no_node() }
         };
         RecipeNominal { val defining_module <-, val declaration <-, val mode <-, } -> {
             if ((actual.category == (BitsNominal:TypeCategory) || actual.category == (NonBitsNominal:TypeCategory)) &&
@@ -358,6 +593,7 @@ export func compare_closed_type(rows:const ModuleInterfaces in I, past:UInt64,
     val bound <- no_node();
     return case rows[first:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, val mode <-, } | matches_builtin_term(type, kind, mode) -> next;
+        RecipeCallableKind { val kind <- } | matches_callable_kind(type, kind) -> next;
         RecipeNominal { val defining_module <-, val origin <- declaration, val mode <-, } |
             (type.category == (BitsNominal:TypeCategory) || type.category == (NonBitsNominal:TypeCategory)) &&
             type.module == defining_module && type.identity == origin && type.mode == canonical_element_mode(mode) -> next;
@@ -435,6 +671,9 @@ export func match_promise_term(rows:const ModuleInterfaces in I, first:UInt64, p
         RecipeBuiltin { val kind <-, val mode <-, } -> {
             return if (matches_builtin_term(actual, kind, mode)) { next } else { no_node() }
         };
+        RecipeCallableKind { val kind <- } -> {
+            return if (matches_callable_kind(actual, kind)) { next } else { no_node() }
+        };
         RecipeNominal { val defining_module <-, val declaration <-, val mode <-, } -> {
             if (actual.mode != canonical_element_mode(mode)) return no_node();
             candidate <- actual;
@@ -461,7 +700,7 @@ export func match_promise_term(rows:const ModuleInterfaces in I, first:UInt64, p
                 if (mode != 0:UInt8) return unrepresented_promise_term();
                 (bindings[index] <- actual):void
             };
-            return if (same_underlying_type(actual, bindings[index]) &&
+            return if (same_contract_type(actual, bindings[index]) &&
                 actual.mode == (if (mode == 0:UInt8) { (bindings[index].mode) } else { canonical_element_mode(mode) })) {
                 next
             } else { no_node() }
@@ -741,8 +980,37 @@ export func append_specialization_term(members:const ConcreteMembers in M, actua
     ref var keys:TypeKeys in K, next:UInt64 in N, depth:UInt64) -> bool
     where {const owner M, const owner A, owner K, owner N} {
     if (depth >= 128:UInt64) return false;
+    if (action_effect_set(actual.category)) {
+        val entry <- actual.identity;
+        if (entry >= members.argument_count || members.arguments[entry].category != actual.category) return false;
+        val count <- members.arguments[entry].identity;
+        if (count >= members.argument_count - entry) return false;
+        const ref set_term = make TypeKey {
+            category <- actual.category; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- count
+        };
+        if (!append_specialization_word(keys, next, set_term)) return false;
+        for (member in entry + 1:UInt64 .. entry + 1:UInt64 + count) {
+            if (!append_specialization_word(keys, next, members.arguments[member])) return false
+        };
+        return true
+    };
+    if (actual.category == (ClosedActionType:TypeCategory)) {
+        val action <- actual.identity;
+        if (action >= members.argument_count || members.argument_count - action < 4:UInt64 ||
+            members.arguments[action].category != (ClosedActionType:TypeCategory)) return false;
+        const ref action_head = make TypeKey {
+            category <- (ClosedActionType:TypeCategory); type_kind <- 0:UInt8; mode <- actual.mode; module <- 0:UInt64; identity <- 3:UInt64
+        };
+        if (!append_specialization_word(keys, next, action_head)) return false;
+        for (term in action + 1:UInt64 .. action + 4:UInt64) {
+            if (!append_specialization_term(members, members.arguments[term], keys, next, depth + 1:UInt64))
+                return false
+        };
+        return true
+    };
     if (actual.category == (ScalarType:TypeCategory) || actual.category == (BitsNominal:TypeCategory) ||
-        actual.category == (NonBitsNominal:TypeCategory)) return append_specialization_word(keys, next, actual);
+        actual.category == (NonBitsNominal:TypeCategory) || actual.category == (CallableKindArgument:TypeCategory))
+        return append_specialization_word(keys, next, actual);
     ref application = make MemberApplication {
         module <- 0:UInt64; declaration <- no_node(); arguments <- 0:UInt64; arity <- 0:UInt64
     };
@@ -841,4 +1109,187 @@ export func matches_member_application(rows:const ModuleInterfaces in I, first:U
         }
     };
     return ordinal == arity
+}
+
+# Match the constructor's result to an already fixed member. The member's
+# ordered arguments and the constructor's own parameters are different tuples.
+export func bind_fixed_constructor_parameters(rows:const ModuleInterfaces in I, published:UInt64,
+    members:const ConcreteMembers in M, first:UInt64, past:UInt64, result:UInt64, member:UInt64,
+    types:TypeKeys in T) -> UInt64 where {const owner I, const owner M, owner T} {
+    const ref product = members.products[member];
+    const ref target = make TypeKey {
+        category <- ConcreteProductType:TypeCategory; type_kind <- 0:UInt8; mode <- 0:UInt8;
+        module <- product.module; identity <- member
+    };
+    val matched <- match_promise_term(rows, first, past, result, members, target, types, true, false, 0:UInt64);
+    if (matched == no_node()) return no_node();
+    if (matched == unrepresented_promise_term()) {
+        # The existing mode-qualified result profile uses the defining
+        # member's substitution. It still has to match the complete result.
+        if (types.size != product.arity) return unrepresented_promise_term();
+        const ref scope = make ClosedTypeScope {
+            published <- published; parameters <- first; arguments <- product.arguments; arity <- product.arity
+        };
+        if (compare_closed_type(rows, past, members.products, members.arrays, members.arguments,
+            target, result, 0:UInt64, scope) == no_node()) return no_node();
+        for (ordinal in 0:UInt64 .. types.size) {
+            (types[ordinal] <- members.arguments[product.arguments + ordinal]):void
+        }
+    };
+    val ordinal <- 0:UInt64;
+    val choice <- 0:UInt8;
+    for (row in first .. past) {
+        case rows[row:InterfaceRow].payload of {
+            RecipeParameter { val modes <-, val bits_required <-, } -> {
+                if (ordinal >= types.size || types[ordinal].category == UnknownType:TypeCategory) return unrepresented_promise_term();
+                choice <- type_argument_domain_choice(types[ordinal]);
+                if ((modes != 0:UInt8 && (modes / choice) % 2:UInt8 == 0:UInt8) ||
+                    (bits_required && !type_key_has_bits(members, types[ordinal]))) return no_node();
+                (ordinal <- ordinal + 1:UInt64):void
+            };
+            RecipeUpperBound -> { return unrepresented_promise_term() };
+            _ -> {}
+        }
+    };
+    return if (ordinal == types.size) { result } else { unrepresented_promise_term() }
+}
+
+export func constructor_result_row(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64) -> UInt64 where {const owner I} {
+    for (row in first .. past) {
+        if (case rows[row:InterfaceRow].payload of {
+            RecipeResult { val mode <-, val owner_role <-, val readonly <-, } ->
+                mode == ReferenceRecipe && owner_role != no_node() && !readonly;
+            _ -> false
+        }) return row
+    };
+    return no_node()
+}
+
+# Compare formal callable domains only where their owner and parameter
+# constraints are represented here. The declaration's own func/proc kind
+# and its result do not participate in selection.
+func comparable_callable_domain(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64)
+    -> bool where {const owner I} {
+    val owners <- 0:UInt64;
+    for (row in first .. past) {
+        case rows[row:InterfaceRow].payload of {
+            RecipeParameter { val modes <-, val default_terms <-, val bits_required <-, } -> {
+                if ((modes != 0:UInt8 && modes != 1:UInt8) || default_terms != 0:UInt64 || bits_required)
+                    return false
+            };
+            RecipeOwner -> { (owners <- owners + 1:UInt64):void };
+            RecipeFormal { val mode <-, val owner_role <-, val readonly <-, val fixed <-, val raw_target <-, } -> {
+                if (mode != ValueFormal || owner_role != no_node() || readonly || fixed || raw_target) return false
+            };
+            RecipeUpperBound -> { return false };
+            RecipeHereFormal -> { return false };
+            _ -> {}
+        }
+    };
+    return owners == 1:UInt64
+}
+
+func callable_parameter(rows:const ModuleInterfaces in I, first:UInt64, term:UInt64)
+    -> UInt64 where {const owner I} {
+    return case rows[term:InterfaceRow].payload of {
+        RecipeTypeParameter { val binder <-, val mode <-, } | mode == 0:UInt8 ->
+            type_argument_ordinal(rows, first, term, binder);
+        _ -> no_node()
+    }
+}
+
+# A function's empty incoming set fits an unconstrained incoming binder.
+# Compare the checked-set binders independently of that conversion.
+func comparable_callable_throwing(rows:const ModuleInterfaces in I, first:UInt64, effects:UInt64,
+    past:UInt64, general:bool) -> UInt64 where {const owner I} {
+    val throwing <- no_node();
+    val incoming <- false;
+    val parameter <- no_node();
+    for (row in effects .. past) {
+        case rows[row:InterfaceRow].payload of {
+            RecipeActionEffectParameter { val binder <-, val symbol_set <- incoming, } -> {
+                parameter <- type_argument_ordinal(rows, first, effects, binder);
+                if (parameter == no_node()) return unrepresented_promise_term();
+                if (symbol_set) {
+                    if (!general || incoming) return unrepresented_promise_term();
+                    (incoming <- true):void
+                } else {
+                    if (throwing != no_node()) return unrepresented_promise_term();
+                    (throwing <- parameter):void
+                }
+            };
+            _ -> { return unrepresented_promise_term() }
+        }
+    };
+    return throwing
+}
+
+export func more_specific_functor_formals(rows:const ModuleInterfaces in I, narrow:UInt64, wide:UInt64,
+    count:UInt64) -> bool where {const owner I} {
+    val first <- narrow + 1:UInt64;
+    val other_first <- wide + 1:UInt64;
+    val past <- first + rows[narrow:InterfaceRow].entry_count;
+    val other_past <- other_first + rows[wide:InterfaceRow].entry_count;
+    if (!comparable_callable_domain(rows, first, past) || !comparable_callable_domain(rows, other_first, other_past))
+        return false;
+    val formal <- generic_receiver_formal(rows, first, past);
+    val other_formal <- generic_receiver_formal(rows, other_first, other_past);
+    ref shape = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
+    };
+    ref other = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
+    };
+    val owner <- no_node();
+    val other_owner <- no_node();
+    val left <- no_node();
+    val right <- no_node();
+    val parameter <- no_node();
+    val throwing <- no_node();
+    for (position in 0:UInt64 .. count) {
+        if (formal >= past || other_formal >= other_past ||
+            !read_action_recipe(rows, formal + 1:UInt64, past, shape) ||
+            !read_action_recipe(rows, other_formal + 1:UInt64, other_past, other) ||
+            !shape.function_only || other.function_only || shape.slots != 2:UInt64 || other.slots != 2:UInt64 ||
+            shape.effects != shape.result + 1:UInt64 || other.effects != other.result + 1:UInt64) return false;
+        owner <- generic_owner_row(rows, first, past, shape.receiver);
+        other_owner <- generic_owner_row(rows, other_first, other_past, other.receiver);
+        if (owner == no_node() || other_owner == no_node() || !(case rows[owner:InterfaceRow].payload of {
+            RecipeOwner { val readonly <-, } -> case rows[other_owner:InterfaceRow].payload of {
+                RecipeOwner { val other_readonly <- readonly, } -> readonly == other_readonly;
+                _ -> false
+            };
+            _ -> false
+        })) return false;
+        for (slot in 0:UInt64 .. 2:UInt64) {
+            left <- formal + 2:UInt64 + slot * 2:UInt64;
+            right <- other_formal + 2:UInt64 + slot * 2:UInt64;
+            parameter <- callable_parameter(rows, first, left + 1:UInt64);
+            if (!value_action_slot(rows, left) || !value_action_slot(rows, right) ||
+                parameter == no_node() || parameter != callable_parameter(rows, other_first, right + 1:UInt64)) return false
+        };
+        throwing <- comparable_callable_throwing(rows, first, shape.effects, shape.past, false);
+        if (throwing == unrepresented_promise_term() ||
+            throwing != comparable_callable_throwing(rows, other_first, other.effects, other.past, true)) return false;
+        formal <- shape.past;
+        (other_formal <- other.past):void
+    };
+    return count != 0:UInt64
+}
+
+
+export func generic_receiver_formal(interfaces:const ModuleInterfaces in I, first:UInt64, past:UInt64) -> UInt64
+    where {const owner I} {
+    for (row in first .. past) {
+        if (case interfaces[row:InterfaceRow].payload of { RecipeFormal -> true; _ -> false }) return row
+    };
+    return no_node()
+}
+
+export func value_action_slot(rows:const ModuleInterfaces in I, slot:UInt64) -> bool where {const owner I} {
+    return case rows[slot:InterfaceRow].payload of {
+        RecipeActionSlot { val mode <-, val owner_role <-, } ->
+            (mode == ValueFormal || mode == ExplicitValueFormal) && owner_role == no_node();
+        _ -> false
+    }
 }

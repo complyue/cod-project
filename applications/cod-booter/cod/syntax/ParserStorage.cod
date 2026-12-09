@@ -46,11 +46,12 @@ export data ExprPayload =
     | NameReference {}
     | AppliedType { name:NodeId, arguments:NodeId, }
     | TypeListItem { previous:NodeLink, item:NodeId, fallback:NodeLink, count:UInt64, required:UInt64,
-        modes:UInt8, fallback_mode:UInt8, }
+        modes:UInt8, fallback_mode:UInt8, specialized:bool, }
     | ParseReport { diagnostic:UInt8, }
     | ErrorReport { role:SyntaxRole, report:NodeId, }
     | MisplacedCaseItem { expression:NodeId, }
     | DeclaredPlaceAlias { name:NodeId, target:NodeId, }
+    | ValuePlaceAlias { binding:NodeId, target:NodeId, }
     | BooleanLiteral { truth:bool, }
     | Negation { operand:NodeId, }
     | Conjunction { left_operand:NodeId, right_operand:NodeId, }
@@ -150,8 +151,18 @@ export data ExprPayload =
     | InstallSymbolEffect { name:NodeId, acquisition:NodeId, operator_at:UInt64, }
     | ProcedureSymbol { name:NodeId, input_types:NodeLink, result_type:NodeId, arrow:UInt64, }
     | ProcedureTypeInput { previous:NodeLink, annotation:NodeId, }
+    | ActionTypeInput { previous:NodeLink, annotation:NodeId, }
     | ProcedureTypeAnnotation { type_name:NodeId, mode:FormalMode, readonly:bool, }
     | FunctionValueType { input_types:NodeLink, result_type:NodeId, }
+    | ReceiverCallableType {
+        input_types:NodeLink, result_type:NodeId, throwing:NodeLink, incoming:NodeLink, receiver_owner:NodeId,
+        function_only:bool,
+    }
+    | ActionEffectTerm { previous:NodeLink, term:NodeId, }
+    | InvocationEffects { previous:NodeId, throwing:NodeLink, incoming:NodeLink, }
+    | ReceiverCallableBinding {
+        binding:NodeId, initializer:NodeId, placement:NodeId, function_form:bool, operator_at:UInt64,
+    }
     | ScopedProcedureDefinition { header:NodeId, body:NodeId, }
     | ProcedureActivation { name:NodeId, }
     | BooleanCasePattern { truth:bool, }
@@ -176,6 +187,7 @@ export data ExprPayload =
     | ScopeSyntax { items:NodeLink, ptr_bits:UInt64, }
     | BlockItem { previous:NodeLink, expression:NodeId, }
     | CallableHeader { name:NodeId, parameters:NodeLink, opening:UInt64, }
+    | ReceiverCallableHeader { receiver:NodeId, readonly:bool, name:NodeId, parameters:NodeLink, opening:UInt64, }
     | ScopedProcedureHeader { name:NodeId, parameters:NodeLink, opening:UInt64, }
     | AnnotatedBinding { name:NodeId, annotation:NodeId, readonly:bool, colon:UInt64, }
     | OwnerQualifiedType { target:NodeId, declared_owner:NodeId, anchor:UInt64, }
@@ -188,14 +200,14 @@ export data ExprPayload =
     | HereFormal { previous:NodeLink, signature:NodeId, }
     | MirroredSliceFormal { previous:NodeLink, pattern:NodeId, binding:NodeLink, mode:FormalMode, }
     | OwnerConstraint { previous:NodeLink, declared_owner:NodeId, readonly:bool, }
-    | TypeConstraint { previous:NodeId, type_name:NodeId, modes:UInt8, upper_bound:NodeLink, }
+    | TypeConstraint { previous:NodeId, type_name:NodeId, modes:UInt8, upper_bound:NodeLink, bits_required:bool, }
     | ValueResult { previous:NodeId, type_name:NodeId, readonly:bool, explicit_value:bool, }
     | BorrowedResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, }
     | PointerResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, }
     | ExceptionResult { previous:NodeId, type_name:NodeId, readonly:bool, }
     | OwningRegionResult { previous:NodeId, schema:NodeLink, readonly:bool, }
     | ThrowsClause { previous:NodeId, exception_type:NodeId, }
-    | CallableDefinition { header:NodeId, body:NodeId, function_form:bool, lexical:bool, group_header:NodeLink, }
+    | CallableDefinition { header:NodeId, body:NodeId, function_form:bool, lexical:bool, forwarding:bool, group_header:NodeLink, }
     | CallablePromise { header:NodeId, function_form:bool, }
     | GroupedModuleMethods { tail:NodeId, }
     | CProviderDeclaration { header:NodeId, function_form:bool, }
@@ -230,7 +242,8 @@ export data ExprPayload =
     | OwnerRootRename { previous:NodeLink, actual:NodeId, required:NodeId, }
     | OwnerRootView { actual_owner:NodeId, schema:NodeId, renames:NodeId, }
     | ManagedConstruction { requested:NodeId, initializer:NodeId, reuser:NodeId, }
-    | FittedResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, };
+    | FittedResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, }
+    | CallableKindArgument { kind:UInt8, };
 
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };
@@ -457,7 +470,7 @@ export enum SequenceSyntax:UInt8 {
     ClauseSequence,
     MemberSequence,
     SumSequence,
-    ProcedureTypeSequence,
+    ProcedureTypeSequence, ActionInputSequence, ActionEffectSequence,
     ReferenceGroupSequence,
     CaseReceiverSequence,
     TypeSequence,
@@ -596,6 +609,16 @@ export func inspect_sequence_entry(nodes:const ExprNodes in N, revision:UInt64, 
                 };
                 (ProcedureTypeInput { val previous <- previous, val annotation <- annotation, }) -> {
                     read_procedure_input(nodes, revision, at, previous, annotation, entry)
+                };
+                ActionTypeInput { val previous <-, val annotation <-, } -> {
+                    if (!read_sequence_links(nodes, revision, at, previous, annotation, entry))
+                        return InvalidSequence:SequenceSyntax;
+                    ActionInputSequence:SequenceSyntax
+                };
+                ActionEffectTerm { val previous <-, val term <-, } -> {
+                    if (!read_sequence_links(nodes, revision, at, previous, term, entry))
+                        return InvalidSequence:SequenceSyntax;
+                    ActionEffectSequence:SequenceSyntax
                 };
                 (EnumMember { val previous <- previous, val name <- name, }) -> {
                     return if (read_sequence_links(nodes, revision, at, previous, name, entry)) {
@@ -1542,6 +1565,13 @@ export func inspect_type_annotation(nodes:const ExprNodes in N, revision:UInt64,
             case syntax.payload of {
                 (NameReference) -> { sites.target_type <- at; true };
                 (AppliedType) -> { sites.target_type <- at; true };
+                ReceiverCallableType { val result_type <-, val receiver_owner <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, result_type) ||
+                        !published_syntax_id(nodes, revision, at, receiver_owner) ||
+                        name_syntax(nodes, at, receiver_owner.index) != (OrdinaryName:NameSyntax)) return false;
+                    sites.target_type <- at;
+                    true
+                };
                 (OwnerQualifiedType { val target <- target, val owner_name <- declared_owner, }) -> {
                     if (!published_syntax_id(nodes, revision, at, target) ||
                         !published_syntax_id(nodes, revision, at, owner_name)) return false;
@@ -1555,6 +1585,118 @@ export func inspect_type_annotation(nodes:const ExprNodes in N, revision:UInt64,
             }
         };
     };
+}
+
+export data ReceiverLocalSites { binding:UInt64, initializer:UInt64, placement:UInt64, function_form:bool, }
+
+export func inspect_receiver_local(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ReceiverLocalSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ReceiverCallableBinding { val binding <-, val initializer <-, val placement <-, val function_form <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, binding) ||
+                    !published_syntax_id(nodes, revision, at, initializer) ||
+                    (placement.index != no_node() && !published_syntax_id(nodes, revision, at, placement))) return false;
+                sites.binding <- binding.index;
+                sites.initializer <- initializer.index;
+                sites.placement <- placement.index;
+                sites.function_form <- function_form;
+                true
+            };
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
+func syntax_is_receiver_type(nodes:const ExprNodes in N, used:UInt64, at:UInt64, requires_function:bool) -> bool
+    where {const owner N} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ReceiverCallableType { val function_only <-, } -> function_only == requires_function;
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
+export func syntax_is_action_type(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool where {const owner N} {
+    return syntax_is_receiver_type(nodes, used, at, false)
+}
+
+export func syntax_is_functor_type(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool where {const owner N} {
+    return syntax_is_receiver_type(nodes, used, at, true)
+}
+
+export data ReceiverSignatureSites {
+    owner_name:UInt64, input_tail:UInt64, result_type:UInt64, result_owner:UInt64, result_mode:FormalMode, readonly:bool,
+    throwing:UInt64, incoming:UInt64, function_only:bool,
+}
+
+export func inspect_receiver_signature(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ReceiverSignatureSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ReceiverCallableType {
+                val input_types <-, val result_type <-, val throwing <-, val incoming <-, val receiver_owner <-,
+                val function_only <-,
+            } -> {
+                if (!published_syntax_id(nodes, revision, at, receiver_owner) ||
+                    !published_syntax_id(nodes, revision, at, result_type) ||
+                    name_syntax(nodes, at, receiver_owner.index) != (OrdinaryName:NameSyntax) ||
+                    !optional_syntax_link(nodes, revision, at, input_types, sites.input_tail) ||
+                    !optional_syntax_link(nodes, revision, at, throwing, sites.throwing) ||
+                    !optional_syntax_link(nodes, revision, at, incoming, sites.incoming)) return false;
+                if (!read_action_result(nodes, revision, at, result_type.index, sites)) return false;
+                sites.owner_name <- receiver_owner.index;
+                sites.function_only <- function_only;
+                true
+            };
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
+func read_action_result(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ReceiverSignatureSites in S) -> bool where {const owner N, owner S} {
+    ref slot = make ActionSlotSites {
+        target_type <- no_node(); owner_name <- no_node(); mode <- (ValueFormal:FormalMode); readonly <- false
+    };
+    if (!inspect_action_slot(nodes, revision, used, at, slot)) return false;
+    sites.result_type <- slot.target_type;
+    sites.result_owner <- slot.owner_name;
+    sites.result_mode <- slot.mode;
+    sites.readonly <- slot.readonly;
+    return true
+}
+
+export data ActionSlotSites { target_type:UInt64, owner_name:UInt64, mode:FormalMode, readonly:bool, }
+
+export func inspect_action_slot(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ActionSlotSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    ref type = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ProcedureTypeAnnotation { val type_name <-, val mode <-, val readonly <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, type_name) ||
+                    !inspect_type_annotation(nodes, revision, used, type_name.index, type)) return false;
+                sites.target_type <- type.target_type;
+                sites.owner_name <- type.owner_name;
+                sites.mode <- mode;
+                sites.readonly <- readonly;
+                true
+            };
+            _ -> false
+        };
+        Vacant -> false
+    }
 }
 
 export func inspect_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
@@ -1732,6 +1874,18 @@ export func formal_binding_is_fixed(nodes:const ExprNodes in N, revision:UInt64,
     };
 }
 
+export func formal_is_field(nodes:const ExprNodes in N, at:UInt64) -> bool
+    where {const owner N} {
+    if (at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            Formal { val field <-, } -> field;
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
 export func formal_raw_target(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64) -> bool
     where {const owner N} {
     if (at >= used || at >= nodes.size) return false;
@@ -1778,6 +1932,23 @@ export enum SignatureSyntax:UInt8 {
     PointerResultClause,
     StructuralOwnerSignatureClause,
     FittedResultClause,
+    InvocationEffectClause,
+}
+
+export data InvocationEffectSites { throwing:UInt64, incoming:UInt64, }
+
+export func inspect_invocation_effects(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:InvocationEffectSites in E) -> bool where {const owner N, owner E} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            InvocationEffects { val throwing <-, val incoming <-, } ->
+                optional_syntax_link(nodes, revision, at, throwing, sites.throwing) &&
+                optional_syntax_link(nodes, revision, at, incoming, sites.incoming);
+            _ -> false
+        };
+        Vacant -> false
+    }
 }
 
 export data SignatureSites {
@@ -1816,6 +1987,7 @@ func read_signature_header(nodes:const ExprNodes in N, revision:UInt64, at:UInt6
         return InvalidSignature:SignatureSyntax;
     sites.name <- name.index;
     sites.previous <- no_node();
+    sites.annotation <- no_node();
     return shape;
 }
 
@@ -1828,6 +2000,14 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
             case syntax.payload of {
                 (CallableHeader { val name <- name, val formals <- parameters, }) -> {
                     read_signature_header(nodes, revision, at, name, formals, sites, SignatureHead:SignatureSyntax)
+                };
+                ReceiverCallableHeader { val receiver <-, val readonly <-, val name <-, val parameters <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, receiver) ||
+                        read_signature_header(nodes, revision, at, name, parameters, sites, SignatureHead:SignatureSyntax) !=
+                            (SignatureHead:SignatureSyntax)) return InvalidSignature:SignatureSyntax;
+                    sites.annotation <- receiver.index;
+                    sites.readonly <- readonly;
+                    SignatureHead:SignatureSyntax
                 };
                 (ScopedProcedureHeader { val name <- name, val formals <- parameters, }) -> {
                     read_signature_header(nodes, revision, at, name, formals, sites, ScopedProcedureHead:SignatureSyntax)
@@ -1857,12 +2037,18 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
                     sites.readonly <- readonly;
                     OwningRegionResultClause:SignatureSyntax
                 };
+                InvocationEffects { val previous <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, previous)) return InvalidSignature:SignatureSyntax;
+                    sites.previous <- previous.index;
+                    InvocationEffectClause:SignatureSyntax
+                };
                 (ThrowsClause { val previous <- previous, val target <- exception_type, }) -> {
                     signature_step(nodes, revision, at, previous, target, false, sites, ThrowsSignatureClause:SignatureSyntax)
                 };
                 (OwnerConstraint { val previous <- previous, val name <- declared_owner, val readonly <- readonly, }) -> {
                     if (!optional_syntax_link(nodes, revision, at, previous, sites.previous) ||
                         !published_syntax_id(nodes, revision, at, name)) return InvalidSignature:SignatureSyntax;
+                    if (type_list_count(nodes, sites.previous) != 0:UInt64) return OtherSignatureSyntax:SignatureSyntax;
                     sites.annotation <- name.index;
                     sites.readonly <- readonly;
                     OwnerSignatureClause:SignatureSyntax
@@ -2042,6 +2228,16 @@ export func is_lexical_callable_definition(nodes:const ExprNodes in N, at:UInt64
     }
 }
 
+export func forwarding_callable_definition(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            CallableDefinition { val forwarding <-, } -> forwarding;
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
 export func callable_group_header(nodes:const ExprNodes in N, revision:UInt64, at:UInt64) -> UInt64
     where {const owner N} {
     if (at >= nodes.size) return no_node();
@@ -2165,6 +2361,32 @@ export func type_item_modes(nodes:const ExprNodes in N, at:UInt64, fallback:bool
     }
 }
 
+# Disjoint from the val, ref and ptr parameter-domain bits.
+export func function_kind_mask() -> UInt8 { return 8:UInt8 }
+export func procedure_kind_mask() -> UInt8 { return 16:UInt8 }
+
+export func written_callable_kind(nodes:const ExprNodes in N, at:UInt64) -> UInt8 where {const owner N} {
+    if (at >= nodes.size) return 0:UInt8;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node } -> case syntax.payload of {
+            CallableKindArgument { val kind <- } -> kind;
+            _ -> 0:UInt8
+        };
+        Vacant -> 0:UInt8
+    }
+}
+
+export func written_specialization_mode(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
+    if (at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node } -> case syntax.payload of {
+            TypeListItem { val specialized <- } -> specialized;
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
 export func type_parameter_bound(nodes:const ExprNodes in N, revision:UInt64, at:UInt64) -> UInt64
     where {const owner N} {
     if (at >= nodes.size) return no_node();
@@ -2177,6 +2399,18 @@ export func type_parameter_bound(nodes:const ExprNodes in N, revision:UInt64, at
             _ -> no_node()
         };
         Vacant -> no_node()
+    }
+}
+
+export func type_parameter_requires_bits(nodes:const ExprNodes in N, at:UInt64) -> bool
+    where {const owner N} {
+    if (at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            TypeConstraint { val bits_required <-, } -> bits_required;
+            _ -> false
+        };
+        Vacant -> false
     }
 }
 
@@ -2242,7 +2476,7 @@ func read_generic_product(nodes:const ExprNodes in N, revision:UInt64, at:UInt64
         ref owner = make StructuralOwnerSites {
             parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
         };
-        if (!inspect_structural_owner(nodes, revision, at, parameters.index, owner)) return false;
+        if (!inspect_product_owner(nodes, revision, at, parameters.index, owner)) return false;
         sites.parameters <- owner.parameters;
         sites.owner_constraint <- parameters.index
     };
@@ -3117,6 +3351,46 @@ export func inspect_conditional(nodes:const ExprNodes in N, revision:UInt64, use
 
 export data LocalBindingSites { binding:UInt64, initializer:UInt64, mode:LocalMode, declaration_const:bool, }
 
+export data FunctionLocalSites { binding:UInt64, initializer:UInt64, }
+
+export func inspect_function_local(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:FunctionLocalSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            LocalCallableSlot { val binding <-, val initializer <-, val function_form <-, } | function_form -> {
+                if (!published_syntax_id(nodes, revision, at, binding) ||
+                    !published_syntax_id(nodes, revision, at, initializer)) return false;
+                sites.binding <- binding.index;
+                sites.initializer <- initializer.index;
+                true
+            };
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
+export data ValuePlaceAliasSites { binding:UInt64, target:UInt64, }
+
+export func inspect_value_place_alias(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ValuePlaceAliasSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ValuePlaceAlias { val binding <-, val target <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, binding) ||
+                    !published_syntax_id(nodes, revision, at, target)) return false;
+                sites.binding <- binding.index;
+                sites.target <- target.index;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
 export func inspect_local_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                   sites:LocalBindingSites in S) -> bool where {const owner N, owner S} {
     if (at >= used || at >= nodes.size) return false;
@@ -3752,6 +4026,26 @@ export func inspect_structural_owner(nodes:const ExprNodes in N, revision:UInt64
     }
 }
 
+export func inspect_product_owner(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:StructuralOwnerSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            OwnerConstraint { val previous <-, val declared_owner <-, val readonly <-, } -> {
+                if (!optional_syntax_link(nodes, revision, at, previous, sites.parameters) ||
+                    !published_syntax_id(nodes, revision, at, declared_owner)) return false;
+                sites.name <- declared_owner.index;
+                sites.schema <- no_node();
+                sites.readonly <- readonly;
+                true
+            };
+            StructuralOwnerConstraint -> inspect_structural_owner(nodes, revision, used, at, sites);
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
 export func adapted_owner_view(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
     if (at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
@@ -3833,6 +4127,8 @@ export func binds_local_storage(nodes:const ExprNodes in N, at:UInt64) -> bool w
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (LocalBinding { val mode <- mode, }) -> { mode != (ExceptionLocal:LocalMode) };
+                ValuePlaceAlias -> true;
+                LocalCallableSlot -> true;
                 (_) -> { false };
             }
         };

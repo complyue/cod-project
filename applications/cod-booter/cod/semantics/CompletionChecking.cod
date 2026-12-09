@@ -1,6 +1,6 @@
 using "./NativeDeclarations.cod" attached_here_call;
 using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding, bound_dbmr_publication };
-using "./OperandChecking.cod" { region_consumption_link, region_publication_retry };
+using "./OperandChecking.cod" { stored_action_loan, region_consumption_link, region_publication_retry };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic, authored_bounds_call, slice_value };
 using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
 using "./NameResolution.cod" prepared_parameter_default;
@@ -11,6 +11,7 @@ using "./OperandChecking.cod" {
 using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan, raw_layout_use, raw_layout_counted };
 using "./OperandChecking.cod" array_slot_loan;
 using "./OperandChecking.cod" bound_host_working_directory;
+using "./OperandChecking.cod" { static_function_value, StaticFunctionValue { UnaryFunctionValue } };
 using "./OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call };
 using "./OperandChecking.cod" { requires_regional_owner, text_placement_owner, string_kind,
     OwnerRequirement { ManagedAllocator } };
@@ -25,7 +26,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     IndexSelection, NameReference, SymbolReference, IntegerLiteral, TypedIntegerLiteral, BooleanLiteral, ComparisonExpression,
     ReturningCondition, Conditional, Disjunction, Conjunction, Parenthesized, FieldSelection, EmptyCall,
     CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseFieldReceiver, BlockSyntax, BlockItem, ReturnValue,
-    Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, ArithmeticExpression,
+    Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, LocalCallableSlot, ValuePlaceAlias, ArithmeticExpression,
 };
 using "./../syntax/ParserStorage.cod" ExprPayload {
     AnnotatedBinding, DeferredInvocation, NamedArgument, NullCasePattern,
@@ -81,7 +82,7 @@ using "./../syntax/ParserStorage.cod" {
     module_startup_catches, block_tail, is_scope_block, is_lexical_callable_definition,
     inspect_conditional, ConditionalSites, inspect_defer, DeferSites, inspect_binary, BinarySites,
     IndexSites, inspect_index_selection,
-    inspect_local_binding, LocalBindingSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
+    inspect_local_binding, LocalBindingSites, inspect_receiver_local, ReceiverLocalSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
     published_syntax_id, completion_syntax, completion_operand, name_syntax, ungrouped, boolean_literal,
 };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
@@ -91,7 +92,8 @@ using "./../syntax/ParserStorage.cod" SequenceSyntax {
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry, InvalidCallable };
 using "./../syntax/ParserStorage.cod" native_installation_input;
 using "./../syntax/ParserStorage.cod" { HereSites, HereSyntax { HereReady }, inspect_here_invocation, inspect_here_actual };
-using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause, OwnerSignatureClause };
+using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, OwnerSignatureClause };
+using "./NameResolution.cod" nominal_receiver_method_binding;
 using "./../syntax/ParserStorage.cod" {
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction, earlier_region_option
 };
@@ -624,6 +626,17 @@ func inherit_context(sites:CompletionSites in X, parent:UInt64, child:UInt64, gu
     return;
 }
 
+func completion_binding_initializer(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64)
+    -> UInt64 where {const owner N} {
+    ref binding = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    };
+    if (inspect_local_binding(nodes, revision, used, at, binding) && binding.mode != ExceptionLocal)
+        return binding.initializer;
+    ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false };
+    return if (inspect_receiver_local(nodes, revision, used, at, action)) { (action.initializer) } else { no_node() }
+}
+
 func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
                      links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
                      sites:CompletionSites in X, prefixes:DrainPrefixes in J,
@@ -974,9 +987,9 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (abrupt) { (sites[acquisition_site.initializers].event <- skipped_operand()):void };
         return
     };
-    ref binding = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
-    if (inspect_local_binding(nodes, revision, used, at, binding) && binding.mode != ExceptionLocal) {
-        inherit_context(sites, at, binding.initializer, guard, incoming, replacing);
+    val initializer <- completion_binding_initializer(nodes, revision, used, at);
+    if (initializer != no_node()) {
+        inherit_context(sites, at, initializer, guard, incoming, replacing);
         return;
     };
     ref handle = make BoundHandleSites {
@@ -1056,6 +1069,16 @@ func direct_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at
                 (DiscardedExpression { val operand <- operand, }) -> {
                     if (!published_syntax_id(nodes, revision, at, operand)) return false;
                     child <- operand.index;
+                    true
+                };
+                ValuePlaceAlias { val target <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, target)) return false;
+                    (child <- target.index):void;
+                    true
+                };
+                LocalCallableSlot { val initializer <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, initializer)) return false;
+                    (child <- initializer.index):void;
                     true
                 };
                 (PredicateAssertion { val predicate <-, }) -> {
@@ -1477,10 +1500,7 @@ export func can_miss_return(nodes:const ExprNodes in N, facts:const OperandFacts
     };
     if (!can_continue(sites, callable.body)) return false;
     if (!callable.function_form) {
-        if (facts[definition].kind != void_result()) return true;
-        ref result_clause = make UInt64 { no_node() };
-        return !find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result_clause) ||
-            result_clause == no_node()
+        return facts[definition].kind != void_result()
     };
     return facts[definition].kind != void_result() && !has_value_tail(facts, definition, callable.body, callable.function_form);
 }
@@ -1595,10 +1615,7 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
             can_continue(sites, child);
     if (completion_operand(nodes, revision, used, at, child) || direct_operand(nodes, revision, used, at, true, child))
         return can_continue(sites, child);
-    ref binding = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
-    if (inspect_local_binding(nodes, revision, used, at, binding) && binding.mode != ExceptionLocal)
-        return can_continue(sites, binding.initializer);
-    return true;
+    return can_continue(sites, completion_binding_initializer(nodes, revision, used, at));
 }
 
 func check_call_completion(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1944,6 +1961,8 @@ func closed_primitive_nominal_origin(nodes:const ExprNodes in N, facts:const Ope
             FieldSelection -> true;
             Transfer -> true;
             LocalBinding -> true;
+            ValuePlaceAlias -> true;
+            LocalCallableSlot -> true;
             AnnotatedBinding -> true;
             OwnerQualifiedType -> true;
             BlockSyntax -> true;
@@ -2392,7 +2411,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         };
         val regional <- managed || region_placement_access(nodes, owner_site) != NotRegionHolder ||
             inspect_region_construction(nodes, revision, used, owner_site, acquisition) ||
-            (generic && requires_regional_owner(facts, owner_site)) ||
+            requires_regional_owner(facts, owner_site) ||
             (facts[at].kind == string_kind() && text_placement_owner(facts, owner_site) &&
                 facts[owner_site].owner_requirement == ManagedAllocator);
         val category <- if (regional) { region_capacity_identity() } else { out_of_memory_identity() };
@@ -2425,6 +2444,13 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_checked_invocation(nodes, links, revision, used, at, call);
+    if (invocation == OrdinaryInvocation && facts[at].action_declaration < at &&
+        (links[at].generic_action_method != no_node() ||
+         (facts[call.callee].kind == stored_action_loan() && links[at].imported_failure != no_node()))) {
+        if (delayed) return unproved_deferred_error();
+        return check_call_completion(nodes, names, links, facts, sites, at, links[at].imported_failure_module,
+            links[at].imported_failure, links[at].imported_failure_checked, used, revision)
+    };
     if (invocation == OrdinaryInvocation && prepared_parameter_default(links, at)) {
         if (delayed || sites[at].supplied_body != no_node()) return unproved_deferred_error();
         for (choice in facts[at].first_call_target .. facts[at].past_call_target) {
@@ -2433,6 +2459,19 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         val preparation <- route_failure(nodes, names, links, facts, sites, at, used, revision,
             invalid_slice_step_identity(), 0:UInt8, possible_failure());
         if (preparation != 0:UInt8) return preparation
+    };
+    if (invocation == OrdinaryInvocation && (case facts[at].function_value of {
+        UnaryFunctionValue -> true;
+        _ -> false
+    }) && facts[at].kind != static_function_value()) {
+        if (delayed || sites[at].supplied_body != no_node()) return unproved_deferred_error();
+        val numeric <- case facts[at].function_value of {
+            UnaryFunctionValue { val method <-, } -> interfaces[method].source_numeric_fault;
+            _ -> false
+        };
+        if (numeric && !supports_immediate_numeric_exit(nodes, names, views, sites, at, used, root_postpon_first))
+            return unproved_numeric_fault_route();
+        return 0:UInt8
     };
     if (operands_complete && invocation == OrdinaryInvocation && facts[at].generic_array_read == ArrayReadMayFailBounds)
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
@@ -4031,7 +4070,11 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
                 report.node <- at;
                 return false;
             };
-            sites[at].throws_clause <- failure;
+            if (names[at].kind == nominal_receiver_method_binding() && links[at].receiver_failure < tree.used) {
+                sites[at].throws_clause <- links[at].receiver_failure
+            } else {
+                sites[at].throws_clause <- failure
+            };
             if (form == ModuleCallable && callable.signature < callable.body && callable.body < at &&
                 names[at].kind == callable_binding() && names[at].declaration == at && !names[at].template_body &&
                 sites[at].event != skipped_operand() && needs_body_check(demand, at)) {

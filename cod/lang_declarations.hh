@@ -552,6 +552,9 @@ class ModuleBinder {
     if (method.scope_inputs) return;
     if (std::ranges::none_of(types, [](const auto &type) { return type.kind == Type::product || type.kind == Type::array; })) return;
     for (const auto &owner : method.input_owners()) if (!owner.read_only) {
+      const auto &result = method.result;
+      if (result.owner == owner.name &&
+          (result.mode == ResultMode::borrowed_ref || result.mode == ResultMode::borrowed_ptr)) continue;
       bool product = false, array = false, writable = false;
       for (size_t i = 0; i < types.size(); ++i) {
         const auto &parameter = parameter_at(method, i);
