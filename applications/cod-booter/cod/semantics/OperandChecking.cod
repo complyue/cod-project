@@ -18594,7 +18594,7 @@ func write_functor_selection(nodes:const ExprNodes in N, names:const NameBinding
     imported:const ModuleInterfaces in I, published:UInt64, local:const ModuleInterfaces in J, local_count:UInt64,
     module:UInt64, at:UInt64, destination:UInt64, input:UInt64, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
     where {const owner N, const owner B, owner L, const owner E, owner F, owner M, const owner I, const owner J} {
-    ref holder = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node() };
+    ref holder = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
@@ -18667,7 +18667,7 @@ func check_action_binding(nodes:const ExprNodes in N, names:const NameBindings i
     interfaces:const ModuleInterfaces in I, published:UInt64, local_interfaces:const ModuleInterfaces in J, local_count:UInt64,
     module:UInt64, at:UInt64, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
     where {const owner N, const owner B, owner L, const owner E, owner F, owner M, const owner I, const owner J} {
-    ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node() };
+    ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
@@ -18685,6 +18685,12 @@ func check_action_binding(nodes:const ExprNodes in N, names:const NameBindings i
         return write_functor_selection(nodes, names, links, selected, facts, members, interfaces, published,
             local_interfaces, local_count, module, at, at, input, used, revision, source_only);
     if (facts[input].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
+    if (action.placement != no_node()) {
+        val placed_in <- names[action.placement].declaration;
+        if (placed_in != facts[input].owner) return owner_conflict(nodes, placed_in, facts[input].owner);
+        if (action.function_form && (facts[input].kind != stored_action_loan() || !facts[input].action_function_only))
+            return wrong_operand_type()
+    };
     if (facts[input].kind == stored_action_loan()) {
         if (inferred) {
             copy_fact(facts, at, input)

@@ -633,7 +633,7 @@ func completion_binding_initializer(nodes:const ExprNodes in N, revision:UInt64,
     };
     if (inspect_local_binding(nodes, revision, used, at, binding) && binding.mode != ExceptionLocal)
         return binding.initializer;
-    ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node() };
+    ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false };
     return if (inspect_receiver_local(nodes, revision, used, at, action)) { (action.initializer) } else { no_node() }
 }
 

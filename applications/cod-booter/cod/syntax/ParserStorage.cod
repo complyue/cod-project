@@ -160,7 +160,9 @@ export data ExprPayload =
     }
     | ActionEffectTerm { previous:NodeLink, term:NodeId, }
     | InvocationEffects { previous:NodeId, throwing:NodeLink, incoming:NodeLink, }
-    | ReceiverCallableBinding { binding:NodeId, initializer:NodeId, operator_at:UInt64, }
+    | ReceiverCallableBinding {
+        binding:NodeId, initializer:NodeId, placement:NodeId, function_form:bool, operator_at:UInt64,
+    }
     | ScopedProcedureDefinition { header:NodeId, body:NodeId, }
     | ProcedureActivation { name:NodeId, }
     | BooleanCasePattern { truth:bool, }
@@ -1584,18 +1586,21 @@ export func inspect_type_annotation(nodes:const ExprNodes in N, revision:UInt64,
     };
 }
 
-export data ReceiverLocalSites { binding:UInt64, initializer:UInt64, }
+export data ReceiverLocalSites { binding:UInt64, initializer:UInt64, placement:UInt64, function_form:bool, }
 
 export func inspect_receiver_local(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
     sites:ReceiverLocalSites in S) -> bool where {const owner N, owner S} {
     if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
-            ReceiverCallableBinding { val binding <-, val initializer <-, } -> {
+            ReceiverCallableBinding { val binding <-, val initializer <-, val placement <-, val function_form <-, } -> {
                 if (!published_syntax_id(nodes, revision, at, binding) ||
-                    !published_syntax_id(nodes, revision, at, initializer)) return false;
+                    !published_syntax_id(nodes, revision, at, initializer) ||
+                    (placement.index != no_node() && !published_syntax_id(nodes, revision, at, placement))) return false;
                 sites.binding <- binding.index;
                 sites.initializer <- initializer.index;
+                sites.placement <- placement.index;
+                sites.function_form <- function_form;
                 true
             };
             _ -> false

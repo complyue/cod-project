@@ -2817,7 +2817,7 @@ func resolve_action_type(source:const SourceBytes in S, nodes:const ExprNodes in
 }
 
 func resolve_action_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-    work:NameWork in W, state:NameState in R, at:UInt64, written:UInt64, input:UInt64) -> void
+    work:NameWork in W, state:NameState in R, at:UInt64, written:UInt64, placement:UInt64, input:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     if (!local_declaration_allowed(nodes, state, at)) return;
     ref binding = make BindingSites {
@@ -2840,7 +2840,10 @@ func resolve_action_local(source:const SourceBytes in S, nodes:const ExprNodes i
         };
         resolve_action_type(source, nodes, bindings, work, state, binding.annotation, state.used);
         if (state.diagnostic != 0:UInt8) return
-    };
+    } else { if (placement != no_node()) {
+        resolve_owner(source, nodes, bindings, work, state, placement, state.used, true);
+        if (state.diagnostic != 0:UInt8) return
+    } };
     resolve_expression(source, nodes, bindings, work, state, input);
     if (state.diagnostic != 0:UInt8) return;
     declare_name(source, nodes, bindings, work, state, binding.name, at, action_local_binding(), duplicate_binding());
@@ -4880,13 +4883,14 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_local(source, nodes, bindings, work, state, at, binding, initializer, mode);
                     return;
                 };
-                ReceiverCallableBinding { val binding <-, val initializer <-, } -> {
+                ReceiverCallableBinding { val binding <-, val initializer <-, val placement <-, } -> {
                     if (!published_syntax_id(nodes, state.syntax_revision, at, binding) ||
-                        !published_syntax_id(nodes, state.syntax_revision, at, initializer)) {
+                        !published_syntax_id(nodes, state.syntax_revision, at, initializer) ||
+                        (placement.index != no_node() && !published_syntax_id(nodes, state.syntax_revision, at, placement))) {
                         reject_name(state, at, invalid_module_tree());
                         return
                     };
-                    resolve_action_local(source, nodes, bindings, work, state, at, binding.index, initializer.index);
+                    resolve_action_local(source, nodes, bindings, work, state, at, binding.index, placement.index, initializer.index);
                     return
                 };
                 LocalCallableSlot { val binding <-, val initializer <-, val function_form <-, } -> {

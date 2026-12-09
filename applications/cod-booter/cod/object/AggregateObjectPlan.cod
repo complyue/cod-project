@@ -1566,7 +1566,7 @@ func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:
     if (facts[at].action_function_only) {
         val input <- no_node();
         if (declaration == at) {
-            ref holder = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node() };
+            ref holder = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false };
             if (!inspect_receiver_local(nodes, revision, used, at, holder)) return false;
             (input <- holder.initializer):void
         } else {
@@ -1584,7 +1584,7 @@ func prepare_action_receiver(nodes:const ExprNodes in S, revision:UInt64, facts:
         return true
     };
     if (declaration == at) {
-        ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node() };
+        ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false };
         if (!inspect_receiver_local(nodes, revision, used, at, action)) return false;
         if (facts[at].kind == stored_action_loan()) {
             (plans[at] <- make BindActionView { input <- action.initializer }):void

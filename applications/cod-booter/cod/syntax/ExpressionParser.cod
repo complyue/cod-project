@@ -1285,7 +1285,14 @@ func parse_exception_local(source:const SourceBytes in S, tokens:const Tokens in
 
 func functor_local_head(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64) -> bool
     where {const owner S, const owner T} {
-    return at + 1:UInt64 < past && func_word(source, tokens[at]) && val_word(source, tokens[at + 1:UInt64])
+    if (at + 1:UInt64 >= past || !func_word(source, tokens[at])) return false;
+    return val_word(source, tokens[at + 1:UInt64]) || placed_receiver_head(source, tokens, at, past)
+}
+
+func placed_receiver_head(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64)
+    -> bool where {const owner S, const owner T} {
+    return at + 2:UInt64 < past && tokens[at + 1:UInt64].kind == identifier() &&
+        in_word(source, tokens[at + 2:UInt64])
 }
 
 export func callable_local_head(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64) -> bool
@@ -1351,20 +1358,30 @@ func action_local_head(source:const SourceBytes in S, tokens:const Tokens in T, 
     if (at + 2:UInt64 >= past || !action_word(source, tokens[at]) || tokens[at + 1:UInt64].kind != identifier())
         return false;
     val mark <- punct_at(source, tokens, at + 2:UInt64, past);
-    return mark == COLON || mark == EQUAL
+    return mark == COLON || mark == EQUAL || placed_receiver_head(source, tokens, at, past)
 }
 
 func parse_receiver_local(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
     result:ParseResult in R, past:UInt64, function_only:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
     val first <- tokens[result.next].first;
-    if (function_only) {
+    val placed <- placed_receiver_head(source, tokens, result.next, past);
+    if (function_only && placed) {
+        result.next <- result.next + 1:UInt64;
+        if (!parse_binding_name(source, tokens, nodes, result, past, false, false, false)) return
+    } else { if (function_only) {
         result.next <- result.next + 2:UInt64;
         if (!parse_functor_binding(source, tokens, nodes, result, past)) return
-    } else { if (!parse_action_binding(source, tokens, nodes, result, past, false, false)) return };
+    } else { if (!parse_action_binding(source, tokens, nodes, result, past, false, false)) return } };
     val binding <- result.root;
+    val placement <- no_node();
+    if (placed) {
+        result.next <- result.next + 1:UInt64;
+        if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return;
+        (placement <- result.root):void
+    };
     val assignment <- result.next;
-    val assigned <- if (function_only) { punct_pair_at(source, tokens, assignment, past, LESS_THAN, MINUS) }
+    val assigned <- if (function_only && !placed) { punct_pair_at(source, tokens, assignment, past, LESS_THAN, MINUS) }
         else { punct_at(source, tokens, assignment, past) == EQUAL };
     if (!assigned) {
         result.diagnostic <- expected_binding_operator();
@@ -1377,6 +1394,8 @@ func parse_receiver_local(source:const SourceBytes in S, tokens:const Tokens in 
     append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, initializer), make ReceiverCallableBinding {
         binding <- make NodeId { revision <- result.revision; index <- binding };
         initializer <- make NodeId { revision <- result.revision; index <- initializer };
+        placement <- make NodeId { revision <- result.revision; index <- placement };
+        function_form <- function_only;
         operator_at <- tokens[assignment].first
     })
 }

@@ -299,7 +299,7 @@ func stage_local_action_signature(nodes:const ExprNodes in N, names:const NameBi
     selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I,
     writer:RecipeWriter in W, site:UInt64) -> bool
     where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
-    ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node(); };
+    ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
@@ -2467,13 +2467,14 @@ func append_returned_action_invocation(source:const SourceBytes in S, nodes:cons
     names:const NameBindings in B, work:const NameWork in L, interfaces:ModuleInterfaces in I,
     writer:RecipeWriter in W, site:UInt64, declaration:UInt64, returned:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
-    ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node() };
+    ref action = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false };
     ref binder = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
     ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     ref projection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     if (!inspect_receiver_local(nodes, writer.revision, writer.used, declaration, action) ||
+        action.placement != no_node() ||
         inspect_binding(nodes, writer.revision, writer.used, action.binding, binder) == InvalidBindingSyntax ||
         binder.annotation != no_node() ||
         inspect_invocation(nodes, writer.revision, writer.used, returned, invocation) != OrdinaryInvocation ||
