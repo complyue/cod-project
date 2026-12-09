@@ -3,7 +3,7 @@ using "./../graph/ModuleExportStorage.cod" { ordinary_value_family_interface, in
 using "./../graph/ModuleExportStorage.cod" BackedLayout;
 using "./NameResolution.cod" { is_array_construction, selector_abstraction, source_call_scalar, fresh_policy_binding };
 using "./../syntax/Lexer.cod" source_spelling_is;
-using "./../syntax/ParserStorage.cod" inspect_managed_construction;
+using "./../syntax/ParserStorage.cod" { inspect_managed_construction, forwarding_callable_definition };
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling, sum_constructor_binding };
@@ -8795,6 +8795,9 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             if (form != no_node() && (kind != callable_binding() || work[form].next_method ==
                 no_node())) {
+                if (kind == callable_binding()) {
+                    (contracts[count:InterfaceRow].forwarding <- forwarding_callable_definition(nodes, form)):void
+                };
                 (contracts[count:InterfaceRow].callable_kind <-
                     checked_callable_kind(callable.function_form)):void
             };
