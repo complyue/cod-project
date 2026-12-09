@@ -1,9 +1,9 @@
 using "./../syntax/ParserStorage.cod" {
-    ActionSignatureSites, inspect_action_signature, ActionSlotSites, inspect_action_slot,
+    ActionSignatureSites, inspect_action_signature, ActionSlotSites, inspect_action_slot, ActionLocalSites, inspect_action_local,
     InvocationEffectSites, inspect_invocation_effects, SignatureSyntax { InvocationEffectClause },
     SequenceSyntax { ActionInputSequence, ActionEffectSequence },
 };
-using "./NameResolution.cod" { action_signature_type, symbolic_selection };
+using "./NameResolution.cod" { action_signature_type, action_local_binding, owned_region_binding, symbolic_selection };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./NameResolution.cod" bound_type_application;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantEnumAssertion, ConstantNumericAssertion };
@@ -169,13 +169,17 @@ func append_type_term(nodes:const ExprNodes in N, names:const NameBindings in B,
     return true
 }
 
+func action_owner_name(names:const NameBindings in B, site:UInt64) -> bool where {const owner B} {
+    return names[site].kind == owner_binding() || names[site].kind == owned_region_binding()
+}
+
 func append_action_slot(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
     site:UInt64, target:UInt64, owner_name:UInt64, mode:FormalMode, readonly:bool) -> bool
     where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     val owner_role <- no_node();
     if (owner_name != no_node()) {
-        if (names[owner_name].kind != owner_binding()) return false;
+        if (!action_owner_name(names, owner_name)) return false;
         (owner_role <- names[owner_name].declaration):void
     };
     return append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64,
@@ -235,7 +239,7 @@ func append_action_type(nodes:const ExprNodes in N, names:const NameBindings in 
         result_mode <- ValueFormal; readonly <- false; throwing <- no_node(); incoming <- no_node()
     };
     if (!inspect_action_signature(nodes, writer.revision, writer.used, site, syntax) ||
-        names[syntax.owner_name].kind != owner_binding()) return false;
+        !action_owner_name(names, syntax.owner_name)) return false;
     ref input = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, writer.revision, site, syntax.input_tail, ActionInputSequence, input)) return false;
     val header <- writer.next;
@@ -265,6 +269,31 @@ func append_action_type(nodes:const ExprNodes in N, names:const NameBindings in 
         (input <- work[input].next):void
     };
     return false
+}
+
+func stage_local_action_signature(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I,
+    writer:RecipeWriter in W, site:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
+    ref action = make ActionLocalSites { binding <- no_node(); initializer <- no_node() };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (!inspect_action_local(nodes, writer.revision, writer.used, site, action) ||
+        inspect_binding(nodes, writer.revision, writer.used, action.binding, binding) != TypedBinding) return true;
+    val first <- writer.next;
+    if (!append_action_type(nodes, names, selected, work, interfaces, writer, binding.annotation)) {
+        # The operand checker still diagnoses an invalid binding. A valid
+        # view with no recipe is unavailable to a generic consumer.
+        writer.next <- first;
+        return !writer.exhausted
+    };
+    ref header = interfaces[first:InterfaceRow];
+    header.declaration <- site;
+    header.entry_count <- writer.next - first - 1:UInt64;
+    header.interface_kind <- action_signature_type();
+    header.value_kind <- 0:UInt8;
+    return true
 }
 
 func append_here_offer(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
@@ -2580,6 +2609,8 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
             stage_abstract_recipe(nodes, names, selected, work, interfaces, writer, site)
         } else { if (receiver_callable_binding(kind)) {
             stage_receiver_method(source, nodes, names, selected, work, interfaces, writer, site)
+        } else { if (kind == action_local_binding() && family == site) {
+            stage_local_action_signature(nodes, names, selected, work, interfaces, writer, site)
         } else {
             # A generic result clause can carry the binding kind without declaring a method.
             if (family != no_node() && (kind == generic_constructor_binding() ||
@@ -2600,7 +2631,7 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
                     stage_closed_member_formal(nodes, names, selected, work, interfaces, writer, site)
                 } else { true }
             }
-        } } } };
+        } } } } };
         if (!ready) {
             if (writer.exhausted) return no_node();
             if (kind == generic_method_binding() && names[site].object_body_deferred) {
