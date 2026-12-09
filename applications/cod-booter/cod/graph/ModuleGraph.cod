@@ -5255,7 +5255,7 @@ export proc compile_graph(handle opened:SourceRevision in S, handle canonical:Pa
         lookup_path(canonical, strings, index, key);
         if (result.tree.revision != index.next_revision || key.id != no_visit() || insert_visit(canonical, true, strings, index, key) != Complete)
             return ScratchFailed;
-        if (ready && packages.project_repository != no_string()) {
+        if (ready && packages.repository_first < packages.repository_past) {
             val prepared <- prepare_project_inputs(opened, canonical, diagnostic, key, strings, packages, objects, run, true);
             if (prepared != Complete) return prepared
         };

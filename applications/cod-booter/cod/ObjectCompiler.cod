@@ -31,7 +31,7 @@ using "./graph/ModuleExportStorage.cod" {
 using "./graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
 using "reuse/vector" { PublicStore as VectorStore, SavedExtent, VectorCells, vector };
 using "./graph/ModuleIndex.cod" { VisitId, ModuleIndex, ModuleIndexStore, PathVisits, no_visit, CanonicalKeyRange, checked_module_key };
-using "./StringTable.cod" { StringTable, StringTableStore, StringEntries, StringBuckets, no_string };
+using "./StringTable.cod" { StringTable, StringTableStore, StringEntries, StringBuckets, StringSpan, intern_string, no_string, string_span };
 using "./graph/ModuleIndex.cod" VisitSlot;
 using "./object/NativeCommands.cod" {
     NativeCommand, NativeCommands, NativeUnitRow, NativeUnitRows, NativeLiteralRange, NativeLiteralRanges,
@@ -61,9 +61,7 @@ using "./CompilerStatus.cod" CompilerStatus {
 using "./graph/ModuleExportStorage.cod" { DefaultExportRef, DefaultExportRefs, DefaultMemberRange, ExportRow };
 using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 
-using "./packages/PackageInputs.cod" {
-    PackageInputs, PackageSourceRoots, PackageSourceRoot, retain_project_identity
-}
+using "./packages/PackageInputs.cod" { PackageInputs, PackageSourceRoots, PackageSourceRoot };
 using "./semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { NoGenericOperation } };
 using "./semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey, TypeKeys, TypeKey, TypeCategory { UnknownType } }
 
@@ -200,7 +198,8 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
             reuse_module_id <- no_node();
             used <- 0:UInt64;
             project_first <- 0:UInt64; project_past <- 0:UInt64;
-            project_repository <- no_string(); project_stable_branch <- no_string();
+            repository_first <- 0:UInt64; repository_past <- 0:UInt64;
+            stable_branch_first <- 0:UInt64; stable_branch_past <- 0:UInt64;
             root_checked <- false; ready <- false
         };
         published = make ModulePublications {
@@ -295,9 +294,19 @@ proc traverse_graph(handle opened:SourceRevision in S, handle canonical:PathOwne
     ref run = make DiagnosticRuns(1:UInt64, make DiagnosticRun {
         limit <- settings.max_diagnostics; retained <- 0:UInt64; package_input_failure <- no_node(); outstanding <- false
     }) in G;
-    if (!retain_project_identity(identity_text, repository_past, strings, packages)) {
-        report_scratch_error(diagnostic, 3:UInt32);
-        return ScratchFailed
+    if (repository_past != 0:UInt64) {
+        val repository <- intern_string(strings, identity_text, 0:UInt64, repository_past);
+        val branch <- intern_string(strings, identity_text, repository_past, identity_text.size);
+        ref url = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+        ref stable_branch = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+        if (!string_span(strings, repository, url) || !string_span(strings, branch, stable_branch)) {
+            report_scratch_error(diagnostic, 3:UInt32);
+            return ScratchFailed
+        };
+        packages.repository_first <- url.first;
+        packages.repository_past <- url.past;
+        packages.stable_branch_first <- stable_branch.first;
+        packages.stable_branch_past <- stable_branch.past
     };
     val compiled <- compile_graph(opened, canonical, diagnostic, purpose, no_bounds_checks,
         lexical_ptr_bits, builtin_spellings, builtins, nodes, result, ready, settings, workspaces,
