@@ -288,11 +288,10 @@ func stage_local_action_signature(nodes:const ExprNodes in N, names:const NameBi
         writer.next <- first;
         return !writer.exhausted
     };
-    ref header = interfaces[first:InterfaceRow];
-    header.declaration <- site;
-    header.entry_count <- writer.next - first - 1:UInt64;
-    header.interface_kind <- action_signature_type();
-    header.value_kind <- 0:UInt8;
+    interfaces[first:InterfaceRow].declaration <- site;
+    interfaces[first:InterfaceRow].entry_count <- writer.next - first - 1:UInt64;
+    interfaces[first:InterfaceRow].interface_kind <- action_signature_type();
+    interfaces[first:InterfaceRow].value_kind <- 0:UInt8;
     return true
 }
 
