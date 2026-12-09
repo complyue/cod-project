@@ -27,6 +27,7 @@ using "./../syntax/ParserStorage.cod" {
     LocalBindingSites, inspect_local_binding, LocalMode { ValueLocal, ReferenceLocal, PointerLocal, RawPointerLocal },
     FieldSelectionSites, inspect_field_selection, name_syntax, NameSyntax { OrdinaryName },
     DirectCallSites, inspect_invocation, InvocationSyntax { OrdinaryInvocation }, checked_ref_argument,
+    NamedArgumentSites, inspect_named_argument,
     HereSites, inspect_here_invocation, HereSyntax { HereReady },
     CaseSites, CaseArmSites, inspect_case, inspect_case_arm, inspect_reference_case, case_pattern,
     CasePatternSyntax { NullCaseTarget, RawExtentCaseTarget, AnyCaseTarget }, is_scope_block, inspect_case_receiver,
@@ -70,7 +71,8 @@ using "./../graph/ModuleExportStorage.cod" {
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
     FamilyMembership { PromiseOnly }, InterfaceCallableKind { CheckedFunction, CheckedProcedure },
     InterfacePayload { NoInterfacePayload, GenericProduct, ProductSpecialization, GenericArray, GenericAbstract, GenericCallable,
-        ReceiverCallMethod, RecipeReceiver, RecipeActionType, RecipeActionSlot, RecipeActionException, RecipeActionSymbol,
+        ReceiverCallMethod, RecipeReceiver, RecipeReceiverInvoke, RecipeReceiverInvokeField,
+        RecipeActionType, RecipeActionSlot, RecipeActionException, RecipeActionSymbol,
         RecipeActionEffectParameter, CallablePromise, ClosedMemberTerm, RecipeParameter, RecipeOwner, RecipeUpperBound,
         RecipeRequiredRoot,
         RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication, RawExtentField,
@@ -2401,6 +2403,91 @@ func receiver_method_field(source:const SourceBytes in S, nodes:const ExprNodes 
     return find_named_field(source, nodes, work, product.fields, projection.field, revision, used)
 }
 
+func append_receiver_invocation_field(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
+    field:UInt64, specialization:UInt64) -> bool where {owner I, owner W} {
+    return append_recipe(interfaces, writer, field, 0:UInt64, 0:UInt64,
+        make RecipeReceiverInvokeField { specialization <- specialization })
+}
+
+func append_receiver_specialization_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
+    product:UInt64, field:UInt64, declaration:GenericProductSites in D) -> bool
+    where {const owner S, const owner N, const owner L, owner I, owner W, owner D} {
+    val specialization <- work[product].next_specialization;
+    val selected <- no_node();
+    for (candidate in 0:UInt64 .. writer.used) {
+        if (specialization == no_node()) return true;
+        if (!inspect_generic_product(nodes, writer.revision, writer.used, specialization, declaration)) return false;
+        selected <- find_named_field(source, nodes, work, declaration.fields, field, writer.revision, writer.used);
+        if (selected != no_node() &&
+            !append_receiver_invocation_field(interfaces, writer, selected, specialization)) return false;
+        (specialization <- work[specialization].next_specialization):void
+    };
+    return false
+}
+
+func append_receiver_invocation_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
+    product:UInt64, field:UInt64, call:UInt64, unary:bool) -> bool
+    where {const owner S, const owner N, const owner L, owner I, owner W} {
+    ref declaration = make GenericProductSites {
+        name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+    };
+    if (!inspect_generic_product(nodes, writer.revision, writer.used, product, declaration)) return false;
+    val header <- writer.next;
+    val first <- syntax_first(nodes, writer.used, call);
+    val past <- syntax_past(nodes, writer.used, call);
+    if (!append_recipe(interfaces, writer, call, first, past, make RecipeReceiverInvoke { fields <- 0:UInt64; unary <- unary }))
+        return false;
+    val common <- find_named_field(source, nodes, work, declaration.fields, field, writer.revision, writer.used);
+    if (common != no_node()) {
+        if (!append_receiver_invocation_field(interfaces, writer, common, no_node())) return false
+    } else { if (!append_receiver_specialization_fields(source, nodes, work, interfaces, writer, product, field, declaration)) return false };
+    val fields <- writer.next - header - 1:UInt64;
+    if (fields == 0:UInt64) return false;
+    (interfaces[header:InterfaceRow].payload <- make RecipeReceiverInvoke { fields <- fields; unary <- unary }):void;
+    return true
+}
+
+# Record preparation order. An outer field is selected before its argument
+# call. Invocation itself runs in the reverse order on the normal path.
+func append_receiver_invocations(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, work:const NameWork in L, interfaces:ModuleInterfaces in I,
+    writer:RecipeWriter in W, site:UInt64, body:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
+    ref tail = make UInt64 { no_node() };
+    ref result = make UInt64 { no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (!block_tail(nodes, writer.revision, writer.used, body, tail) ||
+        inspect_sequence_entry(nodes, writer.revision, writer.used, tail, entry) != BlockSequence || entry.previous != no_node() ||
+        completion_syntax(nodes, entry.item) != ReturnCompletion ||
+        !completion_operand(nodes, writer.revision, writer.used, entry.item, result)) return false;
+    ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref projection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    ref named = make NamedArgumentSites { operand <- no_node(); label <- no_node() };
+    val call <- result;
+    val receiver <- no_node();
+    val unary <- false;
+    for (depth in 0:UInt64 .. writer.used) {
+        call <- ungrouped(nodes, writer.revision, writer.used, call);
+        if (inspect_invocation(nodes, writer.revision, writer.used, call, invocation) != OrdinaryInvocation ||
+            !inspect_field_selection(nodes, writer.revision, writer.used,
+                ungrouped(nodes, writer.revision, writer.used, invocation.callee), projection)) return false;
+        receiver <- ungrouped(nodes, writer.revision, writer.used, projection.receiver);
+        if (receiver >= writer.used || names[receiver].kind != implicit_receiver_binding() ||
+            names[receiver].declaration != site) return false;
+        unary <- invocation.arguments != no_node();
+        if (!append_receiver_invocation_fields(source, nodes, work, interfaces, writer,
+            names[site].declaration, projection.field, call, unary)) return false;
+        if (!unary) return true;
+        if (inspect_sequence_entry(nodes, writer.revision, writer.used, invocation.arguments, entry) != ArgumentSequence ||
+            entry.previous != no_node() || checked_ref_argument(nodes, invocation.arguments) ||
+            inspect_named_argument(nodes, writer.revision, writer.used, entry.item, named)) return false;
+        (call <- entry.item):void
+    };
+    return false
+}
+
 func stage_receiver_method(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I,
     writer:RecipeWriter in W, site:UInt64) -> bool
@@ -2445,6 +2532,12 @@ func stage_receiver_method(source:const SourceBytes in S, nodes:const ExprNodes 
     val owner_role <- if (receiver.owner_name == no_node()) { no_node() } else { names[receiver.owner_name].declaration };
     if (!append_recipe(interfaces, writer, head, 0:UInt64, 0:UInt64, make RecipeReceiver { owner_role <- owner_role }) ||
         !append_type_recipe(nodes, names, selected, work, interfaces, writer, receiver.target_type)) return false;
+    val body_first <- writer.next;
+    if (generic && !callable.function_form && signature.parameter_tail == no_node() && field == no_node() &&
+        !append_receiver_invocations(source, nodes, names, work, interfaces, writer, site, callable.body)) {
+        if (writer.exhausted) return false;
+        (writer.next <- body_first):void
+    };
     val effect_first <- writer.next;
     if (effects_site != no_node()) {
         ref effects = make InvocationEffectSites { throwing <- no_node(); incoming <- no_node() };
@@ -2456,6 +2549,7 @@ func stage_receiver_method(source:const SourceBytes in S, nodes:const ExprNodes 
         syntax_first(nodes, site, signature.name), syntax_past(nodes, site, signature.name),
         make ReceiverCallMethod { parameters <- count; readonly <- signature.readonly;
             niladic <- signature.parameter_tail == no_node(); field <- field;
+            body_terms <- effect_first - body_first;
             effects <- writer.next - effect_first; next_method <- work[site].next_method });
     (interfaces[start:InterfaceRow].callable_kind <- if (callable.function_form) {
         CheckedFunction:InterfaceCallableKind

@@ -57,7 +57,7 @@ using "./../syntax/ParserStorage.cod" { TypeApplicationSites, inspect_type_appli
 using "./../syntax/ParserStorage.cod" CaseFieldMode { CaseFieldValue };
 using "./../syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" {
-    plan_generic_field_body, selected_generic_member, GenericRecipeSite, GenericRecipeSites, recipe_argument_bit, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
+    plan_generic_field_body, check_receiver_invocations, selected_generic_member, GenericRecipeSite, GenericRecipeSites, recipe_argument_bit, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, ManagedClaimRequired, ManagedClaimChoice,
         ManagedClaimCall, GenericFormalPlacement },
 };
@@ -16546,15 +16546,21 @@ func prepare_regional_member_allocation(nodes:const ExprNodes in N, facts:Operan
     return 0:UInt8
 }
 
-func action_receiver_scalar_projection(rows:const ModuleInterfaces in I, published:UInt64,
-    members:const ConcreteMembers in M, member:UInt64, receiver_readonly:bool, output:UInt64 in R) -> UInt8
+func infer_niladic_action(rows:const ModuleInterfaces in I, published:UInt64,
+    members:const ConcreteMembers in M, member:UInt64, receiver_readonly:bool, allow_body:bool, output:UInt64 in R) -> UInt8
     where {const owner I, const owner M, owner R} {
     ref chosen = make ActionMethodSelection {
         method <- no_node(); first <- no_node(); past <- no_node(); field <- no_node();
-        result <- no_node(); owner_role <- no_node(); readonly <- false; family_effects <- false
+        result <- no_node(); owner_role <- no_node(); body_past <- no_node(); effects_past <- no_node();
+        readonly <- false; family_effects <- false
     };
     val issue <- select_action_method(rows, published, members, member, receiver_readonly, chosen);
     if (issue != 0:UInt8) return issue;
+    if (chosen.field == no_node()) {
+        if (!allow_body || !check_receiver_invocations(rows, published, members, member,
+            chosen.first, chosen.result, chosen.owner_role, chosen.past, chosen.body_past, chosen.effects_past)) return 186:UInt8;
+        return 0:UInt8
+    };
     if (chosen.family_effects) return 186:UInt8;
     if (!(case rows[chosen.result:InterfaceRow].payload of {
         RecipeResult { val mode <-, val owner_role <-, } -> mode == ValueRecipe && owner_role == no_node();
@@ -16636,9 +16642,9 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
         } else {
             val readonly <- facts[input].target_readonly != 0:UInt8;
             val projection_issue <- if (members.products[member].module == module) {
-                action_receiver_scalar_projection(local, local_count, members, member, readonly, field)
+                infer_niladic_action(local, local_count, members, member, readonly, false, field)
             } else {
-                action_receiver_scalar_projection(interfaces, published, members, member, readonly, field)
+                infer_niladic_action(interfaces, published, members, member, readonly, false, field)
             };
             if (projection_issue != 0:UInt8) return projection_issue
         };
@@ -17701,7 +17707,8 @@ func check_product_constructor(nodes:const ExprNodes in N, facts:OperandFacts in
 }
 
 data ActionMethodSelection {
-    method:UInt64, first:UInt64, past:UInt64, field:UInt64, result:UInt64, owner_role:UInt64, readonly:bool, family_effects:bool,
+    method:UInt64, first:UInt64, past:UInt64, field:UInt64, result:UInt64, owner_role:UInt64,
+    body_past:UInt64, effects_past:UInt64, readonly:bool, family_effects:bool,
 }
 
 func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M,
@@ -17722,6 +17729,8 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
     val field <- no_node();
     val parameters <- 0:UInt64;
     val effects <- 0:UInt64;
+    val body_terms <- 0:UInt64;
+    val entries <- 0:UInt64;
     val ordinal <- 0:UInt64;
     val readonly <- false;
     val niladic <- false;
@@ -17734,16 +17743,17 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
         if (definition == no_node()) {
             if (ambiguous) return ambiguous_value_call();
             if (chosen.method == no_node()) return wrong_operand_type();
-            return if (chosen.field == no_node()) { 186:UInt8 } else { 0:UInt8 }
+            return if (chosen.field == no_node() && chosen.past == chosen.body_past) { 186:UInt8 } else { 0:UInt8 }
         };
         head <- (find_interface(rows, published, product.module, definition)):UInt64;
         if (head >= published || rows[head:InterfaceRow].entry_count >= published - head)
             return unsupported_generic_type();
         case rows[head:InterfaceRow].payload of {
             ReceiverCallMethod { val count <- parameters, val projection <- field, val access <- readonly, val has_no_inputs <- niladic,
-                val effect_count <- effects, val next_method <-, } -> {
+                val effect_count <- effects, val terms <- body_terms, val next_method <-, } -> {
                 niladic <- has_no_inputs;
                 effects <- effect_count;
+                body_terms <- terms;
                 parameters <- count;
                 field <- projection;
                 readonly <- access;
@@ -17756,8 +17766,9 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
             first <- head + 1:UInt64;
             # The effect rows belong to invocation. They aren't part of
             # the receiver, formal or result type terms.
-            if (effects > rows[head:InterfaceRow].entry_count) return invalid_operand_tree();
-            past <- first + (rows[head:InterfaceRow].entry_count - effects);
+            entries <- rows[head:InterfaceRow].entry_count;
+            if (effects > entries || body_terms > entries - effects) return invalid_operand_tree();
+            past <- first + (entries - effects - body_terms);
             receiver <- no_node();
             signature_result <- no_node();
             ordinal <- 0:UInt64;
@@ -17793,6 +17804,8 @@ func select_action_method(rows:const ModuleInterfaces in I, published:UInt64, me
                     chosen.field <- field;
                     chosen.result <- signature_result;
                     chosen.owner_role <- owner;
+                    chosen.body_past <- past + body_terms;
+                    chosen.effects_past <- first + entries;
                     (chosen.readonly <- readonly):void
                 }
             }
@@ -17807,11 +17820,12 @@ func check_action_result(rows:const ModuleInterfaces in I, published:UInt64, mem
     where {const owner I, const owner M, const owner T, const owner A, owner R} {
     ref chosen = make ActionMethodSelection {
         method <- no_node(); first <- no_node(); past <- no_node(); field <- no_node();
-        result <- no_node(); owner_role <- no_node(); readonly <- false; family_effects <- false
+        result <- no_node(); owner_role <- no_node(); body_past <- no_node(); effects_past <- no_node();
+        readonly <- false; family_effects <- false
     };
     val issue <- select_action_method(rows, published, members, member, receiver_readonly, chosen);
     if (issue != 0:UInt8) return issue;
-    if (chosen.family_effects) return 186:UInt8;
+    if (chosen.family_effects || chosen.field == no_node()) return 186:UInt8;
     const ref product = members.products[member];
     val field <- find_member_field(members.fields, product.first_field, chosen.field);
     if (field == no_node() || members.fields[field].raw_target) return unsupported_generic_type();
@@ -18156,10 +18170,10 @@ func check_action_binding(nodes:const ExprNodes in N, names:const NameBindings i
     ref field = make UInt64 { no_node() };
     val receiver_readonly <- facts[input].target_readonly != 0:UInt8;
     val issue <- if (members.products[member].module == module) {
-        if (inferred) { action_receiver_scalar_projection(local_interfaces, local_count, members, member, receiver_readonly, field) }
+        if (inferred) { infer_niladic_action(local_interfaces, local_count, members, member, receiver_readonly, true, field) }
         else { check_action_result(local_interfaces, local_count, members, member, module, receiver_readonly, written, signature, field) }
     } else {
-        if (inferred) { action_receiver_scalar_projection(interfaces, published, members, member, receiver_readonly, field) }
+        if (inferred) { infer_niladic_action(interfaces, published, members, member, receiver_readonly, true, field) }
         else { check_action_result(interfaces, published, members, member, module, receiver_readonly, written, signature, field) }
     };
     if (issue != 0:UInt8) return issue;
@@ -18265,6 +18279,7 @@ func check_action_call(nodes:const ExprNodes in N, names:const NameBindings in B
     };
     if (arguments != no_node()) return wrong_argument_count();
     val field <- facts[declaration].action_field;
+    if (field == no_node()) return 186:UInt8;
     if (field >= members.field_count) return invalid_operand_tree();
     val identity <- members.fields[field].target.identity;
     val defining_module <- members.fields[field].target.module;
