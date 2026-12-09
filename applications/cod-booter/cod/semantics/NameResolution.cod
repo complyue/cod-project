@@ -229,6 +229,7 @@ export enum TypeAssertionSelection:UInt8 {
     UnsignedValueAssertion,
     FittedArrayHead,
     FixedAggregateFit,
+    PendingProductMember,
 }
 
 export data DefaultArgumentBinding =
@@ -3637,6 +3638,10 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
             (kind == generic_product_binding() ||
              (kind == ordinary_selection() && work[definition].module_kind == generic_product_export()));
         generic_constructor <- awaiting_member;
+        if (awaiting_member && state.generic_method == no_node()) {
+            state.has_closed_application <- true;
+            (work[at].type_selection <- PendingProductMember:TypeAssertionSelection):void
+        };
         if (applied) {
             if (shape == StorageReservation ||
                 (shape == BracedConstruction && bindings[definition].kind == generic_product_binding() &&

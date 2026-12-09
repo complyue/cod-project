@@ -1,3 +1,8 @@
+using "./GenericTypes.cod" {
+    same_contract_type, bind_fixed_constructor_parameters, constructor_result_row, more_specific_functor_formals, reset_type_arguments,
+    match_promise_term, type_argument_domain_choice, type_key_has_bits, value_action_slot,
+};
+using "./../graph/ModuleExportStorage.cod" InterfacePayload { GenericProduct, RecipeUpperBound, RecipeArgumentInitializer, RecipeWordInitializer, RecipeNullInitializer, RecipeBodyConstructProduct };
 using "./GenericTypes.cod" { ConcreteMembers, ClosedTypeScope, compare_closed_type, closed_product_match, unrepresented_promise_term,
     generic_owner_row, check_family_promises, check_family_promise_call, PromiseValue, PromiseValues, PromiseCheck { PromiseSatisfied } };
 using "./../graph/ModuleExportStorage.cod" { ordinary_value_family_interface, interface_u64_word, interface_bool_word, interface_enum_word, enum_type, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode, find_interface, InterfaceCallableKind { CheckedFunction },
@@ -531,7 +536,7 @@ func record_generic_place(fields:const MemberFields in F, value:const BodyValue 
     return true
 }
 
-data BoundBodyAction {
+export data BoundBodyAction {
     first:UInt64, past:UInt64, arguments:UInt64, arity:UInt64, term:UInt64,
 }
 
@@ -906,21 +911,28 @@ func matches_action_field(rows:const ModuleInterfaces in I, arguments:const Type
     where {const owner I, const owner A, const owner C, const owner P, const owner D, const owner V} {
     if (input.type_kind != action_signature_type() || input.field != no_node() || input.role != destination.role ||
         input.owner_formal == no_node() || input.slot >= cursor.formals || input.identity >= cursor.past) return false;
-    ref field = make BoundBodyAction {
-        first <- 0:UInt64; past <- 0:UInt64; arguments <- member.arguments; arity <- member.arity; term <- no_node()
-    };
-    if (!action_field_scope(rows, cursor.published, member, destination.identity, field)) return false;
     const ref formal = make BoundBodyAction {
         first <- cursor.first; past <- cursor.past; arguments <- cursor.argument_first; arity <- cursor.arity; term <- input.identity
     };
-    return matches_bound_action_type(rows, arguments, field, formal, field.term, formal.term,
-        no_node(), input.role, 0:UInt64)
+    return action_initializer_matches(rows, cursor.published, arguments, arguments, member, destination.identity, formal, input.role)
 }
 
-func matches_bound_action_type(rows:const ModuleInterfaces in I, arguments:const TypeKeys in A,
+func action_initializer_matches(rows:const ModuleInterfaces in I, published:UInt64,
+    field_arguments:const TypeKeys in A, formal_arguments:const TypeKeys in B, member:const Product in M, signature:UInt64,
+    formal:const BoundBodyAction in F, role:UInt64) -> bool
+    where {const owner I, const owner A, const owner B, const owner M, const owner F} {
+    ref field = make BoundBodyAction {
+        first <- 0:UInt64; past <- 0:UInt64; arguments <- member.arguments; arity <- member.arity; term <- no_node()
+    };
+    if (!action_field_scope(rows, published, member, signature, field)) return false;
+    return matches_bound_action_type(rows, field_arguments, formal_arguments, field, formal, field.term, formal.term,
+        no_node(), role, 0:UInt64)
+}
+
+func matches_bound_action_type(rows:const ModuleInterfaces in I, field_arguments:const TypeKeys in A, formal_arguments:const TypeKeys in B,
     field:const BoundBodyAction in L, formal:const BoundBodyAction in R,
     left:UInt64, right:UInt64, field_owner:UInt64, formal_owner:UInt64, depth:UInt64) -> bool
-    where {const owner I, const owner A, const owner L, const owner R} {
+    where {const owner I, const owner A, const owner B, const owner L, const owner R} {
     if (depth > 1:UInt64) return false;
     ref target = make ActionRecipeShape {
         receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
@@ -959,19 +971,85 @@ func matches_bound_action_type(rows:const ModuleInterfaces in I, arguments:const
         };
         if (a + 1:UInt64 == target.result && target.effects != target.result + 1:UInt64) {
             if (mode != ValueFormal || supply.effects == supply.result + 1:UInt64 ||
-                !matches_bound_action_type(rows, arguments, field, formal, target.result, supply.result,
+                !matches_bound_action_type(rows, field_arguments, formal_arguments, field, formal, target.result, supply.result,
                     target.receiver, supply.receiver, depth + 1:UInt64)) return false
         } else {
-            if (!close_action_atom(rows, arguments, field, a + 1:UInt64, wanted) ||
-                !close_action_atom(rows, arguments, formal, b + 1:UInt64, given) ||
-                !same_underlying_type(wanted, given)) return false
+            if (!close_action_atom(rows, field_arguments, field, a + 1:UInt64, wanted) ||
+                !close_action_atom(rows, formal_arguments, formal, b + 1:UInt64, given) ||
+                !same_contract_type(wanted, given)) return false
         }
     };
     for (term_index in 0:UInt64 .. target.past - target.effects) {
-        if (!close_action_atom(rows, arguments, field, target.effects + term_index, wanted) ||
-            !close_action_atom(rows, arguments, formal, supply.effects + term_index, given) ||
+        if (!close_action_atom(rows, field_arguments, field, target.effects + term_index, wanted) ||
+            !close_action_atom(rows, formal_arguments, formal, supply.effects + term_index, given) ||
             !same_type(wanted, given)) return false
     };
+    return true
+}
+
+export data ConstructorFieldWrite { field:UInt64, parameter:UInt64, }
+export array ConstructorFieldWrites[UInt64]:ConstructorFieldWrite;
+array ConstructorFieldReadiness[UInt64]:bool;
+array ConstructorFormals[UInt64]:UInt64;
+
+func constructor_parameter(rows:const ModuleInterfaces in I, formals:const ConstructorFormals in F,
+    count:UInt64, declaration:UInt64) -> UInt64 where {const owner I, const owner F} {
+    for (position in 0:UInt64 .. count) {
+        if (rows[formals[position]:InterfaceRow].declaration == declaration) return position
+    };
+    return no_node()
+}
+
+# The field and parameter are chosen by the written initializer. The
+# completed field and formal contracts establish the write before lowering.
+export func prepare_action_constructor_writes(rows:const ModuleInterfaces in I, published:UInt64,
+    members:const ConcreteMembers in M, member:UInt64, arguments:const TypeKeys in A,
+    formal:BoundBodyAction in F, owner_role:UInt64, arity:UInt64, writes:ConstructorFieldWrites in W, used:UInt64 in C) -> bool
+    where {const owner I, const owner M, const owner A, owner F, owner W, owner C} {
+    if (formal.first == 0:UInt64 || !(case rows[(formal.first - 1:UInt64):InterfaceRow].payload of {
+        GenericCallable { val field_initialization <-, } -> field_initialization;
+        _ -> false
+    })) return false;
+    const ref product = members.products[member];
+    ref formals = make ConstructorFormals(arity, no_node());
+    ref initialized = make ConstructorFieldReadiness(product.field_count, false);
+    val parameters <- 0:UInt64;
+    val field <- no_node();
+    val parameter <- no_node();
+    val ordinal <- no_node();
+    val next <- 0:UInt64;
+    for (row in formal.first .. formal.past) {
+        case rows[row:InterfaceRow].payload of {
+            RecipeFormal -> {
+                if (parameters >= arity) return false;
+                formals[parameters] <- row;
+                (parameters <- parameters + 1:UInt64):void
+            };
+            RecipeArgumentInitializer { val name <- field, val binding <- argument, val binds_target <-, } -> {
+                if (!binds_target || parameters != arity || next >= writes.size) return false;
+                field <- find_member_field(members.fields, product.first_field, name);
+                parameter <- constructor_parameter(rows, formals, parameters, binding);
+                if (field == no_node() || parameter >= parameters || members.fields[field].target.type_kind != action_signature_type())
+                    return false;
+                ordinal <- members.fields[field].ordinal;
+                if (ordinal >= initialized.size || (initialized[ordinal] && members.fields[field].fixed)) return false;
+                formal.term <- formals[parameter] + 1:UInt64;
+                if (!action_initializer_matches(rows, published, members.arguments, arguments, product,
+                    members.fields[field].target.identity, formal, owner_role)) return false;
+                writes[next] <- make ConstructorFieldWrite { field <- field; parameter <- parameter };
+                initialized[ordinal] <- true;
+                (next <- next + 1:UInt64):void
+            };
+            RecipeWordInitializer -> { return false };
+            RecipeNullInitializer -> { return false };
+            _ -> {}
+        }
+    };
+    if (parameters != arity) return false;
+    for (slot in 0:UInt64 .. initialized.size) {
+        if (!initialized[slot]) return false
+    };
+    used <- next;
     return true
 }
 
@@ -1547,6 +1625,272 @@ func finish_body_make(rows:const ModuleInterfaces in I, imported:const ModuleInt
         }
     };
     return false
+}
+
+func bind_constructor_effects(rows:const ModuleInterfaces in I, formal:const BoundBodyAction in F,
+    expected:const ActionRecipeShape in E, actual:const BoundBodyAction in A, supplied:const ActionRecipeShape in S,
+    arguments:const TypeKeys in T, types:TypeKeys in C) -> bool
+    where {const owner I, const owner F, const owner E, const owner A, const owner S, const owner T, owner C} {
+    val count <- supplied.past - supplied.effects;
+    if (expected.past - expected.effects != count) return false;
+    ref given = make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+    ref wanted = make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+    val row <- no_node();
+    val position <- no_node();
+    for (index in 0:UInt64 .. count) {
+        row <- expected.effects + index;
+        if (!close_action_atom(rows, arguments, actual, supplied.effects + index, given)) return false;
+        case rows[row:InterfaceRow].payload of {
+            RecipeActionEffectParameter { val binder <-, val incoming <-, } -> {
+                position <- type_argument_ordinal(rows, formal.first, formal.past, binder);
+                if (position >= types.size ||
+                    given.category != (if (incoming) { IncomingSymbolSet } else { CheckedExceptionSet })) return false;
+                if (types[position].category == UnknownType) {
+                    store_type_key(types[position], given.category, given.type_kind, given.mode, given.module, given.identity)
+                } else { if (!same_type(types[position], given)) return false }
+            };
+            _ -> {
+                if (!close_action_atom(rows, types, formal, row, wanted) || !same_type(wanted, given)) return false
+            }
+        }
+    };
+    return true
+}
+
+func bind_body_constructor_formal(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
+    formal:const BoundBodyAction in F, actual:const BoundBodyAction in A, types:TypeKeys in T,
+    formal_owner:UInt64, actual_owner:UInt64) -> bool
+    where {const owner I, const owner M, const owner F, const owner A, owner T} {
+    ref wanted = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
+    };
+    ref given = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- 0:UInt64; past <- 0:UInt64; function_only <- false
+    };
+    if (!read_action_recipe(rows, formal.term, formal.past, wanted) || !read_action_recipe(rows, actual.term, actual.past, given) ||
+        wanted.receiver != formal_owner || given.receiver != actual_owner ||
+        (wanted.function_only && !given.function_only) || wanted.slots != given.slots ||
+        wanted.effects != wanted.result + 1:UInt64 || given.effects != given.result + 1:UInt64) return false;
+    ref key = make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+    val target <- no_node();
+    val source <- no_node();
+    for (slot in 0:UInt64 .. wanted.slots) {
+        target <- formal.term + 1:UInt64 + slot * 2:UInt64;
+        source <- actual.term + 1:UInt64 + slot * 2:UInt64;
+        if (!value_action_slot(rows, target) || !value_action_slot(rows, source) ||
+            !close_action_atom(rows, members.arguments, actual, source + 1:UInt64, key) ||
+            match_promise_term(rows, formal.first, formal.past, target + 1:UInt64,
+                members, key, types, true, false, 0:UInt64) != target + 2:UInt64) return false
+    };
+    return bind_constructor_effects(rows, formal, wanted, actual, given, members.arguments, types)
+}
+
+func selected_constructor_member(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
+    first:UInt64, past:UInt64, result:UInt64, module:UInt64, family:UInt64, types:TypeKeys in T) -> UInt64
+    where {const owner I, const owner M, owner T} {
+    ref type = make TypeKey {
+        category <- ConcreteProductType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- module; identity <- no_node()
+    };
+    for (member in 0:UInt64 .. members.product_count) {
+        if (members.products[member].complete && members.products[member].module == module &&
+            members.products[member].declaration == family) {
+            type.identity <- member;
+            if (match_promise_term(rows, first, past, result, members, type, types, false, false, 0:UInt64) < unrepresented_promise_term())
+                return member
+        }
+    };
+    return no_node()
+}
+
+func body_constructor_role(rows:const ModuleInterfaces in I, row:UInt64) -> UInt64 where {const owner I} {
+    if (row == no_node()) return row;
+    return case rows[row:InterfaceRow].payload of {
+        RecipeResult { val owner_role <-, } -> owner_role;
+        _ -> no_node()
+    }
+}
+
+func match_body_constructor(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
+    scope:const BodyCursor in S, actuals:const BodyValues in A, role:UInt64, wanted_role:UInt64,
+    formal:BoundBodyAction in F, types:TypeKeys in T) -> bool
+    where {const owner I, const owner M, const owner S, const owner A, owner F, owner T} {
+    ref actual = make BoundBodyAction {
+        first <- scope.first; past <- scope.past; arguments <- scope.argument_first; arity <- scope.arity; term <- no_node()
+    };
+    val position <- 0:UInt64;
+    for (row in formal.first .. formal.past) {
+        case rows[row:InterfaceRow].payload of {
+            RecipeFormal -> {
+                if (position >= actuals.size || actuals[position].role != role) return false;
+                formal.term <- row + 1:UInt64;
+                actual.term <- actuals[position].identity;
+                if (!bind_body_constructor_formal(rows, members, formal, actual, types, wanted_role, role)) return false;
+                (position <- position + 1:UInt64):void
+            };
+            RecipeUpperBound -> { return false };
+            _ -> {}
+        }
+    };
+    if (position != actuals.size) return false;
+    position <- 0:UInt64;
+    val choice <- 0:UInt8;
+    for (row in formal.first .. formal.past) {
+        case rows[row:InterfaceRow].payload of {
+            RecipeParameter { val modes <-, val bits_required <-, } -> {
+                if (position >= types.size || types[position].category == UnknownType) return false;
+                choice <- type_argument_domain_choice(types[position]);
+                if ((modes != 0:UInt8 && (modes / choice) % 2:UInt8 == 0:UInt8) ||
+                    (bits_required && !type_key_has_bits(members, types[position]))) return false;
+                (position <- position + 1:UInt64):void
+            };
+            _ -> {}
+        }
+    };
+    return position == types.size
+}
+
+func select_body_constructor(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
+    cursor:const BodyCursor in C, actuals:const BodyValues in A, first_method:UInt64, module:UInt64, family:UInt64,
+    role:UInt64, fixed_member:UInt64, selected:UInt64 in S, ref var winner:TypeKeys in T) -> bool
+    where {const owner I, const owner M, const owner C, const owner A, owner S, owner T} {
+    val definition <- first_method;
+    val method <- no_node();
+    val result <- no_node();
+    val candidate_role <- no_node();
+    val parameters <- 0:UInt64;
+    val applicable <- false;
+    const ref unknown = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    ref types = make TypeKeys(0:UInt64, unknown) in T;
+    ref formal = make BoundBodyAction {
+        first <- 0:UInt64; past <- 0:UInt64; arguments <- 0:UInt64; arity <- 0:UInt64; term <- no_node()
+    };
+    for (step in 0:UInt64 .. cursor.published) {
+        if (definition == no_node()) return selected != no_node();
+        method <- (find_interface(rows, cursor.published, module, definition)):UInt64;
+        if (method >= cursor.published || rows[method:InterfaceRow].entry_count >= cursor.published - method) return false;
+        case rows[method:InterfaceRow].payload of {
+            GenericCallable { val constructor_of <-, val next_method <-, val count <- parameters, } -> {
+                if (constructor_of != family) return false;
+                parameters <- count;
+                (definition <- next_method):void
+            };
+            _ -> { return false }
+        };
+        formal.first <- method + 1:UInt64;
+        formal.past <- formal.first + rows[method:InterfaceRow].entry_count;
+        formal.arity <- parameters;
+        result <- constructor_result_row(rows, formal.first, formal.past);
+        candidate_role <- body_constructor_role(rows, result);
+        if (candidate_role == no_node()) return false;
+        reset_type_arguments(types, parameters);
+        applicable <- fixed_member == no_node() || bind_fixed_constructor_parameters(rows, cursor.published, members,
+            formal.first, formal.past, result + 1:UInt64, fixed_member, types) < unrepresented_promise_term();
+        if (applicable && match_body_constructor(rows, members, cursor, actuals, role, candidate_role, formal, types)) {
+            if (selected == no_node() || more_specific_functor_formals(rows, method, selected, actuals.size)) {
+                selected <- method;
+                (winner = types):void
+            } else { if (!more_specific_functor_formals(rows, selected, method, actuals.size)) return false }
+        }
+    };
+    return false
+}
+
+func finish_body_product_constructor(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
+    values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P,
+    binding:UInt64, module:UInt64, family:UInt64, role:UInt64, source_offset:UInt64, count:UInt64, fixed:bool)
+    -> bool where {const owner I, const owner M, owner V, owner C, owner P} {
+    val output <- cursor.values;
+    val controller <- owner_formal(values, cursor.formals, role);
+    if (output >= values.size || controller == no_node() || !writable_body_role(rows, cursor.first, cursor.past, role) ||
+        (cursor.allocation != no_node() && cursor.allocation != role)) return false;
+    val header <- (find_interface(rows, cursor.published, module, family)):UInt64;
+    if (header >= cursor.published) return false;
+    val first_method <- case rows[header:InterfaceRow].payload of {
+        GenericProduct { val constructor <-, } -> constructor;
+        _ -> no_node()
+    };
+    if (first_method == no_node()) return false;
+    val member <- no_node();
+    if (fixed) {
+        val end <- read_body_type(rows, members.products, members.arrays, members.arguments, cursor, cursor.past, cursor.next, values[output]);
+        if (end == no_node() || values[output].category != ConcreteProductType) return false;
+        member <- values[output].identity;
+        (cursor.next <- end):void
+    };
+    if (count > cursor.past - cursor.next) return false;
+    ref actuals = make BodyValues(count, values[output]);
+    for (position in 0:UInt64 .. count) {
+        if (!read_body_operand(rows, members.products, members.fields, values, cursor, false, false, actuals[position]) ||
+            actuals[position].type_kind != action_signature_type() || actuals[position].slot >= cursor.formals ||
+            actuals[position].field != no_node()) return false
+    };
+    ref selected = make UInt64 { no_node() };
+    ref types = make TypeKeys(0:UInt64, make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    });
+    if (!select_body_constructor(rows, members, cursor, actuals, first_method, module, family, role, member, selected, types))
+        return false;
+    if (cursor.function_form && !(case rows[selected:InterfaceRow].payload of {
+        GenericCallable { val function_form <-, } -> function_form;
+        _ -> false
+    })) return false;
+    val first <- selected + 1:UInt64;
+    val past <- first + rows[selected:InterfaceRow].entry_count;
+    val result <- constructor_result_row(rows, first, past);
+    if (result == no_node()) return false;
+    if (member == no_node()) {
+        member <- selected_constructor_member(rows, members, first, past, result + 1:UInt64, module, family, types);
+        if (member == no_node()) return false
+    };
+    const ref product = members.products[member];
+    if (product.root_schema != no_node()) return false;
+    ref formal = make BoundBodyAction {
+        first <- first; past <- past; arguments <- 0:UInt64; arity <- types.size; term <- no_node()
+    };
+    ref writes = make ConstructorFieldWrites(past - first,
+        make ConstructorFieldWrite { field <- no_node(); parameter <- no_node() });
+    ref used = make UInt64 { 0:UInt64 };
+    if (!prepare_action_constructor_writes(rows, cursor.published, members, member, types, formal,
+        body_constructor_role(rows, result), count, writes, used)) return false;
+    if (cursor.emit_operations) {
+        if (cursor.operations >= operations.size || product.object_words == 0:UInt64 || product.object_words == no_node()) return false;
+        operations[cursor.operations] <- make AllocateGenericProduct {
+            slot <- output; words <- product.object_words; owner_role <- role; source_offset <- source_offset;
+            size32 <- product.backed.size32; align32 <- product.backed.align32;
+            size64 <- product.backed.size64; align64 <- product.backed.align64
+        };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    ref destination = make BodyValue {
+        binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; element_mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
+        mode <- ValueFormal; role <- role; owner_formal <- controller; readonly <- false; can_rebind <- true; field_place <- false;
+        slot <- output; field <- no_node(); origin <- no_node(); managed_formal <- no_node(); lexical_fields <- false;
+        raw_target <- (NotRaw:RawBodyTarget); layout_owner <- false; placement_owner <- false
+    };
+    val field <- no_node();
+    for (write in 0:UInt64 .. used) {
+        field <- writes[write].field;
+        destination.readonly <- false;
+        destination.can_rebind <- true;
+        if (!project_body_field(members.fields[field], false, destination)) return false;
+        destination.slot <- output;
+        destination.field <- field;
+        if (!record_generic_store(members.fields, destination, actuals[writes[write].parameter], false, operations, cursor))
+            return false
+    };
+    store_body_result_place(values[output], ReferenceFormal, role, controller, false, output, no_node());
+    values[output].category <- ConcreteProductType;
+    values[output].type_kind <- 0:UInt8;
+    values[output].module <- 0:UInt64;
+    values[output].identity <- member;
+    values[output].binding <- binding;
+    values[controller].layout_owner <- true;
+    cursor.values <- output + 1:UInt64;
+    if (cursor.values > cursor.slots) { (cursor.slots <- cursor.values):void };
+    (cursor.allocation <- role):void;
+    return true
 }
 
 func concrete_manages(rows:const ModuleInterfaces in I, count:UInt64, concrete:const BodyValue in T,
@@ -4280,6 +4624,12 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
             RecipeBodyManagedProduct { val claims <-, val binding <-, val owner_role <-, val source_offset <-, val line <-, val column <-, } -> {
                 if (claims == 0:UInt64 || !finish_body_make(rows, type_interfaces, products, arrays, arguments, fields, values, cursor, managed, operations,
                     row, claims, binding, owner_role, source_offset, line, column)) return false
+            };
+            RecipeBodyConstructProduct { val binding <-, val module <-, val family <-, val owner_role <-,
+                val source_offset <-, val operands <-, val fixed <-, } -> {
+                (cursor.may_use_incoming_policy <- true):void;
+                if (!finish_body_product_constructor(rows, members, values, cursor, operations,
+                    binding, module, family, owner_role, source_offset, operands, fixed)) return false
             };
             RecipeBodyMakeOffer { val binding <-, val owner_role <-, val source_offset <-, val erased_owner <-, } -> {
                 (cursor.may_use_incoming_policy <- true):void;

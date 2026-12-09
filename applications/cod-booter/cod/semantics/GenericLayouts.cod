@@ -52,7 +52,7 @@ data RecipeRanges {
 export enum GenericConstructionForm:UInt8 { NoConstruction, ByInitializer, ByConstructor, ByAdaptedInitializer, ByConstructionOwner, }
 export data GenericConstructionRequest {
     first:UInt64, past:UInt64, site:UInt64, owner_site:UInt64,
-    form:GenericConstructionForm, has_arguments:bool, fitted_target:bool, argument:UInt64,
+    form:GenericConstructionForm, has_arguments:bool, fitted_target:bool, arguments:UInt64, argument:UInt64,
 }
 export array GenericConstructionRequests[UInt64]:GenericConstructionRequest;
 
@@ -896,7 +896,7 @@ func record_initializer_write(members:ConcreteMembers in M, product:UInt64, firs
     if (row == no_node()) {
         if (index >= members.initializers.size) return false;
         (members.initializers[index] <- make MemberInitializerWrite {
-            field <- field; nested <- nested; value <- value
+            field <- field; nested <- nested; value <- value; argument <- no_node()
         }):void;
         (index <- index + 1:UInt64):void
     } else {
@@ -1003,7 +1003,6 @@ func check_field_initializers(rows:const ModuleInterfaces in I, published:UInt64
 func construction_problem(request:const GenericConstructionRequest in Q, constructor:UInt64) -> UInt8
     where {const owner Q} {
     if (constructor == no_node()) return 157:UInt8;
-    if (request.has_arguments && request.argument == no_node()) return 162:UInt8;
     if (request.owner_site == no_node()) return 165:UInt8;
     return 0:UInt8
 }
@@ -1073,7 +1072,8 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
                 };
                 (views[site] <- make PreparedGenericConstruction {
                     owner_site <- requests[at].owner_site; member <- product;
-                    capture_root <- members.products[product].root_schema != no_node(); argument <- requests[at].argument
+                    capture_root <- members.products[product].root_schema != no_node();
+                    arguments <- requests[at].arguments; argument <- requests[at].argument
                 }):void
             }
         }

@@ -1,3 +1,4 @@
+using "./../graph/ModuleExportStorage.cod" BackedLayout;
 using "./../semantics/OperandChecking.cod" { CallTarget, CallTargets };
 using "./../semantics/OperandChecking.cod" {
     static_function_value, StaticFunctionValue { UnaryFunctionValue }
@@ -65,7 +66,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         EraseBoundedPlace, EraseRegionalArray, RetireRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, MemberInitializer, MemberInitializerField, ConstructMember, ConstructMemberFromArgument,
+        NoObjectAggregateOperation, MemberInitializer, MemberInitializerField, ConstructMember, ConstructMemberFromArgument, ConstructMemberFromPreparedArguments,
         ConstructFreshLexicalMember, CaptureFreshRegionalRoot, InitializeFittedMember, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
@@ -9244,6 +9245,64 @@ func lower_member_argument(nodes:const ExprNodes in N, names:const NameBindings 
     }
 }
 
+func prepare_member_call_arguments(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, arguments:UInt64)
+    -> bool where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    ref argument = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, arguments, ArgumentSequence, argument)) {
+        (plan.diagnostic <- invalid_native_module()):void;
+        return false
+    };
+    val actual <- no_node();
+    for (unused in 0:UInt64 .. at) {
+        if (argument == no_node()) return true;
+        actual <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, argument);
+        if (actual >= at) { plan.diagnostic <- invalid_native_module(); return false };
+        prepare_argument(nodes, names, links, interfaces, facts, sites, code, plan, state, argument, actual);
+        if (!state.live || plan.diagnostic != 0:UInt8) return false;
+        (argument <- links[argument].next):void
+    };
+    plan.diagnostic <- invalid_native_module();
+    return false
+}
+
+func lower_prepared_member_arguments(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, arguments:UInt64, first_write:UInt64, layout:const BackedLayout in A) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R, const owner A} {
+    val controller <- extent_region_controller(facts, code, plan, state, facts[at].allocation_owner);
+    if (plan.diagnostic != 0:UInt8) return;
+    val width <- new_slot(plan);
+    val extent <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    choose_graph_word(code, plan, state, extent, width, layout.size32, layout.size64);
+    val locator <- reserve_backed_locator(code, plan, state, controller, extent, width, layout.align32, layout.align64,
+        syntax_first(nodes, state.syntax_used, at));
+    if (!prepare_member_call_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, at, arguments)) return;
+    command(code, plan, region_address(), slot(at), controller, locator, extent);
+    val field <- new_slot(plan);
+    val write <- first_write;
+    for (unused in 0:UInt64 .. state.aggregates.size) {
+        if (write == no_node()) return;
+        if (write >= state.aggregates.size) { plan.diagnostic <- invalid_native_module(); return };
+        case state.aggregates[write] of {
+            InitializeStoredAction { val operand <-, val next <-, val offset32 <-, val offset64 <-, val materialized <-, }
+                | materialized -> {
+                graph_field_address(code, plan, state, field, slot(at), width, offset32, offset64);
+                store_action_field(code, plan, state, field, width,
+                    descriptor_load(code, plan, slot(operand), 0:UInt64), descriptor_load(code, plan, slot(operand), 1:UInt64));
+                (write <- next):void
+            };
+            _ -> { plan.diagnostic <- invalid_native_module(); return }
+        }
+    };
+    (plan.diagnostic <- invalid_native_module()):void
+}
+
 func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
@@ -11025,6 +11084,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 val scalar_bytes <-, val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
                 lower_member_argument(nodes, names, links, interfaces, facts, sites, code, plan, state,
                     at, operand, offset, offset32, offset64, scalar_bytes, size32, align32, size64, align64);
+                return
+            };
+            ConstructMemberFromPreparedArguments { val arguments <-, val first_write <-, val layout <-, } -> {
+                lower_prepared_member_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, arguments, first_write, layout);
                 return
             };
             ConstructFreshLexicalMember { val member <-, val words <-, val offset <-, } -> {

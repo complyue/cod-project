@@ -1938,7 +1938,9 @@ export data ScalarSymbolContract {
 export data SuppliedView =
     NoSuppliedView {} |
     BrandedArraySchema { element:DeclaredType, index:ArrayIndexDomain, } |
-    PreparedGenericConstruction { owner_site:UInt64, member:UInt64, capture_root:bool, argument:UInt64, } |
+    PreparedGenericConstruction {
+        owner_site:UInt64, member:UInt64, capture_root:bool, arguments:UInt64, argument:UInt64,
+    } |
     CompletedArrayMember { member:UInt64, } |
     CheckedArrayMember { member:UInt64, schema:NamedArraySchema, } |
     PendingArrayConstruction { inputs:ArrayConstructionInputs, } |

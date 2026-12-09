@@ -1,3 +1,5 @@
+using "./../graph/ModuleExports.cod" generic_product_export;
+using "./../graph/ModuleExportStorage.cod" InterfacePayload { RecipeBodyConstructProduct };
 using "./../syntax/ParserStorage.cod" {
     ReceiverSignatureSites, inspect_receiver_signature, ActionSlotSites, inspect_action_slot, ReceiverLocalSites, inspect_receiver_local,
     InvocationEffectSites, inspect_invocation_effects, SignatureSyntax { InvocationEffectClause },
@@ -1219,6 +1221,10 @@ func append_body_make(source:const SourceBytes in S, nodes:const ExprNodes in N,
     };
     ref manager = make UInt64 { no_node() };
     val initializer <- ungrouped(nodes, writer.revision, writer.used, local.initializer);
+    if (inspect_construction(nodes, writer.revision, writer.used, initializer, construction) == PositionalConstruction) {
+        return append_body_product_constructor(source, nodes, names, selected, work, interfaces, writer, construction,
+            at, syntax_first(nodes, writer.used, initializer))
+    };
     if (inspect_managed_construction(nodes, writer.revision, writer.used, initializer, construction, manager) != BracedConstruction) {
         if (manager != no_node() ||
             inspect_construction(nodes, writer.revision, writer.used, initializer, construction) != BracedConstruction) return false
@@ -1231,6 +1237,50 @@ func append_body_make(source:const SourceBytes in S, nodes:const ExprNodes in N,
     };
     return append_body_product_make(source, nodes, names, selected, work, interfaces, writer,
         construction, at, offset, manager)
+}
+
+func append_body_product_constructor(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I,
+    writer:RecipeWriter in W, construction:const ConstructionSites in K, binding:UInt64, offset:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W, const owner K} {
+    val requested <- construction.requested;
+    if (requested >= writer.used || construction.placement >= writer.used ||
+        names[construction.placement].kind != owner_binding()) return false;
+    val fixed <- product_application_binding(names[requested].kind);
+    val target <- requested;
+    if (fixed) {
+        ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
+        if (!bound_type_application(nodes, names, writer.revision, writer.used, requested, application)) return false;
+        (target <- application.name):void
+    } else { if (names[requested].kind != generic_product_binding() &&
+        !(names[requested].kind == ordinary_selection() && names[requested].imported_kind == generic_product_export())) return false };
+    val owner_role <- names[construction.placement].declaration;
+    val module <- type_module(names, selected, target, writer.module);
+    val family <- type_identity(names, selected, target);
+    val start <- writer.next;
+    if (!append_recipe(interfaces, writer, binding, 0:UInt64, 0:UInt64, make NoInterfacePayload {}) ||
+        (fixed && !append_type_recipe(nodes, names, selected, work, interfaces, writer, requested))) return false;
+    ref argument = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, writer.revision, writer.used, construction.contents, ArgumentSequence, argument)) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref label = make NamedArgumentSites { operand <- no_node(); label <- no_node() };
+    val operands <- 0:UInt64;
+    for (unused in 0:UInt64 .. writer.used) {
+        if (argument == no_node()) {
+            (interfaces[start:InterfaceRow].payload <- make RecipeBodyConstructProduct {
+                binding <- binding; module <- module; family <- family; owner_role <- owner_role;
+                source_offset <- offset; operands <- operands; fixed <- fixed
+            }):void;
+            return true
+        };
+        if (inspect_sequence_entry(nodes, writer.revision, writer.used, argument, entry) != ArgumentSequence ||
+            inspect_named_argument(nodes, writer.revision, argument, entry.item, label) ||
+            checked_ref_argument(nodes, argument) ||
+            !append_body_operand(source, nodes, names, work, interfaces, writer, entry.item)) return false;
+        operands <- operands + 1:UInt64;
+        (argument <- work[argument].next):void
+    };
+    return false
 }
 
 func append_body_product_make(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -2108,11 +2158,17 @@ func append_body_return_value(source:const SourceBytes in S, nodes:const ExprNod
     ref construction = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node(); initializer <- no_node(); contents <- no_node()
     };
-    if (inspect_construction(nodes, writer.revision, writer.used, result, construction) == BracedConstruction &&
-        construction.placement < result && names[construction.placement].kind == owner_binding() &&
-        construction.requested < result && product_application_binding(names[construction.requested].kind)) {
-        return append_body_product_make(source, nodes, names, selected, work, interfaces, writer, construction,
-            result, syntax_first(nodes, writer.used, result), no_node()) &&
+    val make_shape <- inspect_construction(nodes, writer.revision, writer.used, result, construction);
+    if ((make_shape == PositionalConstruction || (make_shape == BracedConstruction &&
+        construction.requested < result && product_application_binding(names[construction.requested].kind))) &&
+        construction.placement < result && names[construction.placement].kind == owner_binding()) {
+        val offset <- syntax_first(nodes, writer.used, result);
+        val prepared <- if (make_shape == PositionalConstruction) {
+            append_body_product_constructor(source, nodes, names, selected, work, interfaces, writer, construction, result, offset)
+        } else {
+            append_body_product_make(source, nodes, names, selected, work, interfaces, writer, construction, result, offset, no_node())
+        };
+        return prepared &&
             append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyReturn { has_value <- true }) &&
             append_recipe(interfaces, writer, result, 0:UInt64, 0:UInt64, make RecipeBodyOperand {
                 binding <- result; field <- no_node(); owner_role <- no_node()
