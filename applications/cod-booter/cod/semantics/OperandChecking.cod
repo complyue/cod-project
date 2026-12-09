@@ -19716,6 +19716,9 @@ func prepare_nominal_action_actual(rows:const ModuleInterfaces in I, published:U
         signature.input_owner != no_node() ||
         !valid_written_action_effects(rows, signature.effects_first, signature.past))
         return unsupported_generic_type();
+    ref slot_type = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
     if (case rows[signature.result:InterfaceRow].payload of { RecipeActionType -> true; _ -> false }) {
         if (signature.receiver_owner == no_node()) return unproved_owner();
         ref nested = make UInt64 { no_node() };
@@ -19724,10 +19727,15 @@ func prepare_nominal_action_actual(rows:const ModuleInterfaces in I, published:U
         if (issue != 0:UInt8) return issue;
         store_type_key(actual.result_type, ClosedActionType, 0:UInt8, 0:UInt8, 0:UInt64, nested)
     } else {
-        if (!action_slot_type(rows, signature.result, actual.result_type)) return unsupported_generic_type()
+        if (!action_slot_type(rows, signature.result, slot_type)) return unsupported_generic_type();
+        store_type_key(actual.result_type, slot_type.category, slot_type.type_kind, slot_type.mode,
+            slot_type.module, slot_type.identity)
     };
-    if (!signature.niladic && !action_slot_type(rows, signature.argument + 1:UInt64, actual.input_type))
-        return unsupported_generic_type();
+    if (!signature.niladic) {
+        if (!action_slot_type(rows, signature.argument + 1:UInt64, slot_type)) return unsupported_generic_type();
+        store_type_key(actual.input_type, slot_type.category, slot_type.type_kind, slot_type.mode,
+            slot_type.module, slot_type.identity)
+    };
     actual.throwing <- retain_action_effect_set(members, rows, signature.effects_first, signature.past, CheckedExceptionSet);
     actual.incoming <- retain_action_effect_set(members, rows, signature.effects_first, signature.past, IncomingSymbolSet);
     if (actual.throwing == no_node() || actual.incoming == no_node()) return operand_storage_exhausted();
@@ -20194,9 +20202,9 @@ func prepare_action_operand_entry(imported:const ModuleInterfaces in I, publishe
     val local_method <- product.module == work.module;
     if (header != no_node() && facts[declaration].action_field == no_node()) {
         return if (local_method) {
-            retain_composed_action_operand(local, local_count, work, product, member, header, argument)
+            retain_composed_action_operand(local, local_count, work, members.products[member], member, header, argument)
         } else {
-            retain_composed_action_operand(imported, published, work, product, member, header, argument)
+            retain_composed_action_operand(imported, published, work, members.products[member], member, header, argument)
         }
     };
     if (facts[declaration].action_field >= members.field_count) return unsupported_generic_type();
@@ -20219,12 +20227,12 @@ func prepare_direct_action_entry(imported:const ModuleInterfaces in I, published
     facts[argument].object_callee <- no_node();
     facts[argument].generic_operand <- NoGenericOperand:GenericOperand;
     val home <- action.method_module == work.module;
-    if (action.member != no_node()) {
-        const ref product = members.products[action.member];
+    val member <- action.member;
+    if (member != no_node()) {
         return if (home) {
-            retain_composed_action_operand(local, local_count, work, product, action.member, action.method, argument)
+            retain_composed_action_operand(local, local_count, work, members.products[member], member, action.method, argument)
         } else {
-            retain_composed_action_operand(imported, published, work, product, action.member, action.method, argument)
+            retain_composed_action_operand(imported, published, work, members.products[member], member, action.method, argument)
         }
     };
     val method <- (action.method):InterfaceRow;
