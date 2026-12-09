@@ -7,6 +7,7 @@ using "./NativeCommand.cod" { RunDirectory, ChildArguments, CommandPreparationEx
     append_child_argument, launch_run_image, clean_run_directory };
 using "./ObjectCompiler.cod" { compile_object, check_declarations, compile_providers, compile_hosted };
 using "./SourceStorage.cod" SourceBytes;
+using "./graph/ModuleExports.cod" ModuleExports;
 using "./CompilerStatus.cod" CompilerStatus;
 using "os" { argv, exit };
 using "std:text-storage" { utf8_size, utf8_byte };
@@ -290,47 +291,114 @@ proc usage(problem:CommandLineResult) -> Int32 {
     return 64:Int32
 }
 
+proc project_argument_size(argument:UInt64) -> UInt64 {
+    if (argument == 0:UInt64) return 0:UInt64;
+    return utf8_size(argv[argument])
+}
+
+proc copy_project_identity(text:SourceBytes in S, git_url:UInt64, stable_branch:UInt64, repository_past:UInt64)
+    -> void where {const owner S} {
+    for (at in 0:UInt64 .. repository_past) {
+        (text[at] <- utf8_byte(argv[git_url], at)):void
+    };
+    for (at in repository_past .. text.size) {
+        (text[at] <- utf8_byte(argv[stable_branch], at - repository_past)):void
+    }
+}
+
+proc command_object(handle input:Path in A, handle output:Path in Z,
+    handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+    project_git_url:UInt64, project_stable_branch:UInt64,
+    spellings:const SourceBytes in B, exports:const ModuleExports in B)
+    -> CompilerStatus where {const owner A, const owner Z, owner D, const owner B} {
+    val repository_past <- project_argument_size(project_git_url);
+    ref identity_text = make SourceBytes(repository_past + project_argument_size(project_stable_branch), 0:UInt8);
+    copy_project_identity(identity_text, project_git_url, project_stable_branch, repository_past);
+    return compile_object(input, output, diagnostic, graph_capacity, string_limit,
+        no_bounds_checks, lexical_ptr_bits, identity_text, repository_past, spellings, exports)
+}
+
 proc compile_cli(handle input:Path in A, handle output:Path in Z,
-    handle diagnostic:DiagnosticDestination in D, options:const CommandLine in O, identity_text:const SourceBytes in I, repository_past:UInt64)
-    -> CompilerStatus where {const owner A, const owner Z, owner D, const owner O, const owner I} {
+    handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+    project_git_url:UInt64, project_stable_branch:UInt64)
+    -> CompilerStatus where {const owner A, const owner Z, owner D} {
     own handle catalog:IntrinsicCatalog <- make own handle IntrinsicCatalog();
     return catalog_use(catalog) (spellings, exports) => {
-        continue compile_object(input, output, diagnostic, options.graph_capacity, options.string_table_cap,
-            options.no_bounds_checks, options.lexical_ptr_bits, identity_text, repository_past, spellings, exports)
+        continue command_object(input, output, diagnostic, graph_capacity, string_limit,
+            no_bounds_checks, lexical_ptr_bits, project_git_url, project_stable_branch, spellings, exports)
     }
+}
+
+proc command_declarations(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
+    graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+    project_git_url:UInt64, project_stable_branch:UInt64,
+    spellings:const SourceBytes in B, exports:const ModuleExports in B)
+    -> CompilerStatus where {const owner A, owner D, const owner B} {
+    val repository_past <- project_argument_size(project_git_url);
+    ref identity_text = make SourceBytes(repository_past + project_argument_size(project_stable_branch), 0:UInt8);
+    copy_project_identity(identity_text, project_git_url, project_stable_branch, repository_past);
+    return check_declarations(input, diagnostic, graph_capacity, string_limit,
+        no_bounds_checks, lexical_ptr_bits, identity_text, repository_past, spellings, exports)
 }
 
 proc check_cli(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
-    options:const CommandLine in O, identity_text:const SourceBytes in I, repository_past:UInt64)
-    -> CompilerStatus where {const owner A, owner D, const owner O, const owner I} {
+    graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+    project_git_url:UInt64, project_stable_branch:UInt64)
+    -> CompilerStatus where {const owner A, owner D} {
     own handle catalog:IntrinsicCatalog <- make own handle IntrinsicCatalog();
     return catalog_use(catalog) (spellings, exports) => {
-        continue check_declarations(input, diagnostic, options.graph_capacity, options.string_table_cap,
-            options.no_bounds_checks, options.lexical_ptr_bits, identity_text, repository_past, spellings, exports)
+        continue command_declarations(input, diagnostic, graph_capacity, string_limit,
+            no_bounds_checks, lexical_ptr_bits, project_git_url, project_stable_branch, spellings, exports)
     }
 }
 
+proc command_providers(handle input:Path in A, handle directory:Path in P,
+    handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+    project_git_url:UInt64, project_stable_branch:UInt64,
+    spellings:const SourceBytes in B, exports:const ModuleExports in B)
+    -> CompilerStatus where {const owner A, const owner P, owner D, const owner B} {
+    val repository_past <- project_argument_size(project_git_url);
+    ref identity_text = make SourceBytes(repository_past + project_argument_size(project_stable_branch), 0:UInt8);
+    copy_project_identity(identity_text, project_git_url, project_stable_branch, repository_past);
+    return compile_providers(input, directory, diagnostic, graph_capacity, string_limit,
+        no_bounds_checks, lexical_ptr_bits, identity_text, repository_past, spellings, exports)
+}
+
 proc providers_cli(handle input:Path in A, handle directory:Path in P,
-    handle diagnostic:DiagnosticDestination in D, options:const CommandLine in O, identity_text:const SourceBytes in I, repository_past:UInt64)
-    -> CompilerStatus where {const owner A, const owner P, owner D, const owner O, const owner I} {
+    handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+    project_git_url:UInt64, project_stable_branch:UInt64)
+    -> CompilerStatus where {const owner A, const owner P, owner D} {
     own handle catalog:IntrinsicCatalog <- make own handle IntrinsicCatalog();
     return catalog_use(catalog) (spellings, exports) => {
-        continue compile_providers(input, directory, diagnostic, options.graph_capacity, options.string_table_cap,
-            options.no_bounds_checks, options.lexical_ptr_bits, identity_text, repository_past, spellings, exports)
+        continue command_providers(input, directory, diagnostic, graph_capacity, string_limit,
+            no_bounds_checks, lexical_ptr_bits, project_git_url, project_stable_branch, spellings, exports)
     }
+}
+
+proc command_hosted(handle input:Path in A, handle output:Path in Z,
+    handle directory:Path in P, handle capture:HostLaunchCapture in L,
+    handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+    project_git_url:UInt64, project_stable_branch:UInt64,
+    spellings:const SourceBytes in B, exports:const ModuleExports in B)
+    -> CompilerStatus where {const owner A, const owner Z, const owner P, owner L, owner D, const owner B} {
+    val repository_past <- project_argument_size(project_git_url);
+    ref identity_text = make SourceBytes(repository_past + project_argument_size(project_stable_branch), 0:UInt8);
+    copy_project_identity(identity_text, project_git_url, project_stable_branch, repository_past);
+    return compile_hosted(input, output, directory, capture, diagnostic, graph_capacity, string_limit,
+        no_bounds_checks, lexical_ptr_bits, identity_text, repository_past, spellings, exports)
 }
 
 proc hosted_cli(handle input:Path in A, handle output:Path in Z,
     handle directory:Path in P, handle capture:HostLaunchCapture in L,
-    handle diagnostic:DiagnosticDestination in D, options:const CommandLine in O, identity_text:const SourceBytes in I, repository_past:UInt64)
-    -> CompilerStatus where {const owner A, const owner Z, const owner P, owner L, owner D, const owner O, const owner I} {
+    handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+    project_git_url:UInt64, project_stable_branch:UInt64)
+    -> CompilerStatus where {const owner A, const owner Z, const owner P, owner L, owner D} {
     own handle catalog:IntrinsicCatalog <- make own handle IntrinsicCatalog();
     return catalog_use(catalog) (spellings, exports) => {
-        continue compile_hosted(input, output, directory, capture, diagnostic, options.graph_capacity, options.string_table_cap,
-            options.no_bounds_checks, options.lexical_ptr_bits, identity_text, repository_past, spellings, exports)
+        continue command_hosted(input, output, directory, capture, diagnostic, graph_capacity, string_limit,
+            no_bounds_checks, lexical_ptr_bits, project_git_url, project_stable_branch, spellings, exports)
     }
 }
-
 proc start_child(handle stage:RunDirectory in R, handle capture:HostLaunchCapture in L,
     source:UInt64, tail:UInt64) -> Int32
     where {const owner R, const owner L} {
@@ -349,8 +417,8 @@ proc start_child(handle stage:RunDirectory in R, handle capture:HostLaunchCaptur
 }
 
 proc run_staged(handle stage:RunDirectory in R, handle input:Path in A,
-    handle diagnostic:DiagnosticDestination in D, options:const CommandLine in O, identity_text:const SourceBytes in I, repository_past:UInt64)
-    -> Int32 where {const owner R, const owner A, owner D, const owner O, const owner I} {
+    handle diagnostic:DiagnosticDestination in D, options:const CommandLine in O)
+    -> Int32 where {const owner R, const owner A, owner D, const owner O} {
     try {
         own handle directory_path:PathOwner <- make own handle PathOwner();
         own handle object_path:PathOwner <- make own handle PathOwner();
@@ -358,7 +426,9 @@ proc run_staged(handle stage:RunDirectory in R, handle input:Path in A,
         handle directory:Path = make handle Path() in directory_path;
         handle output:Path = make handle Path() in object_path;
         own handle capture:HostLaunchCapture <- make own handle HostLaunchCapture();
-        val compiled <- hosted_cli(input, output, directory, capture, diagnostic, options, identity_text, repository_past);
+        val compiled <- hosted_cli(input, output, directory, capture, diagnostic,
+            options.graph_capacity, options.string_table_cap, options.no_bounds_checks, options.lexical_ptr_bits,
+            options.project_git_url, options.project_stable_branch);
         val status <- finish_command(input, diagnostic, compiled);
         if (status != 0:Int32) return status;
         val linked <- if (options.output == 0:UInt64) {
@@ -393,28 +463,16 @@ proc dispatch_command(mode:CommandLineResult, options:const CommandLine in O)
         val diagnostic_limit:UInt64 <- options.max_diagnostics;
         own handle reports:LauncherDiagnostics <- make own handle LauncherDiagnostics(diagnostic_limit);
         handle diagnostic:DiagnosticDestination = make handle DiagnosticDestination() in reports;
-        val repository_past <- if (options.project_git_url == 0:UInt64) { 0:UInt64 } else {
-            utf8_size(argv[options.project_git_url])
-        };
-        val branch_size <- if (options.project_stable_branch == 0:UInt64) { 0:UInt64 } else {
-            utf8_size(argv[options.project_stable_branch])
-        };
-        ref identity_text = make SourceBytes(repository_past + branch_size, 0:UInt8);
-        for (at in 0:UInt64 .. repository_past) {
-            (identity_text[at] <- utf8_byte(argv[options.project_git_url], at)):void
-        };
-        for (at in 0:UInt64 .. branch_size) {
-            (identity_text[repository_past + at] <- utf8_byte(argv[options.project_stable_branch], at)):void
-        };
-
         if (mode == (RunCommand:CommandLineResult)) {
             own handle stage:RunDirectory <- make own handle RunDirectory();
-            val status <- run_staged(stage, input, diagnostic, options, identity_text, repository_past);
+            val status <- run_staged(stage, input, diagnostic, options);
             val cleanup <- clean_run_directory(stage);
             return if (status != 0:Int32) { status } else { cleanup }
         };
         if (mode == (CheckCommand:CommandLineResult)) {
-            val checked <- check_cli(input, diagnostic, options, identity_text, repository_past);
+            val checked <- check_cli(input, diagnostic,
+                options.graph_capacity, options.string_table_cap, options.no_bounds_checks, options.lexical_ptr_bits,
+                options.project_git_url, options.project_stable_branch);
             return finish_command(input, diagnostic, checked)
         };
         own handle output_path:PathOwner <- make own handle PathOwner();
@@ -424,9 +482,13 @@ proc dispatch_command(mode:CommandLineResult, options:const CommandLine in O)
         };
         handle output:Path = make handle Path() in output_path;
         val compiled <- if (mode == (ProviderCommand:CommandLineResult)) {
-            providers_cli(input, output, diagnostic, options, identity_text, repository_past)
+            providers_cli(input, output, diagnostic,
+                options.graph_capacity, options.string_table_cap, options.no_bounds_checks, options.lexical_ptr_bits,
+                options.project_git_url, options.project_stable_branch)
         } else {
-            compile_cli(input, output, diagnostic, options, identity_text, repository_past)
+            compile_cli(input, output, diagnostic,
+                options.graph_capacity, options.string_table_cap, options.no_bounds_checks, options.lexical_ptr_bits,
+                options.project_git_url, options.project_stable_branch)
         };
         return finish_command(input, diagnostic, compiled)
     } catch (error:const CommandPreparationException) {
