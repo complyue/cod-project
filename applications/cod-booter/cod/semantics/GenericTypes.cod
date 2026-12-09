@@ -234,7 +234,7 @@ export func action_effect_set(kind:TypeCategory) -> bool {
 
 # Read canonical identities from a completed, closed action recipe. An atom's
 # declaration identifies it even when the source uses a different name.
-func action_effect_member(rows:const ModuleInterfaces in I, row:UInt64, kind:TypeCategory,
+export func action_effect_member(rows:const ModuleInterfaces in I, row:UInt64, kind:TypeCategory,
     atom:TypeKey in T) -> bool where {const owner I, owner T} {
     return case rows[row:InterfaceRow].payload of {
         RecipeActionException { val defining_module <-, val identity <-, val checked <-, } | kind == (CheckedExceptionSet:TypeCategory) -> {

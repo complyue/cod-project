@@ -1,3 +1,4 @@
+using "./NameResolution.cod" action_signature_type;
 using "./../graph/ModuleExportStorage.cod" { ordinary_value_family_interface, interface_enum_word };
 using "./../graph/ModuleExportStorage.cod" BackedLayout;
 using "./NameResolution.cod" { is_array_construction, selector_abstraction, source_call_scalar, fresh_policy_binding };
@@ -8389,6 +8390,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
         if (rows != no_node()) {
             kind <- names[at].kind;
             if (generic_type_binding(kind) || kind == generic_constructor_binding() ||
+                (kind == action_signature_type() && names[at].scope != no_node()) ||
                 kind == generic_method_binding() || form == CProvider || form == CEntry ||
                 (form == ModuleCallablePromise && (names[at].template_body || names[at].declaration != at ||
                     work[at].first_promise != at)) || formal_shape == HereFormalSyntax ||

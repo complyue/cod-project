@@ -3321,8 +3321,12 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (has_member_requests || formal != no_node()) { (result.requires_operand_checks <- true):void };
     val source_call_profile <- if (native) { no_node() } else { first_source_call_profile(views, used) };
+    # An ordinary typed callable can invoke its selection without any local
+    # record construction. Its invocation still needs an object operation.
     val object_cases <- native &&
-        (has_member_requests || needs_object_aggregate_plan(nodes, names, selected, work, aggregate_facts, published_interfaces, interface_count, used, revision));
+        (has_member_requests || action_signatures ||
+         needs_object_aggregate_plan(nodes, names, selected, work, aggregate_facts,
+             published_interfaces, interface_count, used, revision));
     val source_cases <- !native && (imported_fields_site != no_node() || source_call_profile != no_node() ||
         needs_constructor_case_plan(nodes, names, selected, views, used, revision));
     if ((object_cases || (formal != no_node() && !structural)) &&
