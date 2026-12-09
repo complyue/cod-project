@@ -25384,7 +25384,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if ((mode == PlaceRebind || mode == PlaceTransfer || mode == FieldTransfer) && names[at].scope == no_node()) return 0:UInt8;
     val destination <- assignment.destination;
     if (mode == PlaceRebind) {
-        val record_rebind_issue <- 0:UInt8;
+        val rebind_issue <- 0:UInt8;
         ref concrete = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
         val index <- ungrouped(nodes, revision, used, destination);
         if (index < at && facts[index].reference_index == index && indexed_binding_destination(links, index)) {
@@ -25393,9 +25393,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             } else {
                 concrete.defining_module <- facts[index].identity_module;
                 concrete.identity <- facts[index].identity;
-                record_rebind_issue <- check_required_record_rebind(nodes, facts, at, assignment.input,
+                rebind_issue <- check_required_record_rebind(nodes, facts, at, assignment.input,
                     facts[index].owner, concrete, false);
-                if (record_rebind_issue != 0:UInt8) return record_rebind_issue
+                if (rebind_issue != 0:UInt8) return rebind_issue
             };
             facts[at].reference_index <- index;
             return 0:UInt8
@@ -25415,11 +25415,24 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         concrete.identity <- facts[assignment.input].identity;
                         if (!direct_record_conformance(nodes, names, selected, interfaces, published, concrete, target, used, revision))
                             return wrong_operand_type();
-                        record_rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, concrete, readonly)
+                        rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, concrete, readonly)
                     } else {
-                        record_rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, target, readonly)
+                        rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, target, readonly)
                     };
-                    if (record_rebind_issue != 0:UInt8) return record_rebind_issue;
+                    if (rebind_issue != 0:UInt8) return rebind_issue;
+                    copy_fact(facts, at, destination);
+                    return 0:UInt8
+                };
+                ProductMemberField { val receiver <-, val value_type <-, val fixed <-, } | value_type.kind == action_signature_type() -> {
+                    if (facts[destination].kind == never_result() || facts[assignment.input].kind == never_result()) {
+                        set_result(facts, at, never_result());
+                        return 0:UInt8
+                    };
+                    if (fixed || facts[receiver].target_readonly != 0:UInt8) return expected_writable_place();
+                    if (facts[assignment.input].target_presence != present_target() ||
+                        facts[assignment.input].reservation != no_node()) return unproved_nonnull_borrow();
+                    rebind_issue <- compatible_action_view(nodes, facts, destination, assignment.input, members.arguments);
+                    if (rebind_issue != 0:UInt8) return rebind_issue;
                     copy_fact(facts, at, destination);
                     return 0:UInt8
                 };
@@ -25437,8 +25450,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         return 0:UInt8
                     };
                     if (fixed || facts[receiver].target_readonly != 0:UInt8) return expected_writable_place();
-                    record_rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, target, readonly);
-                    if (record_rebind_issue != 0:UInt8) return record_rebind_issue;
+                    rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, target, readonly);
+                    if (rebind_issue != 0:UInt8) return rebind_issue;
                     copy_fact(facts, at, destination);
                     return 0:UInt8
                 };

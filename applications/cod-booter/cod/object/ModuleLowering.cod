@@ -3047,6 +3047,11 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
                 emit(code, plan, copy_word(), slot(at), slot(input));
                 return
             };
+            ReadStoredAction { val receiver <-, val offset32 <-, val offset64 <-, } -> {
+                lower_stored_action_rebind(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, receiver, offset32, offset64, input);
+                return
+            };
             ProjectStoredExtent { val receiver <-, val owner_site <-, val offset32 <-, val offset64 <-, val erased <-, } -> {
                 lower_stored_extent_rebind(nodes, names, links, interfaces, facts, sites, code, plan, state,
                     at, receiver, owner_site, offset32, offset64, input, erased);
@@ -9062,6 +9067,33 @@ func read_stored_action(nodes:const ExprNodes in N, names:const NameBindings in 
     command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
     graph_field_address(code, plan, state, field, slot(receiver), width, offset32, offset64);
     load_stored_action(code, plan, state, field, width, slot(at))
+}
+
+func lower_stored_action_rebind(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
+    receiver:UInt64, offset32:UInt64, offset64:UInt64, input:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val controller <- extent_region_controller(facts, code, plan, state, facts[receiver].owner);
+    if (plan.diagnostic != 0:UInt8) return;
+    val width <- new_slot(plan);
+    val field <- new_slot(plan);
+    val locator <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    graph_field_address(code, plan, state, field, slot(receiver), width, offset32, offset64);
+    command(code, plan, region_locator(), locator, controller, field, 0:UInt64);
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val extent <- new_slot(plan);
+    choose_graph_word(code, plan, state, extent, width, 8:UInt64, 16:UInt64);
+    command(code, plan, region_address(), field, controller, locator, extent);
+    val selected <- descriptor_load(code, plan, slot(input), 0:UInt64);
+    val tag <- descriptor_load(code, plan, slot(input), 1:UInt64);
+    store_action_field(code, plan, state, field, width, selected, tag);
+    emit(code, plan, copy_word(), slot(at), slot(input))
 }
 
 func load_stored_action(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
