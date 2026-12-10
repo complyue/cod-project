@@ -6979,6 +6979,9 @@ func prepare_mirrored_targets(nodes:const ExprNodes in N, links:const NameWork i
     val weight <- 0:UInt64;
     val applicability <- (InapplicableValue:ValueApplicability);
     ref formals = make UInt64 { no_node() };
+    ref admitted = make CallTargets(methods, make CallTarget {
+        site <- call; method <- no_node(); imported <- (no_node()):InterfaceRow; formals <- no_node(); specificity <- 0:UInt64
+    });
     for (unused in 0:UInt64 .. methods) {
         if (!callable_formals(nodes, revision, used, method, formals)) return invalid_operand_tree();
         applicability <- value_applicability(nodes, links, facts, formals, arguments, used, revision,
@@ -6989,6 +6992,9 @@ func prepare_mirrored_targets(nodes:const ExprNodes in N, links:const NameWork i
                 if (fallback < used) return unsupported_value_family();
                 (fallback <- method):void
             } else {
+                admitted[count].method <- method;
+                admitted[count].formals <- formals;
+                admitted[count].specificity <- weight;
                 count <- count + 1:UInt64;
                 (dynamic <- dynamic || unresolved_mirror_at_call(nodes, links, facts, formals, arguments,
                     used, revision)):void
@@ -7000,28 +7006,12 @@ func prepare_mirrored_targets(nodes:const ExprNodes in N, links:const NameWork i
     val first <- report.call_targets_used;
     if (!reserve_call_targets(targets, first, count)) return operand_storage_exhausted();
     val past <- first;
-    ref target = make CallTarget {
-        site <- call; method <- no_node(); imported <- (no_node()):InterfaceRow; formals <- no_node(); specificity <- 0:UInt64
-    };
-    method <- family;
-    for (unused in 0:UInt64 .. methods) {
-        if (method != fallback) {
-            if (!callable_formals(nodes, revision, used, method, formals)) return invalid_operand_tree();
-            applicability <- value_applicability(nodes, links, facts, formals, arguments, used, revision,
-                no_node(), 0:UInt8, no_node());
-            if (applicability != (InapplicableValue:ValueApplicability)) {
-                if (!shares_mirrored_call_contract(nodes, links, facts, fallback, method, arguments, used, revision))
-                    return unsupported_value_family();
-                weight <- mirror_specificity(nodes, links, facts, formals, used, revision);
-                if (weight == 0:UInt64) return unsupported_value_family();
-                target.method <- method;
-                target.formals <- formals;
-                target.specificity <- weight;
-                insert_call_target(targets, first, past, target);
-                (past <- past + 1:UInt64):void
-            }
-        };
-        (method <- links[method].next_method):void
+    for (candidate in 0:UInt64 .. count) {
+        method <- admitted[candidate].method;
+        if (!shares_mirrored_call_contract(nodes, links, facts, fallback, method, arguments, used, revision) ||
+            admitted[candidate].specificity == 0:UInt64) return unsupported_value_family();
+        insert_call_target(targets, first, past, admitted[candidate]);
+        (past <- past + 1:UInt64):void
     };
     if (!covered_mirrored_targets(nodes, links, facts, targets, first, past, used, revision))
         return ambiguous_value_call();
@@ -10280,6 +10270,14 @@ func prepare_named_value_use(nodes:const ExprNodes in N, names:const NameBinding
     return true
 }
 
+data ImportedValueFamilyFact {
+    header:UInt64,
+    pack_method:UInt64,
+    method_count:UInt64,
+    declares_failure:bool,
+}
+array ImportedValueFamilyFacts[UInt64]:ImportedValueFamilyFact;
+
 func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings in B,
                             selected:const SelectedExports in E, links:NameWork in L,
                             contracts:const ModuleInterfaces in I, interface_count:UInt64,
@@ -10289,9 +10287,9 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
                             products:const Products in M, arrays:const ArrayMembers in M, type_keys:const TypeKeys in M,
                             used:UInt64, revision:UInt64, source_only:bool, required:UInt64 in D,
                             at:UInt64, call:const DirectCallSites in V,
-                                report:OperandCheckResult in R) -> bool
+                            report:OperandCheckResult in R, family_facts:ImportedValueFamilyFacts in K) -> bool
     where {const owner N, const owner B, const owner E, owner L, const owner I, const owner C,
-           const owner U, const owner G, const owner M, owner H, const owner A, owner F, owner D, const owner V, owner R} {
+           const owner U, const owner G, const owner M, owner H, const owner A, owner F, owner D, const owner V, owner R, owner K} {
     val callee <- call.callee;
     val target <- names[callee].declaration;
     if (at < supplied.size) { case supplied[at] of {
@@ -10652,37 +10650,48 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
                 contracts[family_first:InterfaceRow].native_function)
         };
         if (!family_matched) return operand_problem(report, at, unproved_call_target());
-        val family_method <- family_first;
-        val family_arity <- 0:UInt64;
-        val method <- (no_node()):InterfaceRow;
-        val declares_failure <- false;
-        val pack_method <- no_node();
-        for (family_row in family_first .. family_past) {
-            if (family_row == family_method) {
-                method <- family_method:InterfaceRow;
-                family_arity <- contracts[method].entry_count;
-                if (family_arity >= family_past - family_method || contracts[method].interface_kind != callable_binding() ||
-                    contracts[method].defining_module != origin_module ||
-                    (!source_only && !contains_checked_object_function(visits, visit_count, origin_module,
-                        contracts[method].declaration, contracts[method].native_function)))
-                    return operand_problem(report, at, unproved_call_target());
-                if (contracts[method].membership == VariadicMethod) {
-                    if (pack_method != no_node() || family_arity == 0:UInt64 ||
-                        contracts[(family_method + family_arity):InterfaceRow].value_kind != source_value_pack())
+        # This completed selection proof identifies the view for the current route.
+        if (family_facts[family_proof].header != header_index) {
+            val family_method <- family_first;
+            val family_arity <- 0:UInt64;
+            val method <- (no_node()):InterfaceRow;
+            val declares_failure <- false;
+            val pack_method <- no_node();
+            val method_count <- 0:UInt64;
+            for (family_row in family_first .. family_past) {
+                if (family_row == family_method) {
+                    method <- family_method:InterfaceRow;
+                    method_count <- method_count + 1:UInt64;
+                    family_arity <- contracts[method].entry_count;
+                    if (family_arity >= family_past - family_method || contracts[method].interface_kind != callable_binding() ||
+                        contracts[method].defining_module != origin_module ||
+                        (!source_only && !contains_checked_object_function(visits, visit_count, origin_module,
+                            contracts[method].declaration, contracts[method].native_function)))
                         return operand_problem(report, at, unproved_call_target());
-                    (pack_method <- family_method):void
-                };
-                if (contracts[method].failure_identity != no_node()) {
-                    if (!valid_imported_failure(contracts, interface_count, catalog, contracts[method].failure_module,
-                        contracts[method].failure_identity, contracts[method].failure_checked))
-                        return operand_problem(report, at, unsupported_imported_call());
-                    (declares_failure <- true):void
-                };
-                (family_method <- family_method + 1:UInt64 + family_arity):void
-            }
+                    if (contracts[method].membership == VariadicMethod) {
+                        if (pack_method != no_node() || family_arity == 0:UInt64 ||
+                            contracts[(family_method + family_arity):InterfaceRow].value_kind != source_value_pack())
+                            return operand_problem(report, at, unproved_call_target());
+                        (pack_method <- family_method):void
+                    };
+                    if (contracts[method].failure_identity != no_node()) {
+                        if (!valid_imported_failure(contracts, interface_count, catalog, contracts[method].failure_module,
+                            contracts[method].failure_identity, contracts[method].failure_checked))
+                            return operand_problem(report, at, unsupported_imported_call());
+                        (declares_failure <- true):void
+                    };
+                    (family_method <- family_method + 1:UInt64 + family_arity):void
+                }
+            };
+            if (family_method != family_past ||
+                (pack_method != no_node()) != (contracts[header].membership == VariadicMethod))
+                return operand_problem(report, at, unproved_call_target());
+            family_facts[family_proof].pack_method <- pack_method;
+            family_facts[family_proof].method_count <- method_count;
+            family_facts[family_proof].declares_failure <- declares_failure;
+            family_facts[family_proof].header <- header_index
         };
-        if (family_method != family_past || (obligation && !declares_failure) ||
-            (pack_method != no_node()) != (contracts[header].membership == VariadicMethod))
+        if (obligation && !family_facts[family_proof].declares_failure)
             return operand_problem(report, at, unproved_call_target());
         if (call.arguments == no_node() && !prepared_parameter_default(links, at) &&
             contracts[family_first:InterfaceRow].entry_count == 1:UInt64 &&
@@ -10694,7 +10703,8 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             return operand_problem(report, at, invalid_operand_tree());
         supplied[at] <- make ImportedOrdinaryValueCall {
             family <- header_index; first <- family_first; past <- family_past;
-            pack_method <- pack_method; arguments <- call.arguments
+            pack_method <- family_facts[family_proof].pack_method;
+            method_count <- family_facts[family_proof].method_count; arguments <- call.arguments
         };
         if (required == no_node()) { (required <- at):void };
         return true
@@ -11296,6 +11306,9 @@ export func prepare_imported_calls(nodes:const ExprNodes in N, names:const NameB
     report.actor_use <- false;
     mark_named_value_exports(nodes, names, selected, links, used, revision);
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
+    ref family_facts = make ImportedValueFamilyFacts(views.size, make ImportedValueFamilyFact {
+        header <- no_node(); pack_method <- no_node(); method_count <- 0:UInt64; declares_failure <- false
+    });
     val invocation <- InvalidCallSyntax;
     val activation_name <- no_node();
     for (at in 0:UInt64 .. used) {
@@ -11325,7 +11338,7 @@ export func prepare_imported_calls(nodes:const ExprNodes in N, names:const NameB
             if (invocation == OrdinaryInvocation &&
                 !prepare_imported_call(nodes, names, selected, links, contracts, interface_count,
                     catalog, views, supplied, aggregate, cases, visits, visit_count, products, arrays, type_keys,
-                    used, revision, source_only, required, at, call, report))
+                    used, revision, source_only, required, at, call, report, family_facts))
                 return false;
             if (bound_runtime_actor_done(supplied, at)) { (report.actor_use <- true):void }
         }
@@ -25206,23 +25219,32 @@ func prepare_imported_mirrored_targets(nodes:const ExprNodes in N, links:const N
     facts:OperandFacts in F, rows:const ModuleInterfaces in I, published:UInt64,
     products:const Products in M, arrays:const ArrayMembers in M, keys:const TypeKeys in M,
     ref var targets:CallTargets in F, report:OperandCheckResult in R, call:UInt64,
-    first:UInt64, past:UInt64, arguments:UInt64, used:UInt64, revision:UInt64,
+    first:UInt64, past:UInt64, method_count:UInt64, arguments:UInt64, used:UInt64, revision:UInt64,
     fallback:UInt64 in B, failure:UInt64 in B) -> UInt8
     where {const owner N, const owner L, owner F, const owner I, const owner M, owner R, owner B} {
     val next <- first;
     val count <- 0:UInt64;
     val method <- (no_node()):InterfaceRow;
     val rank <- (InapplicableImport:ImportedValueRank);
+    val specificity <- 0:UInt64;
+    ref admitted = make CallTargets(method_count, make CallTarget {
+        site <- call; method <- no_node(); imported <- (no_node()):InterfaceRow; formals <- no_node(); specificity <- 0:UInt64
+    });
     for (row in first .. past) {
         if (row == next) {
             method <- row:InterfaceRow;
             rank <- imported_value_rank(nodes, links, facts, rows, published, products, arrays, keys, row, arguments, used, revision);
             if (rank == (UnrepresentedImport:ImportedValueRank)) return unsupported_value_family();
             if (rank != (InapplicableImport:ImportedValueRank)) {
-                if (rank != (VaryingImport:ImportedValueRank) && imported_mirror_specificity(rows, method) == 0:UInt64) {
+                specificity <- imported_mirror_specificity(rows, method);
+                if (rank != (VaryingImport:ImportedValueRank) && specificity == 0:UInt64) {
                     if (fallback != no_node()) return unsupported_value_family();
                     (fallback <- row):void
-                } else { (count <- count + 1:UInt64):void };
+                } else {
+                    admitted[count].imported <- method;
+                    admitted[count].specificity <- specificity;
+                    (count <- count + 1:UInt64):void
+                };
                 if (rows[method].failure_identity != no_node()) {
                     if (failure != no_node() &&
                         (rows[failure:InterfaceRow].failure_module != rows[method].failure_module ||
@@ -25237,27 +25259,14 @@ func prepare_imported_mirrored_targets(nodes:const ExprNodes in N, links:const N
     if (fallback == no_node() || count == 0:UInt64) return unsupported_value_family();
     val first_target <- report.call_targets_used;
     if (!reserve_call_targets(targets, first_target, count)) return operand_storage_exhausted();
-    ref target = make CallTarget {
-        site <- call; method <- no_node(); imported <- (no_node()):InterfaceRow; formals <- no_node(); specificity <- 0:UInt64
-    };
     val past_target <- first_target;
     val primary <- fallback:InterfaceRow;
-    next <- first;
-    for (row in first .. past) {
-        if (row == next) {
-            method <- row:InterfaceRow;
-            if (row != fallback &&
-                imported_value_rank(nodes, links, facts, rows, published, products, arrays, keys, row, arguments,
-                    used, revision) != (InapplicableImport:ImportedValueRank)) {
-                target.imported <- method;
-                target.specificity <- imported_mirror_specificity(rows, method);
-                if (target.specificity == 0:UInt64 || !shares_imported_mirror_call(rows, primary, method))
-                    return unsupported_value_family();
-                insert_call_target(targets, first_target, past_target, target);
-                (past_target <- past_target + 1:UInt64):void
-            };
-            (next <- row + 1:UInt64 + rows[method].entry_count):void
-        }
+    for (candidate in 0:UInt64 .. count) {
+        method <- admitted[candidate].imported;
+        if (admitted[candidate].specificity == 0:UInt64 || !shares_imported_mirror_call(rows, primary, method))
+            return unsupported_value_family();
+        insert_call_target(targets, first_target, past_target, admitted[candidate]);
+        (past_target <- past_target + 1:UInt64):void
     };
     if (!covered_imported_mirrors(rows, targets, first_target, past_target, rows[primary].entry_count))
         return ambiguous_value_call();
@@ -25461,7 +25470,7 @@ func check_imported_value_call(nodes:const ExprNodes in N, names:const NameBindi
     cases:const ConstructorCaseFacts in C, views:const SuppliedViews in H,
     rows:const ModuleInterfaces in I, published:UInt64, members:ConcreteMembers in M, ref var call_targets:CallTargets in F,
     report:OperandCheckResult in R, module:UInt64, at:UInt64, first:UInt64, past:UInt64, pack_method:UInt64,
-    arguments:UInt64, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
+    method_count:UInt64, arguments:UInt64, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
     where {const owner N, const owner B, const owner E, owner L, owner F, const owner C, const owner H,
         const owner I, owner M, owner R} {
     const ref products = members.products;
@@ -25487,7 +25496,7 @@ func check_imported_value_call(nodes:const ExprNodes in N, names:const NameBindi
             links[at].expects_here != 0:UInt8) return unsupported_value_family();
         method <- no_node();
         problem <- prepare_imported_mirrored_targets(nodes, links, facts, rows, published, products, arrays, keys,
-            call_targets, report, at, first, past, argument, used, revision, method, failure);
+            call_targets, report, at, first, past, method_count, argument, used, revision, method, failure);
         if (problem != 0:UInt8) return problem
     };
     # The selected signature prepares each written argument once.
@@ -25702,9 +25711,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             IncomingProcedureCall { val shape <-, val actuals <- arguments, } -> {
                 return check_niladic_procedure_call(nodes, names, facts, at, shape, actuals)
             };
-            ImportedOrdinaryValueCall { val first <-, val past <-, val pack_method <-, val written <- arguments, } -> {
+            ImportedOrdinaryValueCall { val first <-, val past <-, val pack_method <-, val method_count <-, val written <- arguments, } -> {
                 return check_imported_value_call(nodes, names, selected, links, facts, cases, views, interfaces,
-                    published, members, call_targets, report, generic.module, at, first, past, pack_method,
+                    published, members, call_targets, report, generic.module, at, first, past, pack_method, method_count,
                     written, used, revision, source_only)
             };
             ImportedTextWriterCall { val family <-, val past <-, } -> {
