@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Index completed startup procedure bindings
+
+<a id="k-booter-startup-procedure-index-20261209"></a>
+**K-BOOTER-STARTUP-PROCEDURE-INDEX-20261209.** The checked command indexes eligible defaults and local procedure installations by canonical module and declaration before checking reached uses. The startup tariff prints 17/27/3/17, and abrupt startup retains the shutdown report and the original failure. Two modules with the same written symbol print 17/29/29/17 when both defaults are available. Removing the east default identifies its canonical symbol at the east report call. Direct, via-call and local-body diagnostics retain their locations and names, and rejection preserves prior outputs. The booter rebuilds and links itself on an 8 MiB stack with seed-identical C providers. The linked successor repeats the startup and shutdown scenarios. [Tracked tariff workload](applications/cod-booter/workloads/startup-tariff/__main__.cod) · [Earlier startup acceptance](#k-booter-default-tariff-report-20261208)
+
 ## 2026-12-09 — Reuse checked deferred coverage
 
 <a id="k-booter-deferred-coverage-groups-20261209"></a>
