@@ -939,11 +939,11 @@ proc retain_project_definition(strings:StringTable in G, project_first:UInt64, p
 # The containing schema or selection already supplies the project pair.
 proc retain_action_symbol(strings:StringTable in G, rows:const ModuleInterfaces in I, term:UInt64,
     published:const ModulePublications in G, index:const ModuleIndex in G,
-    project_first:UInt64, project_past:UInt64, span:StringSpan in P) -> bool
-    where {owner G, const owner I, owner P} {
+    project_first:UInt64, project_past:UInt64) -> StringId
+    where {owner G, const owner I} {
     if (is_action_print(rows, term)) {
         ref intrinsic = make SourceBytes(1:UInt64, 2:UInt8);
-        return retain_spelling(strings, intrinsic, 0:UInt64, intrinsic.size, span)
+        return intern_string(strings, intrinsic, 0:UInt64, intrinsic.size)
     };
     val row <- no_node();
     val module <- 0:UInt64;
@@ -957,28 +957,28 @@ proc retain_action_symbol(strings:StringTable in G, rows:const ModuleInterfaces 
             identity <- symbol_id;
             (procedure_effect <- procedure_symbol):void
         };
-        _ -> { return false }
+        _ -> { return no_string() }
     };
     val leaf <- project_export_leaf(published, strings, index, project_first, project_past, row);
-    if (leaf == no_node()) return false;
+    if (leaf == no_node()) return no_string();
     const ref exports = published.exports;
     if (exports[leaf:ExportRow].kind != symbol_export() || exports[leaf:ExportRow].origin_module != module ||
-        exports[leaf:ExportRow].identity != identity) return false;
+        exports[leaf:ExportRow].identity != identity) return no_string();
     const ref bytes = strings.bytes;
     ref path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
-    if (!checked_module_key(index.visits, index.visits.length, strings.used, module, path)) return false;
+    if (!checked_module_key(index.visits, index.visits.length, strings.used, module, path)) return no_string();
     val relative <- project_definition_first(bytes, project_first, project_past, path.first, path.past);
-    if (relative == no_node()) return false;
+    if (relative == no_node()) return no_string();
     val first <- exports[leaf:ExportRow].name_first;
     val past <- exports[leaf:ExportRow].name_past;
     val size <- add_span(17:UInt64, relative, path.past, strings.used);
     size <- add_span(size, first, past, strings.used);
-    if (first >= past || size == no_node()) return false;
+    if (first >= past || size == no_node()) return no_string();
     ref atom = make SourceBytes(size, 0:UInt8);
     atom[0:UInt64] <- if (procedure_effect) { 1:UInt8 } else { 0:UInt8 };
     val written <- copy_identity_part(bytes, relative, path.past, atom, 1:UInt64);
     written <- copy_identity_part(bytes, first, past, atom, written);
-    return retain_spelling(strings, atom, 0:UInt64, written, span)
+    return intern_string(strings, atom, 0:UInt64, written)
 }
 
 func effect_bytes_before(bytes:const SourceBytes in S, first:UInt64, past:UInt64, other_first:UInt64,
@@ -1003,17 +1003,19 @@ func effect_insertion_slot(bytes:const SourceBytes in S, atoms:const NativeLiter
 
 proc retain_action_effects(strings:StringTable in G, rows:const ModuleInterfaces in I,
     first:UInt64, past:UInt64, published:const ModulePublications in G, index:const ModuleIndex in G,
-    project_first:UInt64, project_past:UInt64, span:StringSpan in P) -> bool
-    where {owner G, const owner I, owner P} {
-    if (first > past || past > rows.size) return false;
+    project_first:UInt64, project_past:UInt64) -> StringId
+    where {owner G, const owner I} {
+    if (first > past || past > rows.size) return no_string();
     ref atoms = make NativeLiteralRanges(past - first, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64 });
     ref name = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     val count <- 0:UInt64;
     val at <- 0:UInt64;
     val slot <- 0:UInt64;
     val size <- 9:UInt64;
+    val atom_id <- no_string();
     for (term in first .. past) {
-        if (!retain_action_symbol(strings, rows, term, published, index, project_first, project_past, name)) return false;
+        atom_id <- retain_action_symbol(strings, rows, term, published, index, project_first, project_past);
+        if (!string_span(strings, atom_id, name)) return no_string();
         at <- effect_insertion_slot(strings.bytes, atoms, count, name.first, name.past);
         if (at == count || atoms[at].first != name.first || atoms[at].past != name.past) {
             for (distance in 0:UInt64 .. count - at) {
@@ -1028,7 +1030,7 @@ proc retain_action_effects(strings:StringTable in G, rows:const ModuleInterfaces
             (size <- add_span(size, name.first, name.past, strings.used)):void
         }
     };
-    if (size == no_node()) return false;
+    if (size == no_node()) return no_string();
     ref encoded = make SourceBytes(size, 0:UInt8);
     encoded[0:UInt64] <- 1:UInt8;
     val written <- copy_identity_word(encoded, 1:UInt64, count);
@@ -1036,15 +1038,27 @@ proc retain_action_effects(strings:StringTable in G, rows:const ModuleInterfaces
     for (atom in 0:UInt64 .. count) {
         (written <- copy_identity_part(bytes, atoms[atom].first, atoms[atom].past, encoded, written)):void
     };
-    return retain_spelling(strings, encoded, 0:UInt64, written, span)
+    return intern_string(strings, encoded, 0:UInt64, written)
+}
+
+proc retain_selection_key(strings:StringTable in G, key:const SourceBytes in S, past:UInt64,
+    selections:NativeLiteralRanges in K, entry:UInt64) -> bool where {owner G, const owner S, owner K} {
+    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    val key_id <- intern_string(strings, key, 0:UInt64, past);
+    if (!string_span(strings, key_id, span)) return false;
+    selections[entry].first <- span.first;
+    selections[entry].past <- span.past;
+    return true
 }
 
 proc retain_local_action_selection(strings:StringTable in G, source:const SourceBytes in S,
     rows:const ModuleInterfaces in I, used:UInt64, method:UInt64, module:UInt64,
     published:const ModulePublications in G, index:const ModuleIndex in G,
     project_first:UInt64, project_past:UInt64, project_identity_first:UInt64, project_identity_past:UInt64,
-    span:StringSpan in P) -> bool
-    where {owner G, const owner S, const owner I, owner P} {
+    selections:NativeLiteralRanges in K, entry:UInt64) -> bool
+    where {owner G, const owner S, const owner I, owner K} {
+    selections[entry].first <- 0:UInt64;
+    selections[entry].past <- 0:UInt64;
     ref selected = make RecordActionSelection {
         receiver <- no_node(); result <- no_node(); result_module <- 0:UInt64; result_export <- no_node();
         effect_first <- no_node(); effect_past <- no_node()
@@ -1054,8 +1068,11 @@ proc retain_local_action_selection(strings:StringTable in G, source:const Source
         is_action_print(rows, selected.effect_first);
     val has_named_effects <- selected.effect_first < selected.effect_past && !needs_print;
     ref effects = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
-    if (has_named_effects && !retain_action_effects(strings, rows, selected.effect_first, selected.effect_past,
-        published, index, project_first, project_past, effects)) return true;
+    if (has_named_effects) {
+        val effect_id <- retain_action_effects(strings, rows, selected.effect_first, selected.effect_past,
+            published, index, project_first, project_past);
+        if (!string_span(strings, effect_id, effects)) return true
+    };
     val receiver_row <- find_interface(rows, used, module, selected.receiver);
     if (receiver_row == (no_node()):InterfaceRow || !action_receiver_record(rows, receiver_row)) return true;
     val result_declaration <- selected.result;
@@ -1157,7 +1174,7 @@ proc retain_local_action_selection(strings:StringTable in G, source:const Source
             (case rows[member].payload of { FixedValueField -> 2:UInt8; _ -> 0:UInt8 });
         (written <- copy_identity_part(source, types[index].first, types[index].past, key, written + 2:UInt64)):void
     };
-    return retain_spelling(strings, key, 0:UInt64, written, span)
+    return retain_selection_key(strings, key, written, selections, entry)
 }
 
 proc prepare_local_action_selections(strings:StringTable in G, source:const SourceBytes in S,
@@ -1167,19 +1184,14 @@ proc prepare_local_action_selections(strings:StringTable in G, source:const Sour
     selections:NativeLiteralRanges in K) -> bool
     where {owner G, const owner S, const owner I, owner K} {
     if (selections.size == 0:UInt64) return true;
-    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     val entry <- no_node();
     for (method in 0:UInt64 .. used) {
         entry <- rows[method:InterfaceRow].native_function;
         if (rows[method:InterfaceRow].interface_kind == receiver_call_interface() && entry >= function_base &&
             entry - function_base < selections.size) {
-            span.first <- 0:UInt64;
-            span.past <- 0:UInt64;
             if (!retain_local_action_selection(strings, source, rows, used, method, module,
-                published, index, project_first, project_past, project_identity_first, project_identity_past, span))
-                return false;
-            selections[entry - function_base].first <- span.first;
-            (selections[entry - function_base].past <- span.past):void
+                published, index, project_first, project_past, project_identity_first, project_identity_past,
+                selections, entry - function_base)) return false
         }
     };
     return true
@@ -1187,8 +1199,8 @@ proc prepare_local_action_selections(strings:StringTable in G, source:const Sour
 
 proc retain_projection_action(strings:StringTable in G, projections:const PreparedProjectionActions in P, at:UInt64,
     published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
-    project_identity_first:UInt64, project_identity_past:UInt64, span:StringSpan in T) -> bool
-    where {owner G, const owner P, owner T} {
+    project_identity_first:UInt64, project_identity_past:UInt64, selections:NativeLiteralRanges in K) -> bool
+    where {owner G, const owner P, owner K} {
     const ref rows = published.interfaces;
     const ref projection = projections[at];
     const val family <- projection.family:InterfaceRow;
@@ -1238,7 +1250,7 @@ proc retain_projection_action(strings:StringTable in G, projections:const Prepar
     written <- copy_identity_word(key, written, projection.offset64);
     written <- copy_identity_word(key, written, 8:UInt64);
     written <- copy_identity_word(key, written, 8:UInt64);
-    return retain_spelling(strings, key, 0:UInt64, written, span)
+    return retain_selection_key(strings, key, written, selections, at)
 }
 
 proc retain_projection_actions(strings:StringTable in G, projections:const PreparedProjectionActions in P,
@@ -1246,13 +1258,10 @@ proc retain_projection_actions(strings:StringTable in G, projections:const Prepa
     project_identity_first:UInt64, project_identity_past:UInt64, selection_keys:NativeLiteralRanges in K) -> bool
     where {owner G, const owner P, owner K} {
     if (selection_keys.size == 0:UInt64) return true;
-    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     for (at in 0:UInt64 .. projections.size) {
         if (projections[at].entry != no_node()) {
             if (!retain_projection_action(strings, projections, at, published, index, project_first, project_past,
-                project_identity_first, project_identity_past, span)) return false;
-            selection_keys[at].first <- span.first;
-            (selection_keys[at].past <- span.past):void
+                project_identity_first, project_identity_past, selection_keys)) return false
         }
     };
     return true
@@ -1260,10 +1269,10 @@ proc retain_projection_actions(strings:StringTable in G, projections:const Prepa
 
 proc retain_forwarding_action(strings:StringTable in G, forwarders:const PreparedForwardingActions in F, at:UInt64,
     published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
-    identity_first:UInt64, identity_past:UInt64, span:StringSpan in S) -> bool
-    where {owner G, const owner F, owner S} {
-    span.first <- 0:UInt64;
-    span.past <- 0:UInt64;
+    identity_first:UInt64, identity_past:UInt64, selections:NativeLiteralRanges in K) -> bool
+    where {owner G, const owner F, owner K} {
+    selections[at].first <- 0:UInt64;
+    selections[at].past <- 0:UInt64;
     const ref forwarding = forwarders[at];
     val definition <- project_export_leaf(published, strings, index, project_first, project_past, forwarding.selected_export);
     if (definition == no_node()) return true;
@@ -1291,7 +1300,7 @@ proc retain_forwarding_action(strings:StringTable in G, forwarders:const Prepare
     key[written + 3:UInt64] <- 1:UInt8; # Empty forwarding receiver layout at both widths.
     written <- copy_identity_part(bytes, first, path.past, key, written + 4:UInt64);
     written <- copy_identity_part(bytes, name_first, name_past, key, written);
-    return retain_spelling(strings, key, 0:UInt64, written, span)
+    return retain_selection_key(strings, key, written, selections, at)
 }
 
 proc retain_forwarding_actions(strings:StringTable in G, forwarders:const PreparedForwardingActions in F,
@@ -1299,13 +1308,10 @@ proc retain_forwarding_actions(strings:StringTable in G, forwarders:const Prepar
     identity_first:UInt64, identity_past:UInt64, selection_keys:NativeLiteralRanges in K) -> bool
     where {owner G, const owner F, owner K} {
     if (selection_keys.size == 0:UInt64) return true;
-    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     for (at in 0:UInt64 .. forwarders.size) {
         if (forwarders[at].entry != no_node() && !forwarders[at].unavailable) {
             if (!retain_forwarding_action(strings, forwarders, at, published, index, project_first, project_past,
-                identity_first, identity_past, span)) return false;
-            selection_keys[at].first <- span.first;
-            (selection_keys[at].past <- span.past):void
+                identity_first, identity_past, selection_keys)) return false
         }
     };
     return true
@@ -1603,6 +1609,7 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
     val pending_project_name <- false;
     val selection <- no_node();
     val receiver_export <- no_node();
+    val effect_key <- no_string();
     ref action = make ActionRecipeShape {
         receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- no_node();
         past <- no_node(); function_only <- false
@@ -1630,9 +1637,10 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
             (commands[command_first + i].d <- literal_index - literal_first + 2:UInt64):void
         } else { if (schema_literals != 0:UInt64) {
             if (staged[i].opcode == dbmr_shape() && dbmr_action_shape(staged[i].a)) {
-                if (!read_action_recipe(interfaces, staged[i].b, interface_past, action) ||
-                    !retain_action_effects(strings, interfaces, action.effects, action.past,
-                        published, index, project_first, project_past, span)) return false;
+                if (!read_action_recipe(interfaces, staged[i].b, interface_past, action)) return false;
+                effect_key <- retain_action_effects(strings, interfaces, action.effects, action.past,
+                    published, index, project_first, project_past);
+                if (!string_span(strings, effect_key, span)) return false;
                 literals[literal_index].first <- span.first;
                 literals[literal_index].past <- span.past;
                 commands[command_first + i].b <- literal_index - literal_first + 1:UInt64;
@@ -2394,7 +2402,7 @@ proc retain_imported_selection_uses(source:const SourceBytes in S, lines:const S
             invocation_reached(nodes, sites, at, used, revision)) {
             binder <- names[call.callee].declaration;
             caller <- enclosing_callable(nodes, names, names[at].scope);
-            if (binder < used && caller < used && selected[binder:AstRow].selection_row != (no_node()):ExportRow) {{
+            if (binder < used && caller < used && selected[binder:AstRow].selection_row != (no_node()):ExportRow) {
                 if (count == rows.size) {{
                     ref next = make ImportedSelectionUses(growth_capacity(rows.size, count + 1:UInt64),
                         make ImportedSelectionUse {
@@ -2408,7 +2416,7 @@ proc retain_imported_selection_uses(source:const SourceBytes in S, lines:const S
                 write_imported_selection(rows, count, base + caller, entry, module,
                     (selected[binder:AstRow].selection_row):UInt64, position, selected[binder:AstRow].source_relative);
                 (count <- count + 1:UInt64):void
-            }}
+            }
         }
     };
     objects.imported_selections = rows;
