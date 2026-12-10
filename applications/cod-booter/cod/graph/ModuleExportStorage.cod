@@ -117,6 +117,7 @@ export func symbol_need_interface() -> UInt8 { return 55:UInt8 }
 export func generic_abstract_interface() -> UInt8 { return 56:UInt8 }
 export func startup_procedure_interface() -> UInt8 { return 57:UInt8 }
 export func receiver_call_interface() -> UInt8 { return 58:UInt8 }
+export func ordinary_here_interface() -> UInt8 { return 59:UInt8 }
 
 export data CallableUseProof =
     UnselectedCallable {} |

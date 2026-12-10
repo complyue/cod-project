@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Run the stored expression rule through checked callbacks
+
+<a id="k-booter-stored-expression-rule-20261209"></a>
+**K-BOOTER-STORED-EXPRESSION-RULE-20261209.** The checked booter runs the authored rule from a readonly grammar image with fresh parser state and separate AST owners. At 32 and 64 bits it returns 101/105/202/400/300/41. The caller verifies the second tree after releasing the first and checks the exact missing root and EOF span. A separate root with equal fields returns 95. Callback forwarding preserves the supplied activation and observes one callback and one cleanup on outward return. Renamed imports and reordered labels preserve the owner-qualified readonly offers. A wrong actual owner, readonly-only allocation and missing scalar supply diagnose. Rejection preserves the previous object and provider pair. The compiler rebuilds and links on an 8 MiB stack with seed-identical C providers. Its successor repeats the rule, startup and sheet reports, typed audit, maintained shipment and all 134 comparator observations. [Authored rule and command](applications/cod-booter/workloads/stored-expression-rule/README.md) · [Design acceptance and remaining workloads](https://github.com/e-wrks/cod-lang/blob/4977a266d5973aebff55fe274be5ee9df45d30c4/design/ParserCombinatorLibSupport.md#linked-result-for-one-stored-expression-rule)
+
 ## 2026-12-09 — Reopen saved archive actions in independent booter builds
 
 <a id="k-booter-saved-archive-actions-20261209"></a>

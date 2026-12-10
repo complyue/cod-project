@@ -863,7 +863,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         first_extended_declaration(nodes, work, result.frontend.tree, false) != no_node() ||
         uses_native_boundary(nodes, result.frontend.tree.used)) {
         ref declarations = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
-        if (!check_native_declarations(source, nodes, bindings, work, selected, interfaces, interface_used,
+        if (!check_native_declarations(source, nodes, bindings, work, selected, interfaces, interface_used, spellings,
             facts, views,
                                         used, revision, emit_object, provider_layout, declarations)) {
             binding_diagnostic(nodes, result, module_binding_failed(), declarations.diagnostic, declarations.node);

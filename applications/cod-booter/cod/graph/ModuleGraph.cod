@@ -19,7 +19,8 @@ using "./../semantics/GenericInterfaces.cod" { action_field_value_term, stage_fi
 using "./../syntax/ParserStorage.cod" { AssignmentSites, inspect_assignment, AssignmentSyntax { FieldRebind }, checked_ref_argument };
 using "./ModuleExportStorage.cod" InterfacePayload { CheckedSelectorProjection };
 using "./ModuleExportStorage.cod" InterfacePayload { OrdinaryValueFamily };
-using "./ModuleExportStorage.cod" receiver_call_interface;
+using "./ModuleExportStorage.cod" { receiver_call_interface, ordinary_here_interface };
+using "./../semantics/OperandChecking.cod" publish_ordinary_here_parameters;
 using "./../semantics/NameResolution.cod" nominal_receiver_method_binding;
 using "./../syntax/ParserStorage.cod" ParameterDefaultRecipe { CallerSliceLiteral, CallerSliceInvocation };
 using "./../semantics/NameResolution.cod" DefaultArgumentBinding { NoDefaultArgument };
@@ -1414,6 +1415,7 @@ proc append_symbol_needs(names:const NameBindings in N, requirements:const Symbo
         if ((rows[header:InterfaceRow].interface_kind == callable_binding() ||
              rows[header:InterfaceRow].interface_kind == shallow_array_spare_interface() ||
              rows[header:InterfaceRow].interface_kind == ordinary_value_family_interface() ||
+             rows[header:InterfaceRow].interface_kind == ordinary_here_interface() ||
              rows[header:InterfaceRow].interface_kind == generic_callable_interface() ||
              (rows[header:InterfaceRow].interface_kind == receiver_call_interface() &&
                 definition < used && names[definition].kind == nominal_receiver_method_binding())) &&
@@ -2584,9 +2586,13 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         val method_site <- no_node();
         for (index in 0:UInt64 .. type_prefix) {
             method_site <- local_types[index:InterfaceRow].declaration;
-            if (local_types[index:InterfaceRow].interface_kind == receiver_call_interface() &&
-                local_types[index:InterfaceRow].defining_module == progress[0:UInt64].identity &&
-                method_site < used && names[method_site].kind == nominal_receiver_method_binding()) {
+            if (local_types[index:InterfaceRow].defining_module == progress[0:UInt64].identity && method_site < used &&
+                ((local_types[index:InterfaceRow].interface_kind == receiver_call_interface() &&
+                  names[method_site].kind == nominal_receiver_method_binding()) ||
+                 (local_types[index:InterfaceRow].interface_kind == ordinary_here_interface() &&
+                  names[method_site].kind == callable_binding() && !names[method_site].object_body_deferred))) {
+                if (local_types[index:InterfaceRow].interface_kind == ordinary_here_interface() &&
+                    !publish_ordinary_here_parameters(facts, local_types, index, type_prefix)) return Rejected;
                 (local_types[index:InterfaceRow].native_function <- progress[0:UInt64].function_base + method_site):void
             };
         }
@@ -5256,7 +5262,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             effect_prefix <- no_node();
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
-            sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
+            sum_loan_formals <- false; value_product_signature <- false; record_here_formals <- false; published_extent_function <- false;
             arithmetic_method <- 0:UInt8; arithmetic_use <- false; selected_arithmetic <- false; selected_value_pack <- false;
             preceding_arithmetic <- (no_node()):InterfaceRow;
             array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false; mirrored_formals <- false;
