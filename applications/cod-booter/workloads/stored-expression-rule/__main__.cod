@@ -1,7 +1,7 @@
 using "./pcl.cod" {
     AstArena, Expr, ExprRule, Hints, ParseError, ParseSession, ParseState, parse_expression,
 };
-using "./pcl.cod" ExpressionKind { Name, Parenthesized };
+using "./pcl.cod" ExpressionKind { Name, Parenthesized, Missing };
 using "std:exceptions" { IOException, TypeAssertionFailedError, DiskSpaceExhaustedError };
 using symbol "std:io" @print;
 
@@ -38,7 +38,13 @@ proc parse_once(rule:const ExprRule in G, input:const CString in I, arena:AstAre
         },
         (value, state, hints) => {
             callbacks <- callbacks + 1:UInt64;
-            (outcome <- 300:UInt64 + state.offset):void
+            const ref recovered = arena.root:ref const Expr in N;
+            if (value.kind != (Missing:ExpressionKind) || value.first != state.offset ||
+                value.past != state.offset || value is not recovered) {
+                (outcome <- 95:UInt64):void
+            } else {
+                (outcome <- 300:UInt64 + state.offset):void
+            }
         },
         (error, state) => {
             callbacks <- callbacks + 1:UInt64;
