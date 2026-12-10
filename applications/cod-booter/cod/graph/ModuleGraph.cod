@@ -184,7 +184,7 @@ using "./../semantics/NativeDeclarations.cod" { forwarded_array_reader, finish_a
 using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts, finish_niladic_procedure };
 using "./../semantics/NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
-    complete_named_array_operands, prepare_managed_claim_families, prepare_fixed_construction_site, managed_vector_claim, managed_fixed_claim, published_closed_product_field,
+    complete_named_array_operands, prepare_managed_claim_families, prepare_fixed_construction_site, managed_counted_claim, managed_fixed_claim, published_closed_product_field,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
@@ -1832,7 +1832,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
                       names:NameBindings in W, work:NameWork in W, facts:AggregateFacts in F,
                       views:SuppliedViews in H,
                       result:ModuleBindingResult in R, native:bool, provider_layout:bool, allow_structural:bool,
-                      bundled_managed_vector:bool, reuse_module:UInt64, bundled_path:BundledPathModule, recovery:ProductTypeRecovery in P) -> bool
+                      reuse_module:UInt64, bundled_path:BundledPathModule, recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, owner V, owner W, const owner G, const owner C, owner F, owner H, owner R, owner P} {
     ref members = make ExportResolutionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!resolve_enum_selections(source, nodes, result.frontend.tree.used, result.frontend.tree.revision,
@@ -1868,7 +1868,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
         return false
     };
     prepare_managed_claim_families(source, nodes, names, views,
-        result.frontend.tree.root, used, result.frontend.tree.revision, bundled_managed_vector, reuse_module);
+        result.frontend.tree.root, used, result.frontend.tree.revision, reuse_module);
     ref fixed = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
@@ -3918,8 +3918,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     if (!bind_graph_names(source, nodes, spellings, spelling_size, checked_selections, checked_used,
                           published_interfaces, interface_count, selected, names, work,
                           aggregate_facts, views, result, native, progress[0:UInt64].purpose == (ProviderDeclarations:GraphPurpose),
-                          structural || formal != no_node(), workspace.bundled_managed_vector,
-                          workspace.reuse_module, bundled_path, recovery)) {
+                          structural || formal != no_node(), workspace.reuse_module, bundled_path, recovery)) {
         if (recovery.count != 0:UInt64) {
             val reported <- report_product_type_failures(source, lines, diagnostic, nodes, work,
                 recovery, used, keys, key_first, key_past, run);
@@ -3960,8 +3959,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     ref interface_report = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
     val imported_fields_site <- first_imported_product_fields(published_interfaces, interface_count, selected, used);
-    val vector_claim <- managed_vector_claim(views, result.frontend.tree.root);
-    val has_member_requests <- result.has_closed_application || imported_fields_site != no_node() || vector_claim != no_node();
+    val counted_claim <- managed_counted_claim(views, result.frontend.tree.root);
+    val has_member_requests <- result.has_closed_application || imported_fields_site != no_node() || counted_claim != no_node();
     val member_capacity <- 0:UInt64;
     val needs_action_arguments <- false;
     if (has_member_requests) {
@@ -4032,7 +4031,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val fixed_claim <- managed_fixed_claim(views, result.frontend.tree.root);
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces,
         published_interfaces, spellings, interface_count, interface_report,
-        used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application, vector_claim, fixed_claim);
+        used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application, counted_claim, fixed_claim);
     if (generic_prefix == no_node() ||
         (has_member_requests &&
          !prepare_generic_constructions(source, nodes, names, selected, work, aggregate_facts, staged_interfaces,
@@ -4132,7 +4131,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (operands.actor_use) { (result.has_host_callables <- true):void };
     # A local fitted claim consumes the defining record fields while checking its body.
-    val early_types <- native || vector_claim != no_node();
+    val early_types <- native || counted_claim != no_node();
     val native_prefix <- generic_prefix;
     if (early_types) {
         native_prefix <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
@@ -4426,7 +4425,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     # Publish completed loan signatures before declaration-only fallbacks.
     val loan_prefix <- named_prefix;
-    val loan_recipe_past <- if (vector_claim != no_node()) { generic_prefix } else { 0:UInt64 };
+    val loan_recipe_past <- if (counted_claim != no_node()) { generic_prefix } else { 0:UInt64 };
     if (operands.regional_roles || operands.array_placement || result.has_closed_application || source_cases || object_cases ||
         loan_recipe_past != 0:UInt64) {
         (loan_prefix <- append_callable_interfaces(source, lines, nodes, names, work, facts, demand, views, routines, staged, count, cases, used,

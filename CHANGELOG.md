@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Use the ordinary counted claim for vector growth
+
+<a id="k-booter-vector-counted-claim-20261209"></a>
+**K-BOOTER-VECTOR-COUNTED-CLAIM-20261209.** The seed and booter discover the bundled vector’s `claim_counted` family through the same private contract as other counted Reuse providers. At both owner widths, filled and raw growth take an exact returned extent. An unsuccessful growth keeps the original vector selected. The ModuleIndex witness returns 2101 with one two-row backing reservation and keeps the original visit after a failed association. The catalog returns 82 after a move with one prefix copy and the same target in both F entries. A later uncovered manager diagnoses and preserves the previous object. The booter builds and links itself on an 8 MiB stack with seed-identical C providers. [Managed array profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Catalog prefix workload](applications/cod-booter/workloads/catalog-vector-prefix.cod)
+
 ## 2026-12-09 — Run the stored expression rule through checked callbacks
 
 <a id="k-booter-stored-expression-rule-20261209"></a>

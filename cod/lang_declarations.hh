@@ -2783,10 +2783,8 @@ class ModuleBinder {
     if (source.bundled_cod_lang) {
       const auto &types = modules_.at(*source.bundled_cod_lang).types;
       if (const auto reuse = types.find("Reuse"); reuse != types.end() && reuse->second.kind == Type::abstract_type) {
-        if (source.bundled_reuse_vector) {
-          bind_managed_claims(*source.bundled_reuse_vector, "claim_vector_cells", true, reuse->second);
+        if (source.bundled_reuse_vector)
           bind_shallow_array_spares(*source.bundled_reuse_vector, reuse->second);
-        }
         for (const auto module : source.construction_order) {
           bind_managed_claims(module, "claim_fixed", false, reuse->second);
           bind_managed_claims(module, "claim_counted", true, reuse->second);
