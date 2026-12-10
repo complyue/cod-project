@@ -5425,11 +5425,10 @@ func prepare_ordinary_here_offers(nodes:const ExprNodes in N, names:const NameBi
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
     ref report = make NativeDeclarationResult { node <- no_node(); diagnostic <- 0:UInt8; source_interface_rows <- no_node() };
+    ref target = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
     val at <- first;
     val role <- no_node();
     val marker <- no_node();
-    val module <- 0:UInt64;
-    val identity <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (at == no_node()) return true;
         if (!source_call_scalar(independent_formal_kind(nodes, names, at, used, revision))) {
@@ -5442,13 +5441,11 @@ func prepare_ordinary_here_offers(nodes:const ExprNodes in N, names:const NameBi
             if (marker >= used) return false;
             if (names[marker].kind == record_type() || imported_kind(names, selected, marker) == record_export()) {
                 if (!ordinary_records) return false;
-                module <- type_module(names, selected, marker, 0:UInt64);
-                identity <- type_identity(names, selected, marker);
-                if (identity == no_node() || declared_c_layout(aggregate, interfaces, published, module, identity)) return false;
-                (views[at] <- make OrdinaryHereRecordFormal {
-                    target <- make DeclaredType { kind <- record_type(); defining_module <- module; identity <- identity };
-                    owner_role <- role
-                }):void
+                target.defining_module <- type_module(names, selected, marker, 0:UInt64);
+                target.identity <- type_identity(names, selected, marker);
+                if (target.identity == no_node() ||
+                    declared_c_layout(aggregate, interfaces, published, target.defining_module, target.identity)) return false;
+                (views[at] <- make OrdinaryHereRecordFormal { target <- target; owner_role <- role }):void
             } else {
                 if ((owner_role != no_node() && role != owner_role) ||
                     !prepare_array_slot_formal(nodes, names, work, selected, interfaces, published,
