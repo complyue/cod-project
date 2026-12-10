@@ -38,13 +38,13 @@ proc parse_once(rule:const ExprRule in G, input:const CString in I, arena:AstAre
         },
         (value, state, hints) => {
             callbacks <- callbacks + 1:UInt64;
-            const ref recovered = arena.root:ref const Expr in N;
-            if (value.kind != (Missing:ExpressionKind) || value.first != state.offset ||
-                value.past != state.offset || value is not recovered) {
-                (outcome <- 95:UInt64):void
-            } else {
-                (outcome <- 300:UInt64 + state.offset):void
-            }
+            (outcome <- case arena.root of {
+                null -> 95:UInt64;
+                ref recovered:const Expr -> if (value.kind == (Missing:ExpressionKind) &&
+                    value.first == state.offset && value.past == state.offset && value is recovered) {
+                    300:UInt64 + state.offset
+                } else { 95:UInt64 }
+            }):void
         },
         (error, state) => {
             callbacks <- callbacks + 1:UInt64;
@@ -56,27 +56,41 @@ proc parse_once(rule:const ExprRule in G, input:const CString in I, arena:AstAre
 }
 
 func nested_spans(root:const Expr in N) -> bool where {const owner N} {
-    const ref inner = root.child:ref const Expr in N;
-    const ref name = inner.child:ref const Expr in N;
-    return root.kind == (Parenthesized:ExpressionKind) && root.first == 0:UInt64 && root.past == 5:UInt64 &&
-        inner.kind == (Parenthesized:ExpressionKind) && inner.first == 1:UInt64 && inner.past == 4:UInt64 &&
-        name.kind == (Name:ExpressionKind) && name.first == 2:UInt64 && name.past == 3:UInt64
+    if (root.kind != (Parenthesized:ExpressionKind) || root.first != 0:UInt64 || root.past != 5:UInt64)
+        return false;
+    return case root.child of {
+        null -> false;
+        ref inner:const Expr -> {
+            if (inner.kind != (Parenthesized:ExpressionKind) || inner.first != 1:UInt64 || inner.past != 4:UInt64)
+                return false;
+            case inner.child of {
+                null -> false;
+                ref name:const Expr -> name.kind == (Name:ExpressionKind) && name.first == 2:UInt64 && name.past == 3:UInt64
+            }
+        }
+    }
 }
 
 proc use_grammar(rule:const ExprRule in G, width:UInt64) -> UInt64 where {const owner G} {
     ref callbacks = make UInt64 { 0:UInt64 };
     ref cleanups = make UInt64 { 0:UInt64 };
     own region second:AstDestination <- make region(width -> ptr_bits) { arena = make AstArena { root = null } };
-    {{
+    val first_ok <- {{
         own region first:AstDestination <- make region(width -> ptr_bits) { arena = make AstArena { root = null } };
         behave @print(parse_once(rule, "x":CString, first.arena, width, false, false, callbacks, cleanups));
-        const ref original = first.arena.root:ref const Expr in first;
-        if (original.kind != (Name:ExpressionKind) || original.first != 0:UInt64 || original.past != 1:UInt64)
-            return 97:UInt64;
-        behave @print(parse_once(rule, "((x))":CString, second.arena, width, false, false, callbacks, cleanups))
+        behave @print(parse_once(rule, "((x))":CString, second.arena, width, false, false, callbacks, cleanups));
+        return case first.arena.root of {
+            null -> false;
+            ref original:const Expr -> original.kind == (Name:ExpressionKind) &&
+                original.first == 0:UInt64 && original.past == 1:UInt64
+        }
     }};
-    const ref retained = second.arena.root:ref const Expr in second;
-    if (!nested_spans(retained)) return 98:UInt64;
+    if (!first_ok) return 97:UInt64;
+    val retained_ok <- case second.arena.root of {
+        null -> false;
+        ref retained:const Expr -> nested_spans(retained)
+    };
+    if (!retained_ok) return 98:UInt64;
     behave @print(parse_once(rule, "(x":CString, second.arena, width, false, false, callbacks, cleanups));
     behave @print(parse_once(rule, "?":CString, second.arena, width, false, false, callbacks, cleanups));
     behave @print(parse_once(rule, "":CString, second.arena, width, true, false, callbacks, cleanups));
