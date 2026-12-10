@@ -387,11 +387,13 @@ func prove_drain_prefix(prefixes:const DrainPrefixes in J, sites:const Completio
     val needs_first <- false;
     val needs_other <- false;
     val covered <- false;
+    val resumed <- false;
     for (unused in 0:UInt64 .. used * 3:UInt64) {
         at <- stack[depth - 1:UInt64];
         pending <- no_node();
-        if (can_continue(sites, at)) {
-            if (deferred_catch_covers(prefixes, facts, links, prefixes[at].first_clause, module, category, used)) {
+        # Returning from a predecessor retains the local catch miss.
+        if (resumed || can_continue(sites, at)) {
+            if (!resumed && deferred_catch_covers(prefixes, facts, links, prefixes[at].first_clause, module, category, used)) {
                 (covered <- true):void
             } else {
                 first <- prefixes[at].first;
@@ -418,13 +420,42 @@ func prove_drain_prefix(prefixes:const DrainPrefixes in J, sites:const Completio
             answers[at].generation <- generation;
             answers[at].covered <- covered;
             if (depth == 1:UInt64) return covered;
-            (depth <- depth - 1:UInt64):void
+            depth <- depth - 1:UInt64;
+            (resumed <- true):void
         } else {
             stack[depth] <- pending;
-            (depth <- depth + 1:UInt64):void
+            depth <- depth + 1:UInt64;
+            (resumed <- false):void
         }
     };
     return false
+}
+
+data DrainDemand {
+    site:UInt64,
+    next:UInt64,
+    group_last:UInt64,
+    group_size:UInt64,
+}
+array DrainDemands[UInt64]:DrainDemand;
+
+func drain_group_bucket(sites:const CompletionSites in X, demands:const DrainDemands in D,
+    buckets:const DrainSites in B, module:UInt64, category:UInt64) -> UInt64
+    where {const owner X, const owner D, const owner B} {
+    val capacity <- buckets.size;
+    # Keep the combined hash in UInt64 before reducing it to a bucket.
+    val bucket <- ((module % 72057594037927936:UInt64) * 131:UInt64 +
+                   category % 72057594037927936:UInt64) % capacity;
+    val leader <- no_node();
+    val site <- no_node();
+    for (unused in 0:UInt64 .. capacity) {
+        leader <- buckets[bucket];
+        if (leader == no_node()) return bucket;
+        site <- demands[leader].site;
+        if (sites[site].category_module == module && sites[site].category == category) return bucket;
+        (bucket <- if (bucket + 1:UInt64 == capacity) { 0:UInt64 } else { bucket + 1:UInt64 }):void
+    };
+    return no_node()
 }
 
 func complete_checked_drains(sites:CompletionSites in X, prefixes:const DrainPrefixes in J,
@@ -444,55 +475,70 @@ func complete_checked_drains(sites:CompletionSites in X, prefixes:const DrainPre
         report.node <- no_node();
         return false
     };
-    ref needed = make DrainSites(count, no_node());
+    ref demands = make DrainDemands(count, make DrainDemand {
+        site <- no_node(); next <- no_node(); group_last <- no_node(); group_size <- 0:UInt64
+    });
+    ref buckets = make DrainSites(count * 2:UInt64 + 1:UInt64, no_node());
+    val next <- 0:UInt64;
+    val bucket <- no_node();
+    val head <- no_node();
+    for (site in 0:UInt64 .. used) {
+        if (sites[site].cleanup_flags == checked_drain_arrival() && recovery_body_available(recovery, site)) {
+            bucket <- drain_group_bucket(sites, demands, buckets, sites[site].category_module, sites[site].category);
+            if (bucket == no_node()) {
+                report.diagnostic <- completion_storage_exhausted();
+                report.node <- site;
+                return false
+            };
+            head <- buckets[bucket];
+            demands[next].site <- site;
+            if (head == no_node()) {
+                head <- next;
+                (buckets[bucket] <- head):void
+            } else {
+                (demands[demands[head].group_last].next <- next):void
+            };
+            demands[head].group_last <- next;
+            demands[head].group_size <- demands[head].group_size + 1:UInt64;
+            (next <- next + 1:UInt64):void
+        }
+    };
     ref answers = make DrainCoverages(used, make DrainCoverage {
         generation <- no_node(); covered <- false; obligation <- 0:UInt8
     });
     ref stack = make DrainSites(used, no_node());
-    val next <- 0:UInt64;
-    for (site in 0:UInt64 .. used) {
-        if (sites[site].cleanup_flags == checked_drain_arrival() && recovery_body_available(recovery, site)) {
-            needed[next] <- site;
-            (next <- next + 1:UInt64):void
-        }
-    };
     val at <- no_node();
-    val other <- no_node();
-    val action <- no_node();
-    val prefix <- no_node();
     val module <- no_node();
     val category <- no_node();
-    val proved <- false;
-    for (pos in 0:UInt64 .. count) {
-        at <- needed[pos];
-        if (recovery_body_available(recovery, at)) {
-            if (answers[at].obligation == 0:UInt8) {
-                module <- sites[at].category_module;
-                category <- sites[at].category;
-                # Share a generation among all requests for this exact nominal
-                # bound. Only their ancestor prefixes are solved.
-                for (candidate in pos .. count) {
-                    other <- needed[candidate];
-                    if (sites[other].category_module == module && sites[other].category == category &&
-                        recovery_body_available(recovery, other)) {
-                        action <- sites[other].destination;
-                        proved <- false;
-                        if (action >= used) {
-                            report.diagnostic <- invalid_completion_tree();
-                            report.node <- other;
-                            return false
-                        };
-                        prefix <- prefixes[action].before;
-                        proved <- !can_continue(sites, action) || !can_continue(sites, prefix) ||
-                            prove_drain_prefix(prefixes, sites, facts, links, answers, stack, prefix, module, category, pos, used);
-                        (answers[other].obligation <- if (proved) { 1:UInt8 } else { 2:UInt8 }):void
-                    }
-                }
-            };
+    val member <- no_node();
+    val action <- no_node();
+    val prefix <- no_node();
+    val covered <- false;
+    # Group heads occur in first-seen order. Their links retain member order.
+    for (leader in 0:UInt64 .. count) {
+        if (demands[leader].group_size != 0:UInt64) {
+            at <- demands[leader].site;
+            module <- sites[at].category_module;
+            category <- sites[at].category;
+            member <- leader;
+            for (unused in 0:UInt64 .. demands[leader].group_size) {
+                at <- demands[member].site;
+                action <- sites[at].destination;
+                if (action >= used) {
+                    report.diagnostic <- invalid_completion_tree();
+                    report.node <- at;
+                    return false
+                };
+                prefix <- prefixes[action].before;
+                covered <- !can_continue(sites, action) || !can_continue(sites, prefix) ||
+                    prove_drain_prefix(prefixes, sites, facts, links, answers, stack, prefix, module, category, leader, used);
+                answers[at].obligation <- if (covered) { 1:UInt8 } else { 2:UInt8 };
+                member <- demands[member].next
+            }
         }
     };
     for (pos in 0:UInt64 .. count) {
-        at <- needed[pos];
+        at <- demands[pos].site;
         if (answers[at].obligation == 2:UInt8) { (sites[at].cleanup_flags <- rejected_checked_drain()):void }
     };
     return true
