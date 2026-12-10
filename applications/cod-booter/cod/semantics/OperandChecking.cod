@@ -10651,8 +10651,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         };
         if (!family_matched) return operand_problem(report, at, unproved_call_target());
         # This completed selection proof identifies the view for the current route.
-        ref checked = family_facts[family_proof];
-        if (checked.header != header_index) {
+        if (family_facts[family_proof].header != header_index) {
             val family_method <- family_first;
             val family_arity <- 0:UInt64;
             val method <- (no_node()):InterfaceRow;
@@ -10687,12 +10686,12 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             if (family_method != family_past ||
                 (pack_method != no_node()) != (contracts[header].membership == VariadicMethod))
                 return operand_problem(report, at, unproved_call_target());
-            checked.pack_method <- pack_method;
-            checked.method_count <- method_count;
-            checked.declares_failure <- declares_failure;
-            checked.header <- header_index
+            family_facts[family_proof].pack_method <- pack_method;
+            family_facts[family_proof].method_count <- method_count;
+            family_facts[family_proof].declares_failure <- declares_failure;
+            family_facts[family_proof].header <- header_index
         };
-        if (obligation && !checked.declares_failure)
+        if (obligation && !family_facts[family_proof].declares_failure)
             return operand_problem(report, at, unproved_call_target());
         if (call.arguments == no_node() && !prepared_parameter_default(links, at) &&
             contracts[family_first:InterfaceRow].entry_count == 1:UInt64 &&
@@ -10704,7 +10703,8 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             return operand_problem(report, at, invalid_operand_tree());
         supplied[at] <- make ImportedOrdinaryValueCall {
             family <- header_index; first <- family_first; past <- family_past;
-            pack_method <- checked.pack_method; method_count <- checked.method_count; arguments <- call.arguments
+            pack_method <- family_facts[family_proof].pack_method;
+            method_count <- family_facts[family_proof].method_count; arguments <- call.arguments
         };
         if (required == no_node()) { (required <- at):void };
         return true
