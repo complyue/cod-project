@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Clarify delivered booter workloads
+
+<a id="k-booter-delivery-roadmap-20261209"></a>
+**K-BOOTER-DELIVERY-ROADMAP-20261209.** The README records linked named forwarding receivers, report correction and the checked scalar constructor profile. It states the explicit brand required by a numeric array fill and identifies the production grammar builder and frontend needed for the installed parser acceptance. [Compiler profile and roadmap](applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser)
+
 ## 2026-12-09 — Reuse checked sheet dispatch facts
 
 <a id="k-booter-sheet-dispatch-facts-20261209"></a>
