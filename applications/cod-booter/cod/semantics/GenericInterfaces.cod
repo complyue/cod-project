@@ -119,6 +119,13 @@ func append_owner(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, 
         syntax_past(nodes, writer.used, name), make RecipeOwner { readonly <- readonly })
 }
 
+# Keep the particular relative binding with the term. Equal nominal
+# identities can be observed through a staged binding with no such proof.
+func recipe_relative_export(selected:const SelectedExports in E, site:UInt64) -> UInt64 where {const owner E} {
+    return if (selected[site:AstRow].source_relative) { (selected[site:AstRow].selection_row):UInt64 }
+        else { no_node() }
+}
+
 # Write one type term in prefix order. Application edges use defining
 # identities, so publication can copy the range without rebasing terms.
 func append_type_recipe(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
@@ -148,6 +155,9 @@ func append_type_term(nodes:const ExprNodes in N, names:const NameBindings in B,
             defining_module <- type_module(names, selected, marker, writer.module);
             declaration <- type_identity(names, selected, marker);
             mode <- mode;
+            relative_export <- if (kind == ordinary_selection()) {
+                recipe_relative_export(selected, names[marker].declaration)
+            } else { no_node() };
         })
     };
     ref syntax = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
@@ -216,7 +226,11 @@ func append_action_effect(nodes:const ExprNodes in N, names:const NameBindings i
                 (origin == 0:UInt64 && identity == print_export_identity())):void
         };
         return append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64,
-            make RecipeActionSymbol { defining_module <- origin; identity <- identity; procedure_symbol <- procedure_symbol })
+            make RecipeActionSymbol {
+                defining_module <- origin; identity <- identity; procedure_symbol <- procedure_symbol;
+                relative_export <- if (kind == symbolic_selection()) { recipe_relative_export(selected, declaration) }
+                    else { no_node() };
+            })
     };
     ref type = make ExceptionType { defining_module <- 0:UInt64; declaration <- no_node(); checked <- false };
     if (!resolve_exception_type(nodes, names, selected, site, writer.module, writer.used, writer.revision, type))

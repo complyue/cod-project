@@ -16920,6 +16920,7 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
     val result_module <- 0:UInt64;
     val identity <- no_node();
     val result_readonly <- false;
+    val method <- no_node();
     if (nominal) {
         if (links[declaration].nominal_action_input != no_node())
             return unsupported_generic_type();
@@ -16938,6 +16939,7 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
         if (facts[input].kind == action_receiver_loan()) {
             if (declaration >= input || facts[declaration].kind != action_receiver_loan()) return unsupported_generic_type();
             field <- facts[declaration].action_field;
+            method <- links[declaration].generic_action_method;
             if (field >= members.field_count) return wrong_operand_type();
             if (members.fields[field].mode == ReferenceFormal) {
                 if (members.fields[field].target.type_kind != record_type()) return wrong_operand_type();
@@ -16955,7 +16957,8 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
                 infer_niladic_action(interfaces, published, members, member, readonly, false, inferred)
             };
             if (projection_issue != 0:UInt8) return projection_issue;
-            (field <- inferred.field):void
+            field <- inferred.field;
+            (method <- inferred.method):void
         };
         kind <- if (members.fields[field].mode == ReferenceFormal) { record_type() }
             else { declared_scalar(members.fields[field].target.type_kind) };
@@ -16975,6 +16978,7 @@ func check_stored_action_input(nodes:const ExprNodes in N, names:const NameBindi
         (links[initializer].nominal_action_local <- links[declaration].nominal_action_local):void
     };
     facts[initializer].action_field <- field;
+    links[initializer].generic_action_method <- method;
     return 0:UInt8
 }
 
@@ -17513,13 +17517,15 @@ func check_bits_construction(nodes:const ExprNodes in N, facts:OperandFacts in F
                     diagnostic <- check_array_target(nodes, facts, operand, region_owner, target.defining_module,
                         target.identity, target_readonly, nullable);
                     if (diagnostic != 0:UInt8) return diagnostic
+                } else { if (target.kind == closed_product_binding()) {
+                    diagnostic <- check_required_record_target(nodes, facts, operand, region_owner, target, target_readonly);
+                    if (diagnostic != 0:UInt8) return diagnostic
                 } else {
-                    kind <- if (target.kind == closed_product_binding()) { generic_member_loan() } else { source_product_loan() };
-                    if (facts[operand].kind != kind || facts[operand].reception != borrowed_ref() ||
+                    if (facts[operand].kind != source_product_loan() || facts[operand].reception != borrowed_ref() ||
                         facts[operand].target_presence != present_target() || facts[operand].owner != region_owner ||
                         facts[operand].identity_module != target.defining_module || facts[operand].identity != target.identity)
                         return wrong_operand_type()
-                };
+                } };
                 (ready <- ready + 1:UInt64):void
             };
             RegionLocalInitializer { val acquisition <-, val declaration <-, } -> {
@@ -18742,18 +18748,25 @@ func check_action_binding(nodes:const ExprNodes in N, names:const NameBindings i
     if (!inferred && !inspect_receiver_signature(nodes, revision, used, binding.annotation, signature))
         return wrong_operand_type();
     val input <- action.initializer;
+    val family <- named_action_family(nodes, names, selected, interfaces, published, input, used, revision);
+    if (family != (no_node()):InterfaceRow) {
+        val placement <- if (inferred) { (action.placement) } else { (signature.owner_name) };
+        if (placement >= used || (action.placement != no_node() && !inferred &&
+            names[action.placement].declaration != names[placement].declaration)) return unproved_owner();
+        val named_recipe <- if (inferred) { no_node() } else {
+            (find_interface(local_interfaces, local_count, module, at)):UInt64
+        };
+        if (!inferred && named_recipe == no_node()) return unsupported_generic_type();
+        return bind_named_action(nodes, facts, members, interfaces, published, family, names[placement].declaration,
+            at, action.function_form || signature.function_only, !source_only, report.regional_roles,
+            local_interfaces, local_count, named_recipe, module)
+    };
     if (signature.function_only)
         return write_functor_selection(nodes, names, links, selected, facts, members, interfaces, published,
             local_interfaces, local_count, module, at, at, input, used, revision, source_only);
     if (facts[input].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
     if (action.placement != no_node()) {
         val placed_in <- names[action.placement].declaration;
-        if (inferred) {
-            val family <- named_action_family(nodes, names, selected, interfaces, published, input, used, revision);
-            if (family != (no_node()):InterfaceRow)
-                return bind_named_action(nodes, facts, members, interfaces, published, family, placed_in, at,
-                    action.function_form, !source_only, report.regional_roles)
-        };
         if (placed_in != facts[input].owner) return owner_conflict(nodes, placed_in, facts[input].owner);
         if (action.function_form && inferred && facts[input].kind == generic_member_loan()) {
             if (placed_in >= at || (!owner_parameter(nodes, placed_in) &&
@@ -20727,11 +20740,19 @@ func named_unary_type(kind:UInt8, module:UInt64, identity:UInt64, type:TypeKey i
 
 func bind_named_action(nodes:const ExprNodes in N, facts:OperandFacts in F, members:ConcreteMembers in M,
     rows:const ModuleInterfaces in I, published:UInt64, family:InterfaceRow, owner_site:UInt64, at:UInt64,
-    function_form:bool, object:bool, regional_roles:bool in R) -> UInt8
-    where {const owner N, owner F, owner M, const owner I, const owner R} {
+    function_form:bool, object:bool, regional_roles:bool in R,
+    local:const ModuleInterfaces in L, local_count:UInt64, recipe:UInt64, module:UInt64) -> UInt8
+    where {const owner N, owner F, owner M, const owner I, const owner R, const owner L} {
     ref input = make TypeKeys(1:UInt64, make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     });
+    ref expected = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- no_node(); past <- no_node(); function_only <- false
+    };
+    if (recipe != no_node() &&
+        (!read_stored_action_contract(local, local_count, recipe, expected) || expected.slots != 2:UInt64 ||
+         !value_action_slot(local, recipe + 1:UInt64) || !action_slot_type(local, recipe + 2:UInt64, input[0:UInt64])))
+        return unsupported_generic_type();
     ref selection = make UInt64 { no_node() };
     val selected <- select_named_action_method(rows, published, family, input[0:UInt64], object, selection);
     if (selected != 0:UInt8) return selected;
@@ -20773,6 +20794,11 @@ func bind_named_action(nodes:const ExprNodes in N, facts:OperandFacts in F, memb
         val throwing <- retain_action_effect_atoms(members, CheckedExceptionSet, failure, 0:UInt64, failure.size);
         if (throwing == no_node()) return operand_storage_exhausted();
         (facts[at].action_throwing <- throwing):void
+    };
+    if (recipe != no_node()) {
+        val issue <- check_action_recipe_actual(local, recipe, expected, members.arguments, facts, module, at);
+        if (issue != 0:UInt8) return issue;
+        if (!record_action_contract(local, recipe, expected, members, facts, at)) return unsupported_generic_type()
     };
     return 0:UInt8
 }

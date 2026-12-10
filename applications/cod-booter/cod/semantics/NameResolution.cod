@@ -1,6 +1,6 @@
 using "./../syntax/ParserStorage.cod" {
     ReceiverSignatureSites, inspect_receiver_signature, ActionSlotSites, inspect_action_slot,
-    syntax_is_action_type, syntax_is_functor_type
+    ReceiverLocalSites, inspect_receiver_local, syntax_is_action_type, syntax_is_functor_type
 };
 using "./../syntax/ParserStorage.cod" { BinarySites, inspect_binary,
     BinarySyntax { IdentityBinary }, ComparisonRelation { Equal, Unequal } };
@@ -3179,6 +3179,7 @@ func resolve_record_fields(source:const SourceBytes in S, nodes:const ExprNodes 
     ref local = make LocalBindingSites {
         binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
     };
+    ref receiver = make ReceiverLocalSites { binding <- no_node(); initializer <- no_node(); placement <- no_node(); function_form <- false };
     val previous_inline <- state.inline_field_input;
     val previous_reference <- state.field_reference_initializer;
     val field <- no_node();
@@ -3191,7 +3192,9 @@ func resolve_record_fields(source:const SourceBytes in S, nodes:const ExprNodes 
             return;
         };
         field <- entry.item;
-        if (construction_locals && inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, field, local)) {
+        if (construction_locals &&
+            (inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, field, local) ||
+             inspect_receiver_local(nodes, state.syntax_revision, state.syntax_used, field, receiver))) {
             bindings[item].scope <- state.scope_node;
             resolve_expression(source, nodes, bindings, work, state, field);
         } else {
@@ -7960,7 +7963,7 @@ func resolve_plain_product(source:const SourceBytes in S, nodes:const ExprNodes 
     };
     ref projected = make SelectedExport {
         checked_resource <- no_node(); selection_site <- (no_node()):AstRow; selection_row <- (no_node()):ExportRow;
-        dependency_module <- 0:UInt64; permits_private <- false; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
+        dependency_module <- 0:UInt64; source_relative <- false; permits_private <- false; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
         origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
         enum_head <- no_node(); enum_code <- 0:UInt64;
         sum_head <- no_node(); constructor_selection <- no_node(); constructor_row <- no_node(); constructor_ordinal <- no_node()
@@ -8761,7 +8764,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         nature <- OrdinaryResource;
     };
     ref candidate = make SelectedExport {
-        dependency_module <- 0:UInt64; permits_private <- false; origin_module <- 0:UInt64; identity <- no_node();
+        dependency_module <- 0:UInt64; source_relative <- false; permits_private <- false; origin_module <- 0:UInt64; identity <- no_node();
         checked_resource <- no_node(); selection_site <- (no_node()):AstRow; selection_row <- (no_node()):ExportRow;
         kind <- 0:UInt8; checked <- 0:UInt8; shape <- 0:UInt8; owner_module <- 0:UInt64; owner_identity <- no_node();
         enum_head <- no_node(); enum_code <- 0:UInt64; sum_head <- no_node();

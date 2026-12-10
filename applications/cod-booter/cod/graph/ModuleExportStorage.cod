@@ -44,6 +44,19 @@ export data DefaultExportRef {
 }
 export array DefaultExportRefs[UInt64]:DefaultExportRef;
 
+# The predecessor is the exact selected export, in the earlier committed
+# prefix. These edges describe the written route, not a package decision.
+export data RelativeExport {
+    receiving:UInt64, defining:UInt64,
+}
+export array RelativeExports[UInt64]:RelativeExport;
+
+export data ImportedSelectionUse {
+    caller:UInt64, entry:UInt64, module:UInt64, export_row:UInt64,
+    line:UInt64, column:UInt64, source_relative:bool,
+}
+export array ImportedSelectionUses[UInt64]:ImportedSelectionUse;
+
 export func enum_type() -> UInt8 { return 26:UInt8; }
 export func sum_type() -> UInt8 { return 39:UInt8; }
 export func constructor_type() -> UInt8 { return 40:UInt8; }
@@ -235,7 +248,9 @@ export data InterfacePayload =
     RecipeActionType { entries:UInt64, inputs:UInt64, receiver_role:UInt64, function_only:bool, } |
     RecipeActionSlot { mode:FormalMode, readonly:bool, owner_role:UInt64, } |
     RecipeActionException { defining_module:UInt64, identity:UInt64, checked:bool, } |
-    RecipeActionSymbol { defining_module:UInt64, identity:UInt64, procedure_symbol:bool, } |
+    RecipeActionSymbol {
+        defining_module:UInt64, identity:UInt64, procedure_symbol:bool, relative_export:UInt64,
+    } |
     RecipeActionEffectParameter { binder:UInt64, incoming:bool, } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
     RecipeBodyHereCall { formal:UInt64, arguments:UInt64, } |
@@ -325,7 +340,9 @@ export data InterfacePayload =
     RecipeHereOffer { mode:FormalMode, owner_role:UInt64, readonly:bool, } |
     RecipeResult { mode:RecipeResultMode, owner_role:UInt64, readonly:bool, } |
     RecipeBuiltin { kind:UInt8, mode:UInt8, } |
-    RecipeNominal { defining_module:UInt64, declaration:UInt64, mode:UInt8, } |
+    RecipeNominal {
+        defining_module:UInt64, declaration:UInt64, mode:UInt8, relative_export:UInt64,
+    } |
     RecipeTypeParameter { binder:UInt64, mode:UInt8, } |
     RecipeApplication { defining_module:UInt64, declaration:UInt64, arguments:UInt64, mode:UInt8, } |
     CheckedExceptionFields {} |

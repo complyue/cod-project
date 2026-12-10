@@ -57,12 +57,14 @@ typedef enum cod_llvm_command_kind {
   /* 138 is the compiler's pre-publication concrete type command. */
   COD_LLVM_MANAGER_CURRENT = 139, COD_LLVM_MANAGER_INSTALL, COD_LLVM_MANAGER_RESTORE, COD_LLVM_COPY_BYTES,
   COD_LLVM_EXCEPTION_STORAGE, COD_LLVM_LEXICAL_SPAN_WIDTH, COD_LLVM_ACTION_TAG,
-  COD_LLVM_INVOKE_ACTION
+  COD_LLVM_INVOKE_ACTION, COD_LLVM_DBMR_ACTION_PROFILE, COD_LLVM_DBMR_ACTION_CHOICE,
+  COD_LLVM_DBMR_ACTION_CONTRACT
 } cod_llvm_command_kind;
 
 /* DBMR_SCHEMA defines both immutable width descriptors under module-wide ID a.
    It precedes function bodies in its defining unit. Its b is the shape count
-   and c the number of following metadata records. Each shape
+   and c the number of following metadata records. A value of 1 in d chooses
+   the package-qualified schema encoding. Each shape
    supplies ASCII kind/name literal/member count/backed, then 32- and 64-bit
    size/alignment. A non-scalar shape supplies its defining module literal
    and the optional enum backing name. Each field supplies its name, offsets
@@ -75,6 +77,19 @@ typedef enum cod_llvm_command_kind {
    DBMR_OPEN writes status and owner in a and a+1, from text b, width c and
    schema ID d. DBMR_PUBLISH writes status a and consumes owner b, with
    text c and schema ID d. */
+
+/* A DBMR_ACTION_PROFILE at the end of the schema recipe gives the
+   length a of the declared shape prefix. Following shapes used only by
+   executable action selections are validated but do not enter the
+   serialized schema identity. A D shape is an inline action. Its name
+   operand identifies the checked call contract, its DBMR_ACTION_CONTRACT.a is
+   the native arity and b is the result shape ordinal. Each DBMR_ACTION_CHOICE names a
+   prepared action entry a and a receiver shape ordinal b. */
+
+/* A DECLARE with d >= 3 gives an action entry a canonical selection
+   literal at the one-based index d - 2. ACTION_TAG produces the stable
+   word for such an entry. Other action entries use d == 2 and keep
+   their executable-local words. */
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
    REGION_TEXT_CREATE.a receives the status and a+1 the new text address.

@@ -1,3 +1,14 @@
+using "./../semantics/GenericTypes.cod" { ActionRecipeShape, read_action_recipe };
+using "./StableActionSelections.cod" {
+    RecordActionSelection, read_record_action_selection, is_action_print, action_receiver_record, action_receiver_field_type,
+    PreparedProjectionAction, PreparedProjectionActions, PreparedForwardingAction, PreparedForwardingActions, PreparedDbmrActions
+};
+using "./../semantics/NameResolution.cod" { brand_type, numeric_brand_type, builtin_u64 };
+using "./ModuleExportStorage.cod" InterfacePayload { FixedValueField, RecipeActionSymbol };
+using "./ModuleExportStorage.cod" InterfaceCallableKind { CheckedFunction };
+using "./../object/NativeCommands.cod" {
+    declare_function, begin_function, invoke_function, function_value_entry, stored_action_tag, dbmr_open, dbmr_publish
+};
 using "./ConstructorDiagnostics.cod" report_constructor_alternatives;
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedGenericConstruction };
 using "./ModuleExportStorage.cod" { write_payload_row, recipe_entry, InterfacePayload { GenericProduct, RecipeApplication } };
@@ -33,7 +44,7 @@ using "./../semantics/NameResolution.cod" { named_value_export, BundledPathModul
 using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families, bind_recipe_family_uses };
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./../semantics/OperandChecking.cod" StaticFunctionValue { NoStaticFunctionValue };
-using "./ModuleExportStorage.cod" ExportRow;
+using "./ModuleExportStorage.cod" { ExportRow, RelativeExport, RelativeExports, ImportedSelectionUse, ImportedSelectionUses };
 using "./../Deque" { QueueStore, deque, push_back, pop_back };
 using "std:text-storage" { utf8_size, utf8_byte };
 using "./../NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
@@ -182,7 +193,7 @@ using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanP
     ScalarSymbolRead, ScalarSymbolInstallation };
 using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelection }, IntegerContext { NoIntegerContext }, unsupported_generic_type };
 using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
-using "./../semantics/NameResolution.cod" { action_signature_type, action_local_binding };
+using "./../semantics/NameResolution.cod" { action_signature_type, action_local_binding, ordinary_selection };
 using "./../semantics/GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, GenericFormalPlacement, ConstructGenericManagedArray, ConstructGenericManagedProduct,
@@ -241,7 +252,8 @@ using "./../object/NativeCommands.cod" {
     DbmrSchemaIds, dbmr_schema,
     NativeLiteralRange, NativeLiteralRanges, text_literal, array_literal_text, exception_name, has_native_adapter_name, include_host_launch_path,
 };
-using "./../StringTable.cod" { StringTable, StringSpan, intern_string, string_span, no_string };
+using "./../StringTable.cod" { StringTable, StringId, StringSpan, intern_string, string_span, no_string };
+using "./../SourceAccess.cod" same_bytes;
 using "./ModuleIndex.cod" {
     VisitId, VisitSlot, visit_at, VisitFailure, ModuleIndex, KeyLookup, no_visit, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
     mark_checked,
@@ -269,6 +281,8 @@ export data ModulePublications {
     ref exports:ModuleExports,
     ref defaults:DefaultExportRefs,
     ref interfaces:ModuleInterfaces,
+    ref relative_exports:RelativeExports,
+    relative_export_used:UInt64,
     export_used:UInt64,
     default_used:UInt64,
     interface_used:UInt64,
@@ -284,6 +298,8 @@ export data ObjectPublications {
     ref method_arguments:TypeKeys,
     ref initializers:NativeInitializers,
     ref dbmr_schemas:DbmrSchemaIds,
+    ref imported_selections:ImportedSelectionUses,
+    imported_selection_used:UInt64,
     dbmr_schema_used:UInt64,
     command_used:UInt64,
     unit_used:UInt64,
@@ -425,6 +441,54 @@ proc reserve_exports(published:ModulePublications in G, required:UInt64) -> void
     }) in G;
     for (i in 0:UInt64 .. published.export_used) { next[i:ExportRow] <- rows[i:ExportRow]; };
     published.exports = next
+}
+
+func write_relative_export(edges:RelativeExports in G, at:UInt64, receiving:UInt64, defining:UInt64)
+    -> void where {const owner G} {
+    edges[at].receiving <- receiving;
+    edges[at].defining <- defining;
+    return
+}
+
+func copy_relative_exports(destination:RelativeExports in G, source:const RelativeExports in G, count:UInt64)
+    -> void where {const owner G} {
+    for (at in 0:UInt64 .. count) { (destination[at] <- source[at]):void };
+    return
+}
+
+proc retain_relative_exports(published:ModulePublications in G,
+    staged:const ModuleExports in F, uses:const StagedExportUses in F,
+    selections:const CheckedSelections in F, count:UInt64, module:UInt64) -> UInt64
+    where {owner G, const owner F} {
+    val first <- published.export_used;
+    val used <- published.relative_export_used;
+    ref edges = published.relative_exports;
+    val use <- no_node();
+    val predecessor <- no_node();
+    for (row in 0:UInt64 .. count) {
+        if (staged[row:ExportRow].origin_module != module) {
+            use <- uses[row];
+            if (use < selections.size) {
+                predecessor <- case selections[use] of {
+                    SelectedResource { val relative <- source_relative, val selection <- selection_row, }
+                        | relative && (selection:UInt64) < first -> selection:UInt64;
+                    _ -> no_node()
+                };
+                if (predecessor != no_node()) {
+                    if (used == edges.size) {{
+                        ref next = make RelativeExports(growth_capacity(edges.size, used + 1:UInt64),
+                            make RelativeExport { receiving <- no_node(); defining <- no_node() }) in G;
+                        copy_relative_exports(next, edges, used);
+                        (edges = next):void
+                    }};
+                    write_relative_export(edges, used, first + row, predecessor);
+                    (used <- used + 1:UInt64):void
+                }
+            }
+        }
+    };
+    published.relative_exports = edges;
+    return used
 }
 
 proc reserve_defaults(published:ModulePublications in G, required:UInt64) -> void where {owner G} {
@@ -732,10 +796,14 @@ func render_exception_name(source:const SourceBytes in S, graph:const SourceByte
     return copy_span(source, plans[name_index].name_first, plans[name_index].name_past, spelling, destination)
 }
 
-func dbmr_literal_count(opcode:UInt8, shape:UInt64) -> UInt64 {
+func dbmr_action_shape(shape:UInt64) -> bool {
+    return shape == 68:UInt64 || shape == 85:UInt64
+}
+
+func dbmr_literal_count(opcode:UInt8, shape:UInt64, source:UInt64) -> UInt64 {
     if (opcode == dbmr_member()) return 2:UInt64;
     if (opcode == dbmr_definition() || opcode == dbmr_field() ||
-        (opcode == dbmr_shape() && shape != 83:UInt64)) return 1:UInt64;
+        (opcode == dbmr_shape() && shape != 83:UInt64 && (!dbmr_action_shape(shape) || source != 0:UInt64))) return 1:UInt64;
     return 0:UInt64
 }
 
@@ -743,12 +811,22 @@ func has_text_spelling(opcode:UInt8) -> bool {
     return opcode == text_literal() || opcode == array_literal_text()
 }
 
+func stable_action_literal(selection_keys:const NativeLiteralRanges in K,
+    command:const NativeCommand in C, function_base:UInt64) -> UInt64 where {const owner K, const owner C} {
+    if (command.opcode != declare_function() || command.d != 2:UInt64 || command.a < function_base) return no_node();
+    val local <- command.a - function_base;
+    return if (local < selection_keys.size && selection_keys[local].first < selection_keys[local].past) {
+        local
+    } else { no_node() }
+}
+
 func measure_unit_material(commands:const NativeCommands in F, command_count:UInt64, staged_count:UInt64,
     keys:const SourceBytes in G, visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     interfaces:const ModuleInterfaces in G, prefix:UInt64, spelling_used:UInt64,
     staged:const ModuleInterfaces in F, local_count:UInt64, key_first:UInt64, key_past:UInt64,
-    plans:ExceptionNamePlans in M, size:PublicationSize in M) -> bool
-    where {const owner F, const owner G, owner M} {
+    plans:ExceptionNamePlans in M, size:PublicationSize in M,
+    selection_keys:const NativeLiteralRanges in K, function_base:UInt64) -> bool
+    where {const owner F, const owner G, owner M, const owner K} {
     if (command_count > staged_count || staged_count > commands.size) return false;
     val limit <- size.source_bytes;
     val literals <- 0:UInt64;
@@ -757,7 +835,10 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
     val launch_paths <- size.host_launch_paths;
     for (i in 0:UInt64 .. command_count) {
         launch_paths <- include_host_launch_path(launch_paths, commands[i].opcode, commands[i].b);
-        literals <- literals + dbmr_literal_count(commands[i].opcode, commands[i].a);
+        literals <- literals + dbmr_literal_count(commands[i].opcode, commands[i].a, commands[i].d);
+        if (selection_keys.size != 0:UInt64 && stable_action_literal(selection_keys, commands[i], function_base) != no_node()) {
+            (literals <- literals + 1:UInt64):void
+        };
         if (has_text_spelling(commands[i].opcode)) {
             if (commands[i].b >= commands[i].c || commands[i].c > limit ||
                 commands[i].c - commands[i].b < 2:UInt64) return false;
@@ -805,6 +886,445 @@ proc retain_spelling(strings:StringTable in G, source:const SourceBytes in S,
     first:UInt64, past:UInt64, span:StringSpan in R) -> bool where {owner G, const owner S, owner R} {
     val id <- intern_string(strings, source, first, past);
     return id != no_string() && string_span(strings, id, span)
+}
+
+func copy_identity_word(destination:SourceBytes in D, start:UInt64, value:UInt64) -> UInt64 where {owner D} {
+    val rest <- value;
+    for (byte in 0:UInt64 .. 8:UInt64) {
+        destination[start + byte] <- (rest % 256:UInt64):UInt8;
+        (rest <- rest / 256:UInt64):void
+    };
+    return start + 8:UInt64
+}
+
+# Encode each component separately so neither input can absorb a separator
+# or another component's bytes.
+func copy_identity_part(source:const SourceBytes in S, first:UInt64, past:UInt64,
+    destination:SourceBytes in D, start:UInt64) -> UInt64 where {const owner S, owner D} {
+    return copy_span(source, first, past, destination, copy_identity_word(destination, start, past - first))
+}
+
+func project_definition_first(bytes:const SourceBytes in G, project_first:UInt64, project_past:UInt64,
+    key_first:UInt64, key_past:UInt64) -> UInt64 where {const owner G} {
+    val prefix <- project_past - project_first;
+    if (prefix == 0:UInt64 || prefix >= key_past - key_first ||
+        !same_bytes(bytes, key_first, key_first + prefix, bytes, project_first, project_past))
+        return no_node();
+    val relative <- key_first + prefix;
+    if (prefix != 1:UInt64) {
+        if (bytes[relative] != 47:UInt8) return no_node();
+        (relative <- relative + 1:UInt64):void
+    };
+    return if (relative < key_past) { relative } else { no_node() }
+}
+
+proc retain_project_definition(strings:StringTable in G, project_first:UInt64, project_past:UInt64,
+    repository_first:UInt64, repository_past:UInt64, branch_first:UInt64, branch_past:UInt64,
+    key_first:UInt64, key_past:UInt64) -> StringId where {owner G} {
+    const ref bytes = strings.bytes;
+    val relative <- project_definition_first(bytes, project_first, project_past, key_first, key_past);
+    if (relative == no_node()) return no_string();
+    val length <- add_span(24:UInt64, repository_first, repository_past, no_node());
+    length <- add_span(length, branch_first, branch_past, no_node());
+    length <- add_span(length, relative, key_past, no_node());
+    if (length == no_node()) return no_string();
+    ref identity = make SourceBytes(length, 0:UInt8);
+    val written <- copy_identity_part(bytes, repository_first, repository_past, identity, 0:UInt64);
+    written <- copy_identity_part(bytes, branch_first, branch_past, identity, written);
+    written <- copy_identity_part(bytes, relative, key_past, identity, written);
+    return intern_string(strings, identity, 0:UInt64, written)
+}
+
+# Canonical effect atoms contain only the declared symbol and its kind.
+# The containing schema or selection already supplies the project pair.
+proc retain_action_symbol(strings:StringTable in G, rows:const ModuleInterfaces in I, term:UInt64,
+    published:const ModulePublications in G, index:const ModuleIndex in G,
+    project_first:UInt64, project_past:UInt64) -> StringId
+    where {owner G, const owner I} {
+    if (is_action_print(rows, term)) {
+        ref intrinsic = make SourceBytes(1:UInt64, 2:UInt8);
+        return intern_string(strings, intrinsic, 0:UInt64, intrinsic.size)
+    };
+    val row <- no_node();
+    val module <- 0:UInt64;
+    val identity <- no_node();
+    val procedure_effect <- false;
+    case rows[term:InterfaceRow].payload of {
+        RecipeActionSymbol { val defining_module <-, val symbol_id <- identity,
+            val procedure_symbol <-, val relative_export <-, } -> {
+            row <- relative_export;
+            module <- defining_module;
+            identity <- symbol_id;
+            (procedure_effect <- procedure_symbol):void
+        };
+        _ -> { return no_string() }
+    };
+    val leaf <- project_export_leaf(published, strings, index, project_first, project_past, row);
+    if (leaf == no_node()) return no_string();
+    const ref exports = published.exports;
+    if (exports[leaf:ExportRow].kind != symbol_export() || exports[leaf:ExportRow].origin_module != module ||
+        exports[leaf:ExportRow].identity != identity) return no_string();
+    const ref bytes = strings.bytes;
+    ref path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    if (!checked_module_key(index.visits, index.visits.length, strings.used, module, path)) return no_string();
+    val relative <- project_definition_first(bytes, project_first, project_past, path.first, path.past);
+    if (relative == no_node()) return no_string();
+    val first <- exports[leaf:ExportRow].name_first;
+    val past <- exports[leaf:ExportRow].name_past;
+    val size <- add_span(17:UInt64, relative, path.past, strings.used);
+    size <- add_span(size, first, past, strings.used);
+    if (first >= past || size == no_node()) return no_string();
+    ref atom = make SourceBytes(size, 0:UInt8);
+    atom[0:UInt64] <- if (procedure_effect) { 1:UInt8 } else { 0:UInt8 };
+    val written <- copy_identity_part(bytes, relative, path.past, atom, 1:UInt64);
+    written <- copy_identity_part(bytes, first, past, atom, written);
+    return intern_string(strings, atom, 0:UInt64, written)
+}
+
+func effect_bytes_before(bytes:const SourceBytes in S, first:UInt64, past:UInt64, other_first:UInt64,
+    other_past:UInt64) -> bool where {const owner S} {
+    val left <- past - first;
+    val right <- other_past - other_first;
+    val common <- if (left < right) { left } else { right };
+    for (offset in 0:UInt64 .. common) {
+        if (bytes[first + offset] != bytes[other_first + offset])
+            return bytes[first + offset] < bytes[other_first + offset]
+    };
+    return left < right
+}
+
+func effect_insertion_slot(bytes:const SourceBytes in S, atoms:const NativeLiteralRanges in T,
+    count:UInt64, first:UInt64, past:UInt64) -> UInt64 where {const owner S, const owner T} {
+    for (at in 0:UInt64 .. count) {
+        if (!effect_bytes_before(bytes, atoms[at].first, atoms[at].past, first, past)) return at
+    };
+    return count
+}
+
+proc retain_action_effects(strings:StringTable in G, rows:const ModuleInterfaces in I,
+    first:UInt64, past:UInt64, published:const ModulePublications in G, index:const ModuleIndex in G,
+    project_first:UInt64, project_past:UInt64) -> StringId
+    where {owner G, const owner I} {
+    if (first > past || past > rows.size) return no_string();
+    ref atoms = make NativeLiteralRanges(past - first, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64 });
+    ref name = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    val count <- 0:UInt64;
+    val at <- 0:UInt64;
+    val slot <- 0:UInt64;
+    val size <- 9:UInt64;
+    val atom_id <- no_string();
+    for (term in first .. past) {
+        atom_id <- retain_action_symbol(strings, rows, term, published, index, project_first, project_past);
+        if (!string_span(strings, atom_id, name)) return no_string();
+        at <- effect_insertion_slot(strings.bytes, atoms, count, name.first, name.past);
+        if (at == count || atoms[at].first != name.first || atoms[at].past != name.past) {
+            for (distance in 0:UInt64 .. count - at) {
+                slot <- count - distance;
+                atoms[slot].first <- atoms[slot - 1:UInt64].first;
+                (atoms[slot].past <- atoms[slot - 1:UInt64].past):void
+            };
+            atoms[at].first <- name.first;
+            atoms[at].past <- name.past;
+            count <- count + 1:UInt64;
+            size <- add_span(size, 0:UInt64, 8:UInt64, no_node());
+            (size <- add_span(size, name.first, name.past, strings.used)):void
+        }
+    };
+    if (size == no_node()) return no_string();
+    ref encoded = make SourceBytes(size, 0:UInt8);
+    encoded[0:UInt64] <- 1:UInt8;
+    val written <- copy_identity_word(encoded, 1:UInt64, count);
+    const ref bytes = strings.bytes;
+    for (atom in 0:UInt64 .. count) {
+        (written <- copy_identity_part(bytes, atoms[atom].first, atoms[atom].past, encoded, written)):void
+    };
+    return intern_string(strings, encoded, 0:UInt64, written)
+}
+
+proc retain_selection_key(strings:StringTable in G, key:const SourceBytes in S, past:UInt64,
+    selections:NativeLiteralRanges in K, entry:UInt64) -> bool where {owner G, const owner S, owner K} {
+    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    val key_id <- intern_string(strings, key, 0:UInt64, past);
+    if (!string_span(strings, key_id, span)) return false;
+    selections[entry].first <- span.first;
+    selections[entry].past <- span.past;
+    return true
+}
+
+proc retain_local_action_selection(strings:StringTable in G, source:const SourceBytes in S,
+    rows:const ModuleInterfaces in I, used:UInt64, method:UInt64, module:UInt64,
+    published:const ModulePublications in G, index:const ModuleIndex in G,
+    project_first:UInt64, project_past:UInt64, project_identity_first:UInt64, project_identity_past:UInt64,
+    selections:NativeLiteralRanges in K, entry:UInt64) -> bool
+    where {owner G, const owner S, const owner I, owner K} {
+    selections[entry].first <- 0:UInt64;
+    selections[entry].past <- 0:UInt64;
+    ref selected = make RecordActionSelection {
+        receiver <- no_node(); result <- no_node(); result_module <- 0:UInt64; result_export <- no_node();
+        effect_first <- no_node(); effect_past <- no_node()
+    };
+    if (!read_record_action_selection(rows, used, method, module, selected)) return true;
+    val needs_print <- selected.effect_first + 1:UInt64 == selected.effect_past &&
+        is_action_print(rows, selected.effect_first);
+    val has_named_effects <- selected.effect_first < selected.effect_past && !needs_print;
+    ref effects = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    if (has_named_effects) {
+        val effect_id <- retain_action_effects(strings, rows, selected.effect_first, selected.effect_past,
+            published, index, project_first, project_past);
+        if (!string_span(strings, effect_id, effects)) return true
+    };
+    val receiver_row <- find_interface(rows, used, module, selected.receiver);
+    if (receiver_row == (no_node()):InterfaceRow || !action_receiver_record(rows, receiver_row)) return true;
+    val result_declaration <- selected.result;
+    val foreign <- selected.result_module != 0:UInt64 && selected.result_module != module;
+    val result_first <- 0:UInt64;
+    val result_past <- 0:UInt64;
+    val result_module_first <- 0:UInt64;
+    val result_module_past <- 0:UInt64;
+    val result_mode <- 0:UInt8;
+    if (result_declaration == no_node()) {
+        (result_mode <- 1:UInt8):void
+    } else { if (foreign) {
+        if (project_export_definition(published, strings, index, project_first, project_past, selected.result_export) !=
+            selected.result_module) return true;
+        const ref declarations = published.interfaces;
+        val result_row <- find_interface(declarations, published.interface_used, selected.result_module, result_declaration);
+        if (result_row == (no_node()):InterfaceRow || !brand_type(declarations[result_row].interface_kind)) return true;
+        ref result_source = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+        if (!checked_module_key(index.visits, index.visits.length, strings.used, selected.result_module, result_source))
+            return false;
+        result_module_first <- project_definition_first(strings.bytes, project_first, project_past, result_source.first, result_source.past);
+        if (result_module_first == no_node()) return false;
+        result_module_past <- result_source.past;
+        result_first <- declarations[result_row].name_first;
+        result_past <- declarations[result_row].name_past;
+        (result_mode <- 4:UInt8):void
+    } else {
+        val local_result <- find_interface(rows, used, module, result_declaration);
+        if (local_result == (no_node()):InterfaceRow || !brand_type(rows[local_result].interface_kind)) return true;
+        result_first <- rows[local_result].name_first;
+        (result_past <- rows[local_result].name_past):void
+    } };
+    val receiver_first <- rows[receiver_row].name_first;
+    val receiver_past <- rows[receiver_row].name_past;
+    val result_limit <- if (foreign) { (strings.used) } else { (source.size) };
+    if (receiver_first >= receiver_past || receiver_past > source.size ||
+        (result_mode != 1:UInt8 && (result_first >= result_past || result_past > result_limit))) return false;
+    val count <- rows[receiver_row].entry_count;
+    val fields <- receiver_row:UInt64 + 1:UInt64;
+    ref types = make NativeLiteralRanges(count, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64 });
+    ref kinds = make SourceBytes(count, 0:UInt8);
+    val bytes <- add_span(59:UInt64, project_identity_first, project_identity_past, strings.used);
+    bytes <- add_span(bytes, receiver_first, receiver_past, source.size);
+    bytes <- add_span(bytes, result_first, result_past, result_limit);
+    if (foreign) {
+        bytes <- add_span(bytes, 0:UInt64, 8:UInt64, no_node());
+        (bytes <- add_span(bytes, result_module_first, result_module_past, strings.used)):void
+    };
+    if (has_named_effects) {
+        bytes <- add_span(bytes, 0:UInt64, 8:UInt64, no_node());
+        (bytes <- add_span(bytes, effects.first, effects.past, strings.used)):void
+    };
+    val member <- 0:InterfaceRow;
+    val type <- no_node();
+    val brand <- 0:InterfaceRow;
+    for (index in 0:UInt64 .. count) {
+        member <- (fields + index):InterfaceRow;
+        type <- action_receiver_field_type(rows, used, member, module);
+        if (type == no_node()) return true;
+        if (type != 0:UInt64) {
+            brand <- (type - 1:UInt64):InterfaceRow;
+            types[index].first <- rows[brand].name_first;
+            types[index].past <- rows[brand].name_past;
+            (kinds[index] <- if (rows[brand].interface_kind == numeric_brand_type()) { 1:UInt8 } else { 2:UInt8 }):void
+        };
+        bytes <- add_span(bytes, 0:UInt64, 34:UInt64, no_node());
+        bytes <- add_span(bytes, rows[member].name_first, rows[member].name_past, source.size);
+        (bytes <- add_span(bytes, types[index].first, types[index].past, source.size)):void
+    };
+    if (bytes == no_node()) return false;
+    ref key = make SourceBytes(bytes, 0:UInt8);
+    val written <- copy_span(strings.bytes, project_identity_first, project_identity_past, key, 0:UInt64);
+    key[written] <- 1:UInt8; # Ordinary readonly authored niladic receiver.
+    key[written + 1:UInt64] <- if (rows[method:InterfaceRow].callable_kind == CheckedFunction) { 1:UInt8 } else { 2:UInt8 };
+    key[written + 2:UInt64] <- result_mode +
+        (if (needs_print) { 2:UInt8 } else { if (has_named_effects) { 8:UInt8 } else { 0:UInt8 } });
+    written <- copy_identity_part(source, receiver_first, receiver_past, key, written + 3:UInt64);
+    if (foreign) {
+        written <- copy_identity_part(strings.bytes, result_module_first, result_module_past, key, written);
+        (written <- copy_identity_part(strings.bytes, result_first, result_past, key, written)):void
+    } else { (written <- copy_identity_part(source, result_first, result_past, key, written)):void };
+    if (has_named_effects) {
+        (written <- copy_identity_part(strings.bytes, effects.first, effects.past, key, written)):void
+    };
+    # Compatibility keys bind the canonical field names to their checked
+    # places. Geometry and scalar types alone cannot distinguish reordered fields.
+    written <- copy_identity_word(key, written, rows[receiver_row].backed.size32);
+    written <- copy_identity_word(key, written, rows[receiver_row].backed.align32);
+    written <- copy_identity_word(key, written, rows[receiver_row].backed.size64);
+    written <- copy_identity_word(key, written, rows[receiver_row].backed.align64);
+    written <- copy_identity_word(key, written, count);
+    for (index in 0:UInt64 .. count) {
+        member <- (fields + index):InterfaceRow;
+        written <- copy_identity_part(source, rows[member].name_first, rows[member].name_past, key, written);
+        written <- copy_identity_word(key, written, rows[member].backed.offset32);
+        written <- copy_identity_word(key, written, rows[member].backed.offset64);
+        key[written] <- kinds[index];
+        key[written + 1:UInt64] <- (if (rows[member].target_readonly != 0:UInt8) { 1:UInt8 } else { 0:UInt8 }) +
+            (case rows[member].payload of { FixedValueField -> 2:UInt8; _ -> 0:UInt8 });
+        (written <- copy_identity_part(source, types[index].first, types[index].past, key, written + 2:UInt64)):void
+    };
+    return retain_selection_key(strings, key, written, selections, entry)
+}
+
+proc prepare_local_action_selections(strings:StringTable in G, source:const SourceBytes in S,
+    rows:const ModuleInterfaces in I, used:UInt64, module:UInt64, function_base:UInt64,
+    published:const ModulePublications in G, index:const ModuleIndex in G,
+    project_first:UInt64, project_past:UInt64, project_identity_first:UInt64, project_identity_past:UInt64,
+    selections:NativeLiteralRanges in K) -> bool
+    where {owner G, const owner S, const owner I, owner K} {
+    if (selections.size == 0:UInt64) return true;
+    val entry <- no_node();
+    for (method in 0:UInt64 .. used) {
+        entry <- rows[method:InterfaceRow].native_function;
+        if (rows[method:InterfaceRow].interface_kind == receiver_call_interface() && entry >= function_base &&
+            entry - function_base < selections.size) {
+            if (!retain_local_action_selection(strings, source, rows, used, method, module,
+                published, index, project_first, project_past, project_identity_first, project_identity_past,
+                selections, entry - function_base)) return false
+        }
+    };
+    return true
+}
+
+proc retain_projection_action(strings:StringTable in G, projections:const PreparedProjectionActions in P, at:UInt64,
+    published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
+    project_identity_first:UInt64, project_identity_past:UInt64, selections:NativeLiteralRanges in K) -> bool
+    where {owner G, const owner P, owner K} {
+    const ref rows = published.interfaces;
+    const ref projection = projections[at];
+    const val family <- projection.family:InterfaceRow;
+    const val field <- projection.field:InterfaceRow;
+    const val result <- find_interface(rows, published.interface_used, projection.result_module, projection.result);
+    if (result == (no_node()):InterfaceRow || rows[result].element_kind != builtin_u64() ||
+        !brand_type(rows[result].interface_kind)) return false;
+    const val method <- projection.method:InterfaceRow;
+    const val family_module <- rows[family].defining_module;
+    if (project_export_definition(published, strings, index, project_first, project_past, projection.receiver_export) != family_module ||
+        project_export_definition(published, strings, index, project_first, project_past, projection.result_export) != projection.result_module)
+        return false;
+    ref receiver_path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    ref result_path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    if (!checked_module_key(index.visits, index.visits.length, strings.used, family_module, receiver_path) ||
+        !checked_module_key(index.visits, index.visits.length, strings.used, projection.result_module, result_path))
+        return false;
+    const ref bytes = strings.bytes;
+    val receiver_first <- project_definition_first(bytes, project_first, project_past, receiver_path.first, receiver_path.past);
+    val result_first <- project_definition_first(bytes, project_first, project_past, result_path.first, result_path.past);
+    if (receiver_first == no_node() || result_first == no_node()) return false;
+    val size <- add_span(115:UInt64, project_identity_first, project_identity_past, strings.used);
+    size <- add_span(size, receiver_first, receiver_path.past, strings.used);
+    size <- add_span(size, result_first, result_path.past, strings.used);
+    size <- add_span(size, rows[family].name_first, rows[family].name_past, strings.used);
+    size <- add_span(size, rows[method].name_first, rows[method].name_past, strings.used);
+    size <- add_span(size, rows[field].name_first, rows[field].name_past, strings.used);
+    size <- add_span(size, rows[result].name_first, rows[result].name_past, strings.used);
+    if (size == no_node()) return false;
+    ref key = make SourceBytes(size, 0:UInt8);
+    val written <- copy_span(bytes, project_identity_first, project_identity_past, key, 0:UInt64);
+    key[written] <- 2:UInt8; # Readonly function projecting a closed member's scalar.
+    key[written + 1:UInt64] <- rows[result].interface_kind;
+    key[written + 2:UInt64] <- (if (projection.readonly) { 1:UInt8 } else { 0:UInt8 }) +
+        (if (projection.fixed) { 2:UInt8 } else { 0:UInt8 });
+    written <- copy_identity_part(bytes, receiver_first, receiver_path.past, key, written + 3:UInt64);
+    written <- copy_identity_part(bytes, rows[family].name_first, rows[family].name_past, key, written);
+    written <- copy_identity_part(bytes, rows[method].name_first, rows[method].name_past, key, written);
+    written <- copy_identity_part(bytes, rows[field].name_first, rows[field].name_past, key, written);
+    written <- copy_identity_part(bytes, result_first, result_path.past, key, written);
+    written <- copy_identity_part(bytes, rows[result].name_first, rows[result].name_past, key, written);
+    written <- copy_identity_word(key, written, projection.size32);
+    written <- copy_identity_word(key, written, projection.align32);
+    written <- copy_identity_word(key, written, projection.size64);
+    written <- copy_identity_word(key, written, projection.align64);
+    written <- copy_identity_word(key, written, projection.offset32);
+    written <- copy_identity_word(key, written, projection.offset64);
+    written <- copy_identity_word(key, written, 8:UInt64);
+    written <- copy_identity_word(key, written, 8:UInt64);
+    return retain_selection_key(strings, key, written, selections, at)
+}
+
+proc retain_projection_actions(strings:StringTable in G, projections:const PreparedProjectionActions in P,
+    published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
+    project_identity_first:UInt64, project_identity_past:UInt64, selection_keys:NativeLiteralRanges in K) -> bool
+    where {owner G, const owner P, owner K} {
+    if (selection_keys.size == 0:UInt64) return true;
+    for (at in 0:UInt64 .. projections.size) {
+        if (projections[at].entry != no_node()) {
+            if (!retain_projection_action(strings, projections, at, published, index, project_first, project_past,
+                project_identity_first, project_identity_past, selection_keys)) return false
+        }
+    };
+    return true
+}
+
+proc retain_forwarding_action(strings:StringTable in G, forwarders:const PreparedForwardingActions in F, at:UInt64,
+    published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
+    identity_first:UInt64, identity_past:UInt64, selections:NativeLiteralRanges in K) -> bool
+    where {owner G, const owner F, owner K} {
+    selections[at].first <- 0:UInt64;
+    selections[at].past <- 0:UInt64;
+    const ref forwarding = forwarders[at];
+    val definition <- project_export_leaf(published, strings, index, project_first, project_past, forwarding.selected_export);
+    if (definition == no_node()) return true;
+    const ref exports = published.exports;
+    const ref rows = published.interfaces;
+    const val module <- exports[definition:ExportRow].origin_module;
+    const val method <- forwarding.method:InterfaceRow;
+    if (module != rows[method].defining_module || exports[definition:ExportRow].kind != callable_export()) return false;
+    ref path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    if (!checked_module_key(index.visits, index.visits.length, strings.used, module, path)) return false;
+    const ref bytes = strings.bytes;
+    val first <- project_definition_first(bytes, project_first, project_past, path.first, path.past);
+    if (first == no_node()) return false;
+    const val name_first <- exports[definition:ExportRow].name_first;
+    const val name_past <- exports[definition:ExportRow].name_past;
+    val size <- add_span(20:UInt64, identity_first, identity_past, strings.used);
+    size <- add_span(size, first, path.past, strings.used);
+    size <- add_span(size, name_first, name_past, strings.used);
+    if (size == no_node()) return false;
+    ref key = make SourceBytes(size, 0:UInt8);
+    val written <- copy_span(bytes, identity_first, identity_past, key, 0:UInt64);
+    key[written] <- 3:UInt8; # Named procedure with one scalar input and no checked departures.
+    key[written + 1:UInt64] <- rows[method + 1:UInt64].value_kind;
+    key[written + 2:UInt64] <- rows[method].result_kind;
+    key[written + 3:UInt64] <- 1:UInt8; # Empty forwarding receiver layout at both widths.
+    written <- copy_identity_part(bytes, first, path.past, key, written + 4:UInt64);
+    written <- copy_identity_part(bytes, name_first, name_past, key, written);
+    return retain_selection_key(strings, key, written, selections, at)
+}
+
+proc retain_forwarding_actions(strings:StringTable in G, forwarders:const PreparedForwardingActions in F,
+    published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
+    identity_first:UInt64, identity_past:UInt64, selection_keys:NativeLiteralRanges in K) -> bool
+    where {owner G, const owner F, owner K} {
+    if (selection_keys.size == 0:UInt64) return true;
+    for (at in 0:UInt64 .. forwarders.size) {
+        if (forwarders[at].entry != no_node() && !forwarders[at].unavailable) {
+            if (!retain_forwarding_action(strings, forwarders, at, published, index, project_first, project_past,
+                identity_first, identity_past, selection_keys)) return false
+        }
+    };
+    return true
+}
+
+func local_dbmr_recipe(staged:const NativeCommands in C, first:UInt64, module:UInt64) -> bool
+    where {const owner C} {
+    val count <- staged[first].c;
+    if (count >= staged.size - first) return false;
+    for (row in first + 1:UInt64 .. first + 1:UInt64 + count) {
+        if (staged[row].opcode == dbmr_definition() && staged[row].a != module && staged[row].d == 0:UInt64) return false
+    };
+    return true
 }
 
 proc retain_exception_name(strings:StringTable in G, source:const SourceBytes in S,
@@ -1076,23 +1596,69 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
     commands:NativeCommands in G, literals:NativeLiteralRanges in G, interfaces:const ModuleInterfaces in G,
     interface_past:UInt64, visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     module:UInt64, key_first:UInt64, key_past:UInt64,
-    count:UInt64, staged_count:UInt64, command_first:UInt64, literal_first:UInt64)
-    -> bool where {const owner S, const owner F, const owner M, owner G} {
+    count:UInt64, staged_count:UInt64, command_first:UInt64, literal_first:UInt64,
+    published:const ModulePublications in G, index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64,
+    project_identity_first:UInt64, project_identity_past:UInt64,
+    selection_keys:const NativeLiteralRanges in K, function_base:UInt64)
+    -> bool where {const owner S, const owner F, const owner M, owner G, const owner K} {
     ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     val name_index <- 0:UInt64;
     val literal_index <- literal_first;
     val header <- no_node();
     val schema_literals <- 0:UInt64;
+    val pending_project_name <- false;
+    val selection <- no_node();
+    val receiver_export <- no_node();
+    val effect_key <- no_string();
+    ref action = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- no_node();
+        past <- no_node(); function_only <- false
+    };
     for (i in 0:UInt64 .. count) {
         commands[command_first + i] <- staged[i];
         if (staged[i].opcode == concrete_type_word() &&
             !publish_concrete_type_word(commands, command_first + i, interfaces, interface_past, module)) return false;
-        # The root row is publication metadata. LLVM receives the schema ID in a.
-        if (staged[i].opcode == dbmr_schema()) { (commands[command_first + i].d <- 0:UInt64):void };
-        schema_literals <- dbmr_literal_count(staged[i].opcode, staged[i].a);
-        if (schema_literals != 0:UInt64) {
-            if (!publish_dbmr_literals(commands, command_first + i, interfaces, interface_past,
-                visits, visit_count, key_used, module, key_first, key_past, literals, literal_first, literal_index)) return false;
+        if (staged[i].opcode == stored_action_tag() && staged[i].c > 1:UInt64) {
+            commands[command_first + i].c <- if (project_export_definition(published, strings, index,
+                project_first, project_past, staged[i].c - 2:UInt64) != 0:UInt64) { 0:UInt64 } else { 1:UInt64 };
+        };
+        if (staged[i].opcode == dbmr_schema()) {
+            pending_project_name <- project_identity_first < project_identity_past && local_dbmr_recipe(staged, i, module);
+            (commands[command_first + i].d <- if (pending_project_name) { 2:UInt64 } else { 0:UInt64 }):void
+        };
+        selection <- if (selection_keys.size != 0:UInt64) {
+            stable_action_literal(selection_keys, staged[i], function_base)
+        } else { no_node() };
+        schema_literals <- dbmr_literal_count(staged[i].opcode, staged[i].a, staged[i].d);
+        if (selection != no_node()) {
+            literals[literal_index].first <- selection_keys[selection].first;
+            literals[literal_index].past <- selection_keys[selection].past;
+            literal_index <- literal_index + 1:UInt64;
+            (commands[command_first + i].d <- literal_index - literal_first + 2:UInt64):void
+        } else { if (schema_literals != 0:UInt64) {
+            if (staged[i].opcode == dbmr_shape() && dbmr_action_shape(staged[i].a)) {
+                if (!read_action_recipe(interfaces, staged[i].b, interface_past, action)) return false;
+                effect_key <- retain_action_effects(strings, interfaces, action.effects, action.past,
+                    published, index, project_first, project_past);
+                if (!string_span(strings, effect_key, span)) return false;
+                literals[literal_index].first <- span.first;
+                literals[literal_index].past <- span.past;
+                commands[command_first + i].b <- literal_index - literal_first + 1:UInt64;
+                (commands[command_first + i].d <- 0:UInt64):void
+            } else {
+                if (staged[i].opcode == dbmr_shape() && staged[i].d == 2:UInt64) {
+                    receiver_export <- project_export_leaf(published, strings, index, project_first, project_past, staged[i].b);
+                    if (receiver_export == no_node()) return false;
+                    literals[literal_index].first <- published.exports[receiver_export:ExportRow].name_first;
+                    literals[literal_index].past <- published.exports[receiver_export:ExportRow].name_past;
+                    commands[command_first + i].b <- literal_index - literal_first + 1:UInt64;
+                    (commands[command_first + i].d <- 1:UInt64):void
+                } else {
+                    if (!publish_dbmr_literals(commands, command_first + i, interfaces, interface_past,
+                        visits, visit_count, key_used, module, key_first, key_past, literals, literal_first, literal_index))
+                        return false
+                }
+            };
             (literal_index <- literal_index + schema_literals):void
         } else { if (has_text_spelling(staged[i].opcode)) {
             if (!retain_spelling(strings, source, staged[i].b, staged[i].c, span)) return false;
@@ -1122,7 +1688,7 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
                     (commands[command_first + i].a <- literal_index - literal_first):void
                 }
             }
-        } };
+        } } };
     };
     for (i in count .. staged_count) {
         commands[command_first + i] <- staged[i];
@@ -1163,6 +1729,8 @@ data ModuleProgress {
     purpose:GraphPurpose,
     no_bounds_checks:bool,
     lexical_ptr_bits:UInt64,
+    stable_dbmr:bool,
+    capture_project_selections:bool,
     entry:UInt8,
     function_base:UInt64,
     functions:UInt64,
@@ -1793,6 +2361,69 @@ func fixed_startup_profile(nodes:const ExprNodes in N, tree:const ParseResult in
     return true
 }
 
+func write_imported_selection(rows:ImportedSelectionUses in G, at:UInt64, caller:UInt64, entry:UInt64,
+    module:UInt64, export_row:UInt64, position:const SourcePosition in P, source_relative:bool)
+    -> void where {const owner G, const owner P} {
+    rows[at].caller <- caller;
+    rows[at].entry <- entry;
+    rows[at].module <- module;
+    rows[at].export_row <- export_row;
+    rows[at].line <- position.line;
+    rows[at].column <- position.column;
+    rows[at].source_relative <- source_relative;
+    return
+}
+
+func copy_imported_selections(destination:ImportedSelectionUses in G, source:const ImportedSelectionUses in G,
+    count:UInt64) -> void where {const owner G} {
+    for (at in 0:UInt64 .. count) { (destination[at] <- source[at]):void };
+    return
+}
+
+# Save the actual selected export at each entered ordinary call. The
+# final object proof must not infer that binding from the callee's unit.
+proc retain_imported_selection_uses(source:const SourceBytes in S, lines:const SourceLines in S,
+    nodes:const ExprNodes in N, names:const NameBindings in Y, work:const NameWork in W,
+    facts:const OperandFacts in F, sites:const CompletionSites in X, selected:const SelectedExports in E,
+    used:UInt64, revision:UInt64, module:UInt64, base:UInt64, objects:ObjectPublications in G)
+    -> void where {const owner S, const owner N, const owner Y, const owner W, const owner F, const owner X, const owner E, owner G} {
+    val count <- objects.imported_selection_used;
+    ref rows = objects.imported_selections;
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
+    ref position = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64 };
+    val binder <- no_node();
+    val entry <- no_node();
+    val caller <- no_node();
+    for (at in 0:UInt64 .. used) {
+        entry <- if (facts[at].object_callee != no_node()) { (facts[at].object_callee) }
+            else { (work[at].imported_function) };
+        if (entry < base && inspect_invocation(nodes, revision, used, at, call) == OrdinaryInvocation &&
+            call.callee < used && names[call.callee].kind == ordinary_selection() &&
+            invocation_reached(nodes, sites, at, used, revision)) {
+            binder <- names[call.callee].declaration;
+            caller <- enclosing_callable(nodes, names, names[at].scope);
+            if (binder < used && caller < used && selected[binder:AstRow].selection_row != (no_node()):ExportRow) {
+                if (count == rows.size) {{
+                    ref next = make ImportedSelectionUses(growth_capacity(rows.size, count + 1:UInt64),
+                        make ImportedSelectionUse {
+                            caller <- no_node(); entry <- no_node(); module <- 0:UInt64; export_row <- no_node();
+                            line <- 0:UInt64; column <- 0:UInt64; source_relative <- false
+                        }) in G;
+                    copy_imported_selections(next, rows, count);
+                    (rows = next):void
+                }};
+                locate_source_position(source, lines, syntax_first(nodes, used, at), position);
+                write_imported_selection(rows, count, base + caller, entry, module,
+                    (selected[binder:AstRow].selection_row):UInt64, position, selected[binder:AstRow].source_relative);
+                (count <- count + 1:UInt64):void
+            }
+        }
+    };
+    objects.imported_selections = rows;
+    objects.imported_selection_used <- count;
+    return
+}
+
 proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines in S,
                         handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in V,
                         selected:const SelectedExports in V, names:const NameBindings in W, work:NameWork in W,
@@ -1803,6 +2434,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         progress:ModuleProgressRows in V, facts:OperandFacts in W, ref var call_targets:CallTargets in W,
                             owners:CallOwners in W,
                         sites:CompletionSites in W, ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
+                        dbmr_actions:PreparedDbmrActions in W,
                         views:const SuppliedViews in H, routines:ScopedRoutineContracts in H, text:ScopedTextOutcomes in H,
                         policy_module:UInt64, policy_symbol:UInt64, ref var symbol_needs:SymbolRequirementRows in H, symbol_need_count:UInt64 in H,
                         ambient_handles:bool, procedure_defaults:const EntryProcedureDefaults in U, procedure_defaults_used:UInt64,
@@ -1811,7 +2443,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         local_types:ModuleInterfaces in L, type_prefix:UInt64,
                         members:ConcreteMembers in H, entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G, published_fields:const GenericBodyOperations in G,
                         ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
-                        generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W, target:ABITypeLayouts in G,
+                        generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W, target:ABITypeLayouts in G, objects:ObjectPublications in G,
                         operand_report:OperandCheckResult in Q, return_report:ReturnRecovery in Q,
                         ref var alternatives:ConstructorAlternatives in Q,
                         result:ModuleBindingResult in R, keys:const SourceBytes in G,
@@ -1948,12 +2580,23 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             return Rejected
         };
     };
-    if (!checked || !write_bound_commands(nodes, names, work, interfaces, interface_count, facts, call_targets, sites,
+    if (checked) {
+        val method_site <- no_node();
+        for (index in 0:UInt64 .. type_prefix) {
+            method_site <- local_types[index:InterfaceRow].declaration;
+            if (local_types[index:InterfaceRow].interface_kind == receiver_call_interface() &&
+                local_types[index:InterfaceRow].defining_module == progress[0:UInt64].identity &&
+                method_site < used && names[method_site].kind == nominal_receiver_method_binding()) {
+                (local_types[index:InterfaceRow].native_function <- progress[0:UInt64].function_base + method_site):void
+            };
+        }
+    };
+    if (!checked || !write_bound_commands(nodes, names, selected, work, interfaces, interface_count, facts, call_targets, sites,
         constructions, fields, commands, ordinary_capacity, views, cases, aggregate, members, local_types, type_prefix,
         target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
-        progress[0:UInt64].function_base, program, startup, initializers,
-        if (program) { initializer_used } else { 0:UInt64 }, dbmr_schemas, dbmr_schema_used,
+        progress[0:UInt64].function_base, program, startup, progress[0:UInt64].stable_dbmr, initializers,
+        if (program) { initializer_used } else { 0:UInt64 }, dbmr_schemas, dbmr_schema_used, dbmr_actions,
         procedure_defaults, if (program) { procedure_defaults_used } else { 0:UInt64 })) {
         if (result.stage != 0:UInt8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
@@ -1972,6 +2615,10 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         if (delivered != Complete) return delivered;
         if (plan.diagnostic == native_unsupported()) return FormUnsupported;
         return LoweringFailed;
+    };
+    if (progress[0:UInt64].capture_project_selections) {
+        retain_imported_selection_uses(source, lines, nodes, names, work, facts, sites, selected,
+            used, revision, progress[0:UInt64].identity, progress[0:UInt64].function_base, objects)
     };
     progress[0:UInt64].command_count <- plan.used;
     progress[0:UInt64].exception_names <- plan.literal_count;
@@ -3168,6 +3815,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                        selected:SelectedExports in F, progress:ModuleProgressRows in F,
                        workspace:ModuleBindingWorkspace in W, bundled_path:BundledPathModule,
                        ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
+                       dbmr_actions:PreparedDbmrActions in W,
                        ref var staged_interfaces:ModuleInterfaces in W,
                        ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
                        generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W,
@@ -3180,7 +3828,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                        published_defaults:const DefaultExportRefs in G, published_default_count:UInt64,
                        published_interfaces:const ModuleInterfaces in G, interface_count:UInt64,
                        keys:const SourceBytes in G, const val key_first:UInt64,
-                       const val key_past:UInt64, const val key_used:UInt64, target:ABITypeLayouts in G, run:DiagnosticRuns in G) -> CompilerStatus
+                       const val key_past:UInt64, const val key_used:UInt64, target:ABITypeLayouts in G, objects:ObjectPublications in G, run:DiagnosticRuns in G) -> CompilerStatus
     where {const owner S, owner D, owner F, owner W, const owner B, owner G} {
     const ref names = workspace.names;
     const ref work = workspace.work;
@@ -3669,11 +4317,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
             work, published_interfaces, interface_count, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
             spellings, spelling_size,
-            progress, facts, call_targets, owners, sites, commands, ordinary_capacity,
+            progress, facts, call_targets, owners, sites, commands, ordinary_capacity, dbmr_actions,
             views, routines, text, policy_module, policy_symbol, symbol_needs, symbol_need_count, ambient_handles,
             procedure_defaults, procedure_defaults_used, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count, published_arguments, published_fields,
-            generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, target,
+            generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, target, objects,
             native_operands, native_returns, native_alternatives, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) {
             if (checked_unit == Rejected && result.diagnostic == ambiguous_value_call() &&
@@ -3869,11 +4517,6 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val defining_site <- no_node();
     for (index in 0:UInt64 .. interfaces) {
         defining_site <- staged_interfaces[index:InterfaceRow].declaration;
-        if (native && staged_interfaces[index:InterfaceRow].interface_kind == receiver_call_interface() &&
-            staged_interfaces[index:InterfaceRow].defining_module == publication.module_identity &&
-            defining_site < used && names[defining_site].kind == nominal_receiver_method_binding()) {
-            (staged_interfaces[index:InterfaceRow].native_function <- object_base + defining_site):void
-        };
         if (staged_interfaces[index:InterfaceRow].interface_kind == callable_binding() &&
             staged_interfaces[index:InterfaceRow].defining_module == publication.module_identity &&
             defining_site < used) {
@@ -4171,14 +4814,18 @@ func write_graph_initializer(initializers:NativeInitializers in G, at:UInt64, pr
 
 proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgressRows in R,
                    staged:const ModuleExports in F, staged_names:const StagedExportNames in F,
+                   staged_uses:const StagedExportUses in F, checked_selections:const CheckedSelections in F,
                    staged_defaults:const StagedDefaultExports in F,
                    staged_interfaces:const ModuleInterfaces in F,
-                   staged_commands:const NativeCommands in F, generic_bodies:const GenericObjectBodies in F,
+                   staged_commands:const NativeCommands in F, dbmr_actions:const PreparedDbmrActions in F,
+                   generic_bodies:const GenericObjectBodies in F,
                    generic_units:const NativeUnitRows in F, generic_operations:const GenericBodyOperations in F,
                    generic_arguments:const TypeKeys in F, generic:const GenericObjectCounts in F,
                    strings:StringTable in G, index:ModuleIndex in G,
                    published:ModulePublications in G, objects:ObjectPublications in G,
-                   id:VisitId, const val key_first:UInt64, const val key_past:UInt64)
+                   id:VisitId, const val key_first:UInt64, const val key_past:UInt64,
+                   const val project_first:UInt64, const val project_past:UInt64,
+                   const val project_identity_first:UInt64, const val project_identity_past:UInt64, const val track_origins:bool)
     -> CompilerStatus where {const owner S, const owner R, const owner F, owner G} {
     const val module <- progress[0:UInt64].identity;
     const val export_count <- progress[0:UInt64].count;
@@ -4188,14 +4835,28 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     const val command_count <- progress[0:UInt64].command_count;
     val staged_count <- command_count;
     if (generic.count != 0:UInt64) { (staged_count <- generic_units[generic.count - 1:UInt64].command_past):void };
+    const val qualify_local <- project_identity_first < project_identity_past;
+    val package_identity_past <- project_identity_first;
+    if (qualify_local) {
+        val relative <- project_definition_first(strings.bytes, project_first, project_past, key_first, key_past);
+        if (relative == no_node() || project_identity_past - project_identity_first < 8:UInt64 + (key_past - relative))
+            return ScratchFailed;
+        (package_identity_past <- project_identity_past - 8:UInt64 - (key_past - relative)):void
+    };
+    const val function_base <- progress[0:UInt64].function_base;
+    const ref selection_keys = make NativeLiteralRanges(
+        if (qualify_local) { (progress[0:UInt64].functions) } else { 0:UInt64 },
+        make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64 });
     const val interface_first <- published.interface_used;
     const ref visit_rows = index.visits;
     const val visit_count <- index.visits.length;
     const ref previous_interfaces = published.interfaces;
     const val graph_used <- strings.used;
-    const ref graph_bytes = strings.bytes;
     const ref table = strings;
     const ref mapping = index;
+    const ref publications = published;
+    const ref projections = dbmr_actions.projections;
+    const ref forwarders = dbmr_actions.forwarders;
     ref exception_plans = make ExceptionNamePlans(progress[0:UInt64].exception_names, make ExceptionNamePlan {
         key_first <- 0:UInt64; key_past <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64; imported <- false; bytes <- 0:UInt64
     });
@@ -4203,11 +4864,17 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         source_bytes <- 0:UInt64; literals <- 0:UInt64; host_launch_paths <- objects.host_launch_paths;
     });
     val measured <- with_source(opened) (source, lines) => {
-        if (!check_publication(source, staged, staged_names, graph_used, staged_interfaces,
+        if (!prepare_local_action_selections(table, source, staged_interfaces, interface_count, module, function_base,
+                publications, mapping, project_first, project_past, project_identity_first, project_identity_past, selection_keys) ||
+            !retain_projection_actions(table, projections, publications, mapping, project_first, project_past,
+                project_identity_first, package_identity_past, selection_keys) ||
+            !retain_forwarding_actions(table, forwarders, publications, mapping, project_first, project_past,
+                project_identity_first, package_identity_past, selection_keys) ||
+            !check_publication(source, staged, staged_names, graph_used, staged_interfaces,
                                  module, named_count, interface_count, sizes[0:UInt64]) ||
-            !measure_unit_material(staged_commands, command_count, staged_count, graph_bytes, mapping.visits, visit_count, graph_used,
+            !measure_unit_material(staged_commands, command_count, staged_count, table.bytes, mapping.visits, visit_count, graph_used,
                 previous_interfaces, interface_first, graph_used, staged_interfaces, interface_count,
-                key_first, key_past, exception_plans, sizes[0:UInt64]))
+                key_first, key_past, exception_plans, sizes[0:UInt64], selection_keys, function_base))
             { continue ScratchFailed; };
         continue Complete;
     };
@@ -4284,7 +4951,9 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
             named_count, interface_count, export_first, interface_first, key_first, key_past)) { continue ScratchFailed };
         if (!publish_unit_material(table, source, staged_commands, exception_plans, commands, literals,
             interfaces, interface_past, mapping.visits, visit_count, graph_used, module, key_first, key_past,
-            command_count, staged_count, command_first, literal_first)) { continue ScratchFailed };
+            command_count, staged_count, command_first, literal_first,
+            publications, mapping, project_first, project_past,
+            project_identity_first, project_identity_past, selection_keys, function_base)) { continue ScratchFailed };
         continue Complete
     };
     if (retained != Complete) return retained;
@@ -4299,6 +4968,9 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     if (!copy_managed_coverage(generic_bodies, generic_units, generic_operations, generic.count,
         objects.methods, objects.method_used, generic.used, generic.claim_calls,
         objects.method_fields, coverage_first, next_fields, key_first, key_past)) return ScratchFailed;
+    val relative_export_past <- if (track_origins) {
+        retain_relative_exports(published, staged, staged_uses, checked_selections, export_count, module)
+    } else { (published.relative_export_used) };
     ref selections = make ModuleSelectionRanges {
         exports_first <- export_first; exports_past <- export_past; private_past <- named_past;
         defaults_first <- default_first; defaults_past <- default_past
@@ -4320,6 +4992,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
             progress[0:UInt64].structural_dependency, progress[0:UInt64].primitive_namespace, checked_object))
             return ScratchFailed
     };
+    published.relative_export_used <- relative_export_past;
     published.export_used <- named_past;
     published.default_used <- default_past;
     published.interface_used <- interface_past;
@@ -4735,6 +5408,15 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             count <- 0:UInt64; used <- 0:UInt64; field_used <- 0:UInt64; argument_used <- 0:UInt64; claim_calls <- 0:UInt64
         };
         const val binding_finding <- run[0:UInt64].retained;
+        ref projections = make PreparedProjectionActions(
+            if (progress[0:UInt64].stable_dbmr && builds_object(purpose)) { (parsed_tree.used) } else { 0:UInt64 },
+            make PreparedProjectionAction {
+                entry <- no_node(); member <- no_node(); family <- no_node(); method <- no_node(); field <- no_node();
+                receiver_export <- no_node(); result_module <- 0:UInt64; result <- no_node(); result_export <- no_node();
+                size32 <- 0:UInt64; align32 <- 0:UInt64; size64 <- 0:UInt64; align64 <- 0:UInt64;
+                offset32 <- 0:UInt64; offset64 <- 0:UInt64;
+                readonly <- false; fixed <- false
+            });
         if (matches_reuse_module(packages, graph_bytes, key_first, key_past)) {
             (packages.reuse_module_id <- (progress[0:UInt64].identity)):void
         };
@@ -4752,6 +5434,11 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         } else { if (matches_path_component_module(packages, graph_bytes, key_first, key_past)) {
             BundledPathComponents:BundledPathModule
         } else { OtherPathModule:BundledPathModule } };
+        ref forwarders = make PreparedForwardingActions(projections.size,
+            make PreparedForwardingAction {
+                entry <- no_node(); method <- no_node(); family <- no_node(); selected_export <- no_node(); unavailable <- false
+            });
+        const ref dbmr_actions = make PreparedDbmrActions { projections = projections; forwarders = forwarders };
         const ref checked_methods = objects.methods;
         const val method_count <- objects.method_used;
         const ref published_fields = objects.method_fields;
@@ -4762,14 +5449,15 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         const val dbmr_schema_used <- objects.dbmr_schema_used;
         const ref target_layouts = target;
         const ref mapping = index;
+        const ref graph_objects = objects;
         val bound <- with_source(opened) (source, lines) => {
             continue bind_graph_module(source, lines, diagnostic, nodes, selected, progress, binding_workspace, bundled_path,
-                staged_commands, command_allowance,
+                staged_commands, command_allowance, dbmr_actions,
                 staged_interfaces, generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, checked_methods, method_count, published_arguments, published_fields,
                 builtin_spellings, builtins, graph_bytes, exports, spelling_size, export_count,
                 mapping.visits, visit_count, units, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
                 defaults, default_count, interfaces, interface_count,
-                graph_bytes, key_first, key_past, spelling_size, target_layouts, run)
+                graph_bytes, key_first, key_past, spelling_size, target_layouts, graph_objects, run)
         };
         if (bound != Complete) {
             if (run[0:UInt64].retained > binding_finding) { (failure.finding <- binding_finding):void }
@@ -4780,13 +5468,39 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             };
             return bound
         };
+        if (progress[0:UInt64].stable_dbmr && progress[0:UInt64].command_count != 0:UInt64 &&
+            staged_commands[0:UInt64].opcode == dbmr_schema()) {
+            val unresolved <- complete_dbmr_term_origins(staged_commands, progress[0:UInt64].command_count,
+                staged_interfaces, progress[0:UInt64].interface_count, published, strings, index, packages.project_first, packages.project_past);
+            if (unresolved != no_node()) {
+                const val dbmr_first <- syntax_first(nodes, parsed_tree.used, unresolved);
+                const val dbmr_past <- syntax_past(nodes, parsed_tree.used, unresolved);
+                const val dbmr_finding <- run[0:UInt64].retained;
+                val dbmr_reported <- with_source(opened) (source, lines) => {
+                    continue report_graph_rejection(source, lines, diagnostic, 0:UInt8, 248:UInt8,
+                        dbmr_first, dbmr_past, no_node(), graph_bytes, key_first, key_past, run)
+                };
+                if (dbmr_reported != Complete) return dbmr_reported;
+                failure.finding <- dbmr_finding;
+                return Rejected
+            }
+        };
         if (host_module && !stage_host_exports(strings, progress, staged, export_names, staged_interfaces))
             return ScratchFailed;
         if (runtime_module && !stage_runtime_exports(strings, progress, staged, export_names, staged_interfaces))
             return ScratchFailed;
-        return publish_visit(opened, progress, staged, export_names, staged_defaults, staged_interfaces,
-            staged_commands, generic_bodies, generic_units, generic_operations, generic_arguments, generic_counts,
-            strings, index, published, objects, id, key_first, key_past)
+        ref project_identity = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+        if (progress[0:UInt64].stable_dbmr && progress[0:UInt64].command_count != 0:UInt64) {
+            val identity <- retain_project_definition(strings, packages.project_first, packages.project_past,
+                packages.repository_first, packages.repository_past, packages.stable_branch_first,
+                packages.stable_branch_past, key_first, key_past);
+            if (!string_span(strings, identity, project_identity)) return ScratchFailed
+        };
+        return publish_visit(opened, progress, staged, export_names, export_uses, checked_selections, staged_defaults, staged_interfaces,
+            staged_commands, dbmr_actions, generic_bodies, generic_units, generic_operations, generic_arguments, generic_counts,
+            strings, index, published, objects, id, key_first, key_past, packages.project_first, packages.project_past,
+            project_identity.first, project_identity.past,
+            builds_object(purpose) && packages.repository_first < packages.repository_past)
     } catch (error:const OutOfMemoryError) {
         if (!allocating) { throw; };
         report_scratch_error(diagnostic, 3:UInt32);
@@ -4873,6 +5587,9 @@ proc visit_read_revision(handle opened:SourceRevision in S, handle entry:PathOwn
             count <- 0:UInt64; named_count <- 0:UInt64; default_count <- 0:UInt64; interface_count <- 0:UInt64;
             startup_procedure_first <- no_node();
             purpose <- purpose; no_bounds_checks <- settings.no_bounds_checks; lexical_ptr_bits <- settings.lexical_ptr_bits; entry <- if (depth == 0:UInt64) { 1:UInt8 } else { 0:UInt8 };
+            stable_dbmr <- packages.repository_first < packages.repository_past &&
+                project_definition_first(strings.bytes, packages.project_first, packages.project_past, key_first, key_past) != no_node();
+            capture_project_selections <- packages.repository_first < packages.repository_past;
             function_base <- 0:UInt64; functions <- 0:UInt64; initializer <- no_node();
             initializer_retained <- false; command_only_initializer <- false; actor_outcomes <- false;
             initializer_frame_words <- 0:UInt64; startup_functions <- 0:UInt64;
@@ -4897,7 +5614,7 @@ proc visit_read_revision(handle opened:SourceRevision in S, handle entry:PathOwn
         allocating <- true;
         ref selected = make SelectedExports(progress[0:UInt64].used, make SelectedExport {
             checked_resource <- no_node(); selection_site <- (no_node()):AstRow; selection_row <- (no_node()):ExportRow;
-            dependency_module <- 0:UInt64; permits_private <- false; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
+            dependency_module <- 0:UInt64; source_relative <- false; permits_private <- false; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
             origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
             enum_head <- no_node(); enum_code <- 0:UInt64;
             sum_head <- no_node();
@@ -4994,13 +5711,13 @@ export proc complete_graph_profile(handle diagnostic:DiagnosticDestination in D,
     }
 }
 
-proc complete_hosted_project(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
+proc prepare_project_inputs(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
     handle diagnostic:DiagnosticDestination in D, key:const KeyLookup in K,
     strings:StringTable in G, packages:PackageInputs in G, objects:ObjectPublications in G,
-    run:DiagnosticRuns in G) -> CompilerStatus where {const owner S, const owner A, owner D, const owner K, owner G} {
+    run:DiagnosticRuns in G, require_project:bool) -> CompilerStatus where {const owner S, const owner A, owner D, const owner K, owner G} {
     ref os_error = make UInt64 { 0:UInt64 };
     val selected <- try {
-        load_package_inputs(canonical, strings, packages, os_error, false)
+        load_package_inputs(canonical, strings, packages, os_error, require_project)
     } catch (error:const DirectoryStorageException) {
         os_error <- error.os_error;
         Rejected
@@ -5009,7 +5726,7 @@ proc complete_hosted_project(handle opened:SourceRevision in S, handle canonical
         report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed
     };
-    if (selected != Complete) {
+    if (selected != Complete || (require_project && packages.project_first >= packages.project_past)) {
         # A relative-only graph has no logical import to attach this setup
         # diagnostic to. Its selected command is the lookup context.
         ref target = make PackageEdge {
@@ -5207,13 +5924,12 @@ func local_procedure_installation(rows:const ModuleInterfaces in I, first:UInt64
 }
 
 proc complete_startup_procedures(handle diagnostic:DiagnosticDestination in D,
-    published:const ModulePublications in G,
+    published:const ModulePublications in G, rows:const ModuleInterfaces in G,
     strings:const StringTable in G, index:const ModuleIndex in G, run:DiagnosticRuns in G)
     -> CompilerStatus where {owner D, owner G} {
     val first <- published.first_startup_procedure;
     if (first == no_node()) return Complete;
     val past <- published.interface_used;
-    const ref rows = published.interfaces;
     for (at in first .. past) {
         case rows[at:InterfaceRow].payload of {
             StartupProcedureUse { val module <-, val identity <-, val line <-, val column <-, val via_call <-, } -> {
@@ -5233,6 +5949,344 @@ proc complete_startup_procedures(handle diagnostic:DiagnosticDestination in D,
         }
     };
     return Complete
+}
+
+func relative_export_predecessor(edges:const RelativeExports in G, count:UInt64, row:UInt64)
+    -> UInt64 where {const owner G} {
+    val first <- 0:UInt64;
+    val past <- count;
+    val middle <- 0:UInt64;
+    for (unused in 0:UInt64 .. count) {
+        if (first >= past) return no_node();
+        middle <- first + (past - first) / 2:UInt64;
+        if (edges[middle].receiving == row) return edges[middle].defining;
+        if (edges[middle].receiving < row) {
+            (first <- middle + 1:UInt64):void
+        } else { (past <- middle):void }
+    };
+    return no_node()
+}
+
+func project_export_leaf(published:const ModulePublications in G, strings:const StringTable in G,
+    index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64, export_row:UInt64) -> UInt64
+    where {const owner G} {
+    if (export_row >= published.export_used) return no_node();
+    const ref exports = published.exports;
+    const ref edges = published.relative_exports;
+    const ref bytes = strings.bytes;
+    ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    val row <- export_row;
+    val defining <- exports[row:ExportRow].origin_module;
+    val identity <- exports[row:ExportRow].identity;
+    val module <- 0:UInt64;
+    val predecessor <- no_node();
+    for (hop in 0:UInt64 .. published.relative_export_used + 1:UInt64) {
+        module <- exports[row:ExportRow].publishing_module;
+        if (exports[row:ExportRow].origin_module != defining || exports[row:ExportRow].identity != identity ||
+            !checked_module_key(index.visits, index.visits.length, strings.used, module, key) ||
+            project_definition_first(bytes, project_first, project_past, key.first, key.past) == no_node())
+            return no_node();
+        if (module == defining) return row;
+        predecessor <- relative_export_predecessor(edges, published.relative_export_used, row);
+        if (predecessor >= row) return no_node();
+        (row <- predecessor):void
+    };
+    return no_node()
+}
+
+func project_export_definition(published:const ModulePublications in G, strings:const StringTable in G,
+    index:const ModuleIndex in G, project_first:UInt64, project_past:UInt64, export_row:UInt64) -> UInt64
+    where {const owner G} {
+    val leaf <- project_export_leaf(published, strings, index, project_first, project_past, export_row);
+    return if (leaf == no_node()) { 0:UInt64 } else { (published.exports[leaf:ExportRow].origin_module) }
+}
+
+# Relative term evidence can be completed against the committed dependencies.
+# Keep the proved defining module for final naming of the qualified schema.
+func complete_dbmr_term_origins(commands:NativeCommands in C, used:UInt64,
+    rows:const ModuleInterfaces in I, local:UInt64,
+    published:const ModulePublications in G, strings:const StringTable in G, index:const ModuleIndex in G,
+    project_first:UInt64, project_past:UInt64) -> UInt64 where {owner C, const owner I, const owner G} {
+    val module <- 0:UInt64;
+    const val interface_first <- published.interface_used;
+    ref signature = make ActionRecipeShape {
+        receiver <- no_node(); slots <- 0:UInt64; result <- no_node(); effects <- no_node();
+        past <- no_node(); function_only <- false
+    };
+    for (row in 0:UInt64 .. used) {
+        if (commands[row].opcode == dbmr_definition() && commands[row].d != 0:UInt64) {
+            module <- project_export_definition(published, strings, index, project_first, project_past,
+                commands[row].d - 1:UInt64);
+            if (module == 0:UInt64 || module != commands[row].a) return commands[row].c - 1:UInt64;
+            commands[row].c <- 0:UInt64;
+            (commands[row].d <- module):void
+        } else { if (commands[row].opcode == dbmr_shape() && dbmr_action_shape(commands[row].a) &&
+            commands[row].d != 0:UInt64) {
+            if (commands[row].b < interface_first ||
+                !read_action_recipe(rows, commands[row].b - interface_first, local, signature))
+                return commands[row].d - 1:UInt64;
+            for (term in signature.effects .. signature.past) {
+                if (!is_action_print(rows, term) && !(case rows[term:InterfaceRow].payload of {
+                    RecipeActionSymbol { val defining_module <-, val relative_export <-, } ->
+                        project_export_definition(published, strings, index, project_first, project_past,
+                            relative_export) == defining_module && defining_module != 0:UInt64;
+                    _ -> false
+                })) return commands[row].d - 1:UInt64;
+            }
+        } }
+    };
+    return no_node()
+}
+
+array DbmrUseUnits[UInt64]:UInt64;
+
+data DbmrCaller {
+    scope:UInt64, next:UInt64,
+}
+array DbmrCallers[UInt64]:DbmrCaller;
+
+func write_dbmr_caller(edges:DbmrCallers in E, at:UInt64, scope:UInt64, next:UInt64)
+    -> void where {const owner E} {
+    edges[at].scope <- scope;
+    edges[at].next <- next;
+    return
+}
+
+proc report_dbmr_binding_limit(handle diagnostic:DiagnosticDestination in D, strings:const StringTable in G,
+    index:const ModuleIndex in G, module:UInt64, line:UInt64, column:UInt64, run:DiagnosticRuns in G)
+    -> CompilerStatus where {owner D, owner G} {
+    ref path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    if (!checked_module_key(index.visits, index.visits.length, strings.used, module, path))
+        return ScratchFailed;
+    ref position = make SourcePosition { line <- line; column <- column };
+    ref absent = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64 };
+    return rejected_after(report_stored_rejection(diagnostic, 0:UInt8, 248:UInt8, position, position, absent,
+        strings.bytes, path.first, path.past, run))
+}
+
+proc report_dbmr_unit_limit(handle diagnostic:DiagnosticDestination in D, strings:const StringTable in G,
+    units:const NativeUnitRows in G, unit:UInt64, run:DiagnosticRuns in G)
+    -> CompilerStatus where {owner D, owner G} {
+    ref start = make SourcePosition { line <- 1:UInt64; column <- 1:UInt64 };
+    ref absent = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64 };
+    return rejected_after(report_stored_rejection(diagnostic, 0:UInt8, 248:UInt8, start, start, absent,
+        strings.bytes, units[unit].name_first, units[unit].name_past, run))
+}
+
+func append_dbmr_caller_demands(edges:const DbmrCallers in E, first:UInt64,
+    declaring_units:const DbmrUseUnits in U, durable:DbmrUseUnits in W, pending:DbmrUseUnits in W,
+    tail:UInt64 in T) -> void where {const owner E, const owner U, owner W, owner T} {
+    val link <- first;
+    val scope <- no_node();
+    for (unused in 0:UInt64 .. edges.size) {
+        if (link == no_node()) return;
+        scope <- edges[link].scope;
+        if (durable[scope] == no_node()) {
+            durable[scope] <- declaring_units[scope];
+            pending[tail] <- scope;
+            (tail <- tail + 1:UInt64):void
+        };
+        (link <- edges[link].next):void
+    };
+    return
+}
+
+# Prove the addressable imported entries that directly contain a tagged
+# DBMR operation. Ordinary imports which only use the same unit's RAM
+# routines do not demand the archived selection.
+proc complete_dbmr_binding_uses(handle diagnostic:DiagnosticDestination in D, strings:const StringTable in G,
+    index:const ModuleIndex in G, packages:const PackageInputs in G, published:const ModulePublications in G,
+    objects:const ObjectPublications in G, run:DiagnosticRuns in G)
+    -> CompilerStatus where {owner D, owner G} {
+    if (objects.dbmr_schema_used == 0:UInt64) return Complete;
+    const ref commands = objects.commands;
+    const ref units = objects.units;
+    ref tagged = make DbmrUseUnits(objects.dbmr_schema_used, no_node());
+    ref durable = make DbmrUseUnits(objects.function_used, no_node());
+    ref declaring_units = make DbmrUseUnits(objects.function_used, no_node());
+    val calls <- 0:UInt64;
+    val tagged_count <- 0:UInt64;
+    val scope <- no_node();
+    val target <- no_node();
+    val recipe <- no_node();
+    val opcode <- 0:UInt8;
+    for (unit in 0:UInt64 .. objects.unit_used) {
+        for (at in units[unit].command_first .. units[unit].command_past) {
+            opcode <- commands[at].opcode;
+            if (opcode == dbmr_schema() && commands[at].d == 2:UInt64) {
+                recipe <- commands[at].a;
+                if (recipe >= tagged.size) return ScratchFailed;
+                tagged[recipe] <- unit;
+                (tagged_count <- tagged_count + 1:UInt64):void
+            } else { if (opcode == begin_function()) {
+                scope <- commands[at].a;
+                if (scope >= declaring_units.size) return ScratchFailed;
+                (declaring_units[scope] <- unit):void
+            } else { if (opcode == invoke_function()) { (calls <- calls + 1:UInt64):void } } }
+        }
+    };
+    if (tagged_count == 0:UInt64) return Complete;
+    ref edges = make DbmrCallers(calls, make DbmrCaller { scope <- no_node(); next <- no_node() });
+    ref incoming = make DbmrUseUnits(objects.function_used, no_node());
+    ref pending = make DbmrUseUnits(objects.function_used, no_node());
+    val used <- 0:UInt64;
+    val written <- 0:UInt64;
+    for (unit in 0:UInt64 .. objects.unit_used) {
+        scope <- no_node();
+        for (at in units[unit].command_first .. units[unit].command_past) {
+            opcode <- commands[at].opcode;
+            if (opcode == begin_function()) {
+                (scope <- commands[at].a):void
+            } else { if (opcode == invoke_function()) {
+                target <- commands[at].a;
+                if (target >= incoming.size || scope >= durable.size) return ScratchFailed;
+                write_dbmr_caller(edges, written, scope, incoming[target]);
+                incoming[target] <- written;
+                (written <- written + 1:UInt64):void
+            } else { if (opcode == dbmr_open() || opcode == dbmr_publish()) {
+                recipe <- commands[at].d;
+                if (recipe >= tagged.size || scope >= durable.size) return ScratchFailed;
+                if (tagged[recipe] != no_node() && durable[scope] == no_node()) {
+                    durable[scope] <- unit;
+                    pending[used] <- scope;
+                    (used <- used + 1:UInt64):void
+                }
+            } } }
+        }
+    };
+    ref tail = make UInt64 { used };
+    for (at in 0:UInt64 .. pending.size) {
+        if (at < tail) {
+            append_dbmr_caller_demands(edges, incoming[pending[at]], declaring_units, durable, pending, tail)
+        }
+    };
+    ref covered = make DbmrUseUnits(objects.function_used, 0:UInt64);
+    const ref demand = objects.imported_selections;
+    ref path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    val definition <- 0:UInt64;
+    val unit <- no_node();
+    for (use in 0:UInt64 .. objects.imported_selection_used) {
+        target <- demand[use].entry;
+        if (target >= durable.size) return ScratchFailed;
+        unit <- durable[target];
+        if (unit != no_node()) {
+            definition <- if (demand[use].source_relative) {
+                project_export_definition(published, strings, index, packages.project_first, packages.project_past, demand[use].export_row)
+            } else { 0:UInt64 };
+            if (definition == 0:UInt64 ||
+                !checked_module_key(index.visits, index.visits.length, strings.used, definition, path) ||
+                path.first != units[unit].name_first || path.past != units[unit].name_past)
+                return report_dbmr_binding_limit(diagnostic, strings, index,
+                    demand[use].module, demand[use].line, demand[use].column, run);
+            (covered[target] <- covered[target] + 1:UInt64):void
+        }
+    };
+    ref entry_key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    if (!checked_module_key(index.visits, index.visits.length, strings.used, 1:UInt64, entry_key))
+        return ScratchFailed;
+    # Every direct crossing must correspond to a checked selecting call.
+    # Indirect entries outside the command have no binding proof here.
+    for (caller_unit in 0:UInt64 .. objects.unit_used) {
+        for (at in units[caller_unit].command_first .. units[caller_unit].command_past) {
+            opcode <- commands[at].opcode;
+            if (opcode == invoke_function()) {
+                target <- commands[at].a;
+                unit <- durable[target];
+                if (unit != no_node() && units[unit].name_first != units[caller_unit].name_first) {
+                    if (covered[target] == 0:UInt64)
+                        return report_dbmr_unit_limit(diagnostic, strings, units, caller_unit, run);
+                    (covered[target] <- covered[target] - 1:UInt64):void
+                }
+            } else {
+                target <- if (opcode == declare_function() && commands[at].d >= 1:UInt64 &&
+                    commands[at].c == 0:UInt64) {
+                    (commands[at].a)
+                } else {
+                    if (opcode == function_value_entry() || opcode == stored_action_tag()) {
+                        (commands[at].b)
+                    } else { no_node() }
+                };
+                if (target < durable.size) {
+                    unit <- durable[target];
+                    if (unit != no_node() && units[unit].name_first != entry_key.first)
+                        return report_dbmr_unit_limit(diagnostic, strings, units, unit, run)
+                }
+            }
+        }
+    };
+    for (use in 0:UInt64 .. objects.imported_selection_used) {
+        if (covered[demand[use].entry] != 0:UInt64)
+            return report_dbmr_binding_limit(diagnostic, strings, index,
+                    demand[use].module, demand[use].line, demand[use].column, run)
+    };
+    return Complete
+}
+
+# The unit retains its ordinary definition literals through visit publication.
+# The object consumer replaces a pending project name only after traversal.
+proc complete_dbmr_unit_names(strings:StringTable in G, packages:const PackageInputs in G,
+    objects:ObjectPublications in G, index:const ModuleIndex in G, unit:UInt64) -> bool where {owner G} {
+    const ref units = objects.units;
+    const ref commands = objects.commands;
+    const ref literals = objects.literals;
+    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    val cursor <- units[unit].command_first;
+    val limit <- units[unit].command_past;
+    val past <- 0:UInt64;
+    val literal <- 0:UInt64;
+    val project_identity <- no_string();
+    ref foreign = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    val module <- 0:UInt64;
+    for (recipe in cursor .. limit) {
+        if (cursor == limit || commands[cursor].opcode != dbmr_schema()) return true;
+        if (commands[cursor].c >= limit - cursor) return false;
+        past <- cursor + 1:UInt64 + commands[cursor].c;
+        if (commands[cursor].d == 2:UInt64) {
+            if (span.first == span.past) {
+                project_identity <- retain_project_definition(strings, packages.project_first, packages.project_past,
+                    packages.repository_first, packages.repository_past, packages.stable_branch_first,
+                    packages.stable_branch_past, units[unit].name_first, units[unit].name_past);
+                if (!string_span(strings, project_identity, span)) return false
+            };
+            for (row in cursor + 1:UInt64 .. past) {
+                if (commands[row].opcode == dbmr_definition()) {
+                    literal <- commands[row].a;
+                    if (literal == 0:UInt64 || literal > units[unit].literal_past - units[unit].literal_first)
+                        return false;
+                    literal <- units[unit].literal_first + literal - 1:UInt64;
+                    if (commands[row].d == 0:UInt64) {
+                        literals[literal].first <- span.first;
+                        (literals[literal].past <- span.past):void
+                    } else {
+                        module <- commands[row].d;
+                        if (module == 0:UInt64 ||
+                            !checked_module_key(index.visits, index.visits.length, strings.used, module, key) ||
+                            literals[literal].first != key.first || literals[literal].past != key.past)
+                            return false;
+                        project_identity <- retain_project_definition(strings, packages.project_first, packages.project_past,
+                            packages.repository_first, packages.repository_past, packages.stable_branch_first,
+                            packages.stable_branch_past, key.first, key.past);
+                        if (!string_span(strings, project_identity, foreign)) return false;
+                        literals[literal].first <- foreign.first;
+                        literals[literal].past <- foreign.past;
+                        (commands[row].d <- 0:UInt64):void
+                    }
+                }
+            };
+            (commands[cursor].d <- 1:UInt64):void
+        };
+        (cursor <- past):void
+    };
+    return cursor == limit
+}
+
+proc complete_dbmr_definition_names(strings:StringTable in G, packages:const PackageInputs in G,
+    objects:ObjectPublications in G, index:const ModuleIndex in G) -> bool where {owner G} {
+    for (unit in 0:UInt64 .. objects.unit_used) {
+        if (!complete_dbmr_unit_names(strings, packages, objects, index, unit)) return false
+    };
+    return true
 }
 
 export proc compile_graph(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
@@ -5255,6 +6309,10 @@ export proc compile_graph(handle opened:SourceRevision in S, handle canonical:Pa
         lookup_path(canonical, strings, index, key);
         if (result.tree.revision != index.next_revision || key.id != no_visit() || insert_visit(canonical, true, strings, index, key) != Complete)
             return ScratchFailed;
+        if (ready && packages.repository_first < packages.repository_past) {
+            val prepared <- prepare_project_inputs(opened, canonical, diagnostic, key, strings, packages, objects, run, true);
+            if (prepared != Complete) return prepared
+        };
         ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         ref target = make ABITypeLayouts(if (builds_object(purpose)) { host_layout_entries() } else { 0:UInt64 },
             make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
@@ -5262,13 +6320,19 @@ export proc compile_graph(handle opened:SourceRevision in S, handle canonical:Pa
             strings, index, packages, published, objects, nodes, result, ready, settings, workspaces,
             key.id, key.first, key.past, 0:UInt64, failure, target, run);
         if (checked != Complete) return checked;
-        val startup <- complete_startup_procedures(diagnostic, published, strings, index, run);
+        val startup <- complete_startup_procedures(diagnostic, published, published.interfaces, strings, index, run);
         if (startup != Complete) return startup;
         val coverage <- complete_managed_coverage(diagnostic, objects.method_fields, objects.method_fields_used,
             published, strings, index, run);
-        if (coverage != Complete || purpose != (HostedRun:GraphPurpose) ||
+        if (coverage != Complete) return coverage;
+        if (builds_object(purpose) && packages.repository_first < packages.repository_past) {
+            val bindings <- complete_dbmr_binding_uses(diagnostic, strings, index, packages, published, objects, run);
+            if (bindings != Complete) return bindings;
+            if (!complete_dbmr_definition_names(strings, packages, objects, index)) return ScratchFailed
+        };
+        if (purpose != (HostedRun:GraphPurpose) ||
             objects.host_launch_paths / 32:UInt64 % 2:UInt64 == 0:UInt64) return coverage;
-        return complete_hosted_project(opened, canonical, diagnostic, key, strings, packages, objects, run)
+        return prepare_project_inputs(opened, canonical, diagnostic, key, strings, packages, objects, run, false)
     } catch (error:const SourceOpenException) {
         report_source_open_error(diagnostic, error.os_error);
         return SourceOpenFailed
@@ -5353,6 +6417,7 @@ proc record_child_selection(edges:DependencyEdges in F, edge:UInt64, selected:Se
     const val site <- edges[edge].site:AstRow;
     val module <- (child:UInt64) + 1:UInt64;
     selected[site].dependency_module <- module;
+    selected[site].source_relative <- kind == SourceRelative;
     if (kind == SourceRelative) {
         ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
         if (!published_module_key(index.visits, index.visits.length, strings.used, module, key)) return 8:UInt8;

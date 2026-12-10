@@ -18,6 +18,10 @@ export data PackageInputs {
     used:UInt64,
     project_first:UInt64,
     project_past:UInt64,
+    repository_first:UInt64,
+    repository_past:UInt64,
+    stable_branch_first:UInt64,
+    stable_branch_past:UInt64,
     root_checked:bool,
     ready:bool,
 }

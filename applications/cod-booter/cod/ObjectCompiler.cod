@@ -23,7 +23,8 @@ using "./graph/ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
 using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     CallableObjectView { NoCallableObjectView },
-    ModuleExport, ModuleExports, ModuleInterfaceRow, ModuleInterfaces
+    ModuleExport, ModuleExports, ModuleInterfaceRow, ModuleInterfaces,
+    RelativeExport, RelativeExports, ImportedSelectionUse, ImportedSelectionUses,
 };
 using "./graph/ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
@@ -31,7 +32,7 @@ using "./graph/ModuleExportStorage.cod" {
 using "./graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
 using "reuse/vector" { PublicStore as VectorStore, SavedExtent, VectorCells, vector };
 using "./graph/ModuleIndex.cod" { VisitId, ModuleIndex, ModuleIndexStore, PathVisits, no_visit, CanonicalKeyRange, checked_module_key };
-using "./StringTable.cod" { StringTable, StringTableStore, StringEntries, StringBuckets, no_string };
+using "./StringTable.cod" { StringTable, StringTableStore, StringEntries, StringBuckets, StringSpan, intern_string, no_string, string_span };
 using "./graph/ModuleIndex.cod" VisitSlot;
 using "./object/NativeCommands.cod" {
     NativeCommand, NativeCommands, NativeUnitRow, NativeUnitRows, NativeLiteralRange, NativeLiteralRanges,
@@ -61,7 +62,7 @@ using "./CompilerStatus.cod" CompilerStatus {
 using "./graph/ModuleExportStorage.cod" { DefaultExportRef, DefaultExportRefs, DefaultMemberRange, ExportRow };
 using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 
-using "./packages/PackageInputs.cod" { PackageInputs, PackageSourceRoots, PackageSourceRoot }
+using "./packages/PackageInputs.cod" { PackageInputs, PackageSourceRoots, PackageSourceRoot };
 using "./semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { NoGenericOperation } };
 using "./semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey, TypeKeys, TypeKey, TypeCategory { UnknownType } }
 
@@ -198,6 +199,8 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
             reuse_module_id <- no_node();
             used <- 0:UInt64;
             project_first <- 0:UInt64; project_past <- 0:UInt64;
+            repository_first <- 0:UInt64; repository_past <- 0:UInt64;
+            stable_branch_first <- 0:UInt64; stable_branch_past <- 0:UInt64;
             root_checked <- false; ready <- false
         };
         published = make ModulePublications {
@@ -236,6 +239,10 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
                     bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
                 }
             });
+            relative_exports = make RelativeExports(0:UInt64, make RelativeExport {
+                receiving <- no_node(); defining <- no_node()
+            });
+            relative_export_used <- 0:UInt64;
             export_used <- 0:UInt64;
             default_used <- 0:UInt64;
             interface_used <- 0:UInt64;
@@ -251,6 +258,11 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
             literals = make NativeLiteralRanges(0:UInt64, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64; });
             dbmr_schemas = make DbmrSchemaIds(0:UInt64, no_node());
             dbmr_schema_used <- 0:UInt64;
+            imported_selections = make ImportedSelectionUses(0:UInt64, make ImportedSelectionUse {
+                caller <- no_node(); entry <- no_node(); module <- 0:UInt64; export_row <- no_node();
+                line <- 0:UInt64; column <- 0:UInt64; source_relative <- false
+            });
+            imported_selection_used <- 0:UInt64;
             initializers = make NativeInitializers(0:UInt64, make NativeInitializer {
                 ordinal <- no_node(); retained <- false; actor_outcomes <- false; command_only <- false;
                 fragments <- no_node(); frame_words <- 0:UInt64
@@ -285,13 +297,27 @@ proc traverse_graph(handle opened:SourceRevision in S, handle canonical:PathOwne
     handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose,
     no_bounds_checks:bool, lexical_ptr_bits:UInt64,
     builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B, nodes:ExprNodes in F,
-    result:const FrontendResult in P, ready:bool, settings:const CompilerSettings in V,
+    result:const FrontendResult in P, ready:bool, settings:const CompilerSettings in V, identity_text:const SourceBytes in I, repository_past:UInt64,
     workspaces:const VisitWorkspacePlans in W, strings:StringTable in G, index:ModuleIndex in G,
     packages:PackageInputs in G, published:ModulePublications in G, objects:ObjectPublications in G)
-    -> CompilerStatus where {const owner S, const owner A, owner D, const owner B, owner F, const owner P, const owner V, const owner W, owner G} {
+    -> CompilerStatus where {const owner S, const owner A, owner D, const owner B, owner F, const owner P, const owner V, const owner I, const owner W, owner G} {
     ref run = make DiagnosticRuns(1:UInt64, make DiagnosticRun {
         limit <- settings.max_diagnostics; retained <- 0:UInt64; package_input_failure <- no_node(); outstanding <- false
     }) in G;
+    if (repository_past != 0:UInt64) {
+        val repository <- intern_string(strings, identity_text, 0:UInt64, repository_past);
+        val branch <- intern_string(strings, identity_text, repository_past, identity_text.size);
+        ref url = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+        ref stable_branch = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+        if (!string_span(strings, repository, url) || !string_span(strings, branch, stable_branch)) {
+            report_scratch_error(diagnostic, 3:UInt32);
+            return ScratchFailed
+        };
+        packages.repository_first <- url.first;
+        packages.repository_past <- url.past;
+        packages.stable_branch_first <- stable_branch.first;
+        packages.stable_branch_past <- stable_branch.past
+    };
     val compiled <- compile_graph(opened, canonical, diagnostic, purpose, no_bounds_checks,
         lexical_ptr_bits, builtin_spellings, builtins, nodes, result, ready, settings, workspaces,
         strings, index, packages, published, objects, run);
@@ -307,8 +333,9 @@ proc traverse_graph(handle opened:SourceRevision in S, handle canonical:PathOwne
 
 export proc check_declarations(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
                                 graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+                 identity_text:const SourceBytes in I, repository_past:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B)
-    -> CompilerStatus where {const owner A, const owner B, owner D} {
+    -> CompilerStatus where {const owner A, const owner B, const owner I, owner D} {
     try {
         own handle opened:SourceRevision <- make own handle SourceRevision();
         prepare_source_revision(opened, input);
@@ -346,7 +373,7 @@ export proc check_declarations(handle input:Path in A, handle diagnostic:Diagnos
 
         own region graph:GraphRoot <- fresh_graph(settings.graph_capacity, settings.string_table_cap);
         val status <- traverse_graph(opened, canonical, diagnostic, Declarations, no_bounds_checks, lexical_ptr_bits,
-            builtin_spellings, builtins, nodes, result, read == Complete, settings, workspaces,
+            builtin_spellings, builtins, nodes, result, read == Complete, settings, identity_text, repository_past, workspaces,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         return status
     } catch (error:const SourceOpenException) {
@@ -367,8 +394,9 @@ export proc check_declarations(handle input:Path in A, handle diagnostic:Diagnos
 export proc compile_object(handle input:Path in A, handle output:Path in Z,
                            handle diagnostic:DiagnosticDestination in D,
                            graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+                 identity_text:const SourceBytes in I, repository_past:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
-    where {const owner A, const owner Z, const owner B, owner D} {
+    where {const owner A, const owner Z, const owner B, const owner I, owner D} {
     try {
         own handle opened:SourceRevision <- make own handle SourceRevision();
         prepare_source_revision(opened, input);
@@ -406,7 +434,7 @@ export proc compile_object(handle input:Path in A, handle output:Path in Z,
 
         own region graph:GraphRoot <- fresh_graph(settings.graph_capacity, settings.string_table_cap);
         val status <- traverse_graph(opened, canonical, diagnostic, NativeObject, no_bounds_checks, lexical_ptr_bits,
-            builtin_spellings, builtins, nodes, result, read == Complete, settings, workspaces,
+            builtin_spellings, builtins, nodes, result, read == Complete, settings, identity_text, repository_past, workspaces,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         if (status != Complete) return status;
         const ref objects = graph.objects;
@@ -432,8 +460,9 @@ export proc compile_object(handle input:Path in A, handle output:Path in Z,
 
 export proc compile_providers(handle input:Path in A, handle directory:Path in P, handle diagnostic:DiagnosticDestination in D,
                               graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+                 identity_text:const SourceBytes in I, repository_past:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B)
-    -> CompilerStatus where {const owner A, const owner P, const owner B, owner D} {
+    -> CompilerStatus where {const owner A, const owner P, const owner B, const owner I, owner D} {
     try {
         own handle opened:SourceRevision <- make own handle SourceRevision();
         prepare_source_revision(opened, input);
@@ -471,7 +500,7 @@ export proc compile_providers(handle input:Path in A, handle directory:Path in P
 
         own region graph:GraphRoot <- fresh_graph(settings.graph_capacity, settings.string_table_cap);
         val status <- traverse_graph(opened, canonical, diagnostic, ProviderDeclarations, no_bounds_checks, lexical_ptr_bits,
-            builtin_spellings, builtins, nodes, result, read == Complete, settings, workspaces,
+            builtin_spellings, builtins, nodes, result, read == Complete, settings, identity_text, repository_past, workspaces,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         if (status != Complete) return status;
         const ref keys = graph.strings.bytes;
@@ -522,8 +551,9 @@ export proc compile_hosted(handle input:Path in A, handle output:Path in Z,
                            handle directory:Path in P, handle capture:HostLaunchCapture in L,
                            handle diagnostic:DiagnosticDestination in D,
                            graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
-                           builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
-    where {const owner A, const owner Z, const owner P, const owner B, owner L, owner D} {
+                           identity_text:const SourceBytes in I, repository_past:UInt64,
+                 builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
+    where {const owner A, const owner Z, const owner P, const owner B, const owner I, owner L, owner D} {
     try {
         own handle opened:SourceRevision <- make own handle SourceRevision();
         prepare_source_revision(opened, input);
@@ -561,7 +591,7 @@ export proc compile_hosted(handle input:Path in A, handle output:Path in Z,
 
         own region graph:GraphRoot <- fresh_graph(settings.graph_capacity, settings.string_table_cap);
         val status <- traverse_graph(opened, canonical, diagnostic, HostedRun, no_bounds_checks, lexical_ptr_bits,
-            builtin_spellings, builtins, nodes, result, read == Complete, settings, workspaces,
+            builtin_spellings, builtins, nodes, result, read == Complete, settings, identity_text, repository_past, workspaces,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         if (status != Complete) return status;
         const ref objects = graph.objects;

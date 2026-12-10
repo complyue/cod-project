@@ -3,6 +3,8 @@ using "./../semantics/GenericTypes.cod" ConcreteMembers;
 using "./../syntax/ParserStorage.cod" { ExprNodes, no_node };
 using "./../semantics/NativeDeclarations.cod" SuppliedViews;
 using "./ModuleExportStorage.cod" ModuleInterfaces;
+using "./ModuleExports.cod" SelectedExports;
+using "./StableActionSelections.cod" PreparedDbmrActions;
 using "./../semantics/NameResolution.cod" { NameBindings, NameWork };
 using "./../semantics/OperandChecking.cod" { OperandFacts, CallTargets };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
@@ -23,6 +25,7 @@ using "./../providers" { ABITypeLayouts, ABIStorageRows, ABIStorageRow }
 using "./../object/InitializationReadiness.cod" InitializationResult;
 
 export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const NameBindings in Y,
+                                   selected:const SelectedExports in SE,
                                    work:const NameWork in W, interfaces:const ModuleInterfaces in I, interface_count:UInt64,
                                    facts:const OperandFacts in F, call_targets:const CallTargets in F, sites:const CompletionSites in K,
                                    constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
@@ -34,10 +37,11 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
                                    bodies:const GenericObjectBodies in G, operations:const GenericBodyOperations in G,
                                    generic_count:UInt64, operation_count:UInt64, ref var units:NativeUnitRows in G,
                                    plan:NativePlan in P, report:ModuleBindingResult in R, base:UInt64, entry:bool,
-                                   startup:bool, initializers:const NativeInitializers in I, initializer_used:UInt64,
+                                   startup:bool, stable_dbmr:bool, initializers:const NativeInitializers in I, initializer_used:UInt64,
                                    dbmr_schemas:const DbmrSchemaIds in I, dbmr_schema_used:UInt64,
+                                   dbmr_actions:PreparedDbmrActions in C,
                                    procedure_defaults:const EntryProcedureDefaults in U, procedure_defaults_used:UInt64) -> bool
-    where {const owner N, const owner Y, const owner W,
+    where {const owner N, const owner Y, const owner SE, const owner W,
            const owner I, const owner F, const owner K, const owner E,
            owner C, const owner H, const owner L, const owner T, owner G, owner P, owner R, const owner U} {
     if (first_c_storage != no_node() && type_prefix >= no_node() - interface_count) {
@@ -54,11 +58,11 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
         plan.diagnostic <- native_unsupported();
         return false
     };
-    if (!lower_native_module(nodes, report.frontend.tree, bindings, work, interfaces, facts, call_targets, sites, views,
+    if (!lower_native_module(nodes, report.frontend.tree, bindings, selected, work, interfaces, facts, call_targets, sites, views,
         cases, layouts, members, c_layouts, constructions, fields, interface_count, local_types, type_prefix,
         module, report.first_scoped, bodies, operations, generic_count, operation_count, units,
-        commands, ordinary_capacity, plan, base, entry, startup, initializers, initializer_used,
-        dbmr_schemas, dbmr_schema_used, procedure_defaults, procedure_defaults_used)) return false;
+        commands, ordinary_capacity, plan, base, entry, startup, stable_dbmr, initializers, initializer_used,
+        dbmr_schemas, dbmr_schema_used, dbmr_actions, procedure_defaults, procedure_defaults_used)) return false;
     ref initialization = make InitializationResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!check_native_initialization(commands, plan, initialization)) {
         binding_diagnostic(nodes, report, module_completion_failed(), initialization.diagnostic, initialization.node);

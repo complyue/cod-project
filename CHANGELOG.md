@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Reopen saved archive actions in independent booter builds
+
+<a id="k-booter-saved-archive-actions-20261209"></a>
+**K-BOOTER-SAVED-ARCHIVE-ACTIONS-20261209.** Independently built commands on the same stable branch reopen the issued report as 171080 at both widths. The fresh selection records one filing using the reader's live report base and returns 171089 or 171189. The saved supervisor receives team 3 and reads the reader's current duty binding after declaration reordering, an import rename and moving the `own` mark. An unavailable selection, changed receiver layout or incompatible package identity rejects during open. Staged receivers can run in RAM alongside a project-qualified saved selection. Selecting a staged receiver for publication fails before exposing an image and preserves a prior image. Legacy record-only images keep their bytes. The compiler rebuilds and links its full source on an 8 MiB stack with seed-identical C providers. The linked successor repeats the independent archive, the maintained shipment, all 134 comparator observations and the typed audit. [Supported saved actions](applications/cod-booter/docs/ModuleGraph.md#reopening-saved-archive-actions) · [Maintained filing receiver](https://github.com/e-wrks/cod-effects/blob/4b97c693e695fe0bf6a1ed6f1ea4bdf30758423b/applications/monad/FileNow.cod) · [Released contract](https://github.com/e-wrks/cod-lang/blob/v0.3.0/spec/Regions.md#same-branch-direct-tags-in-the-booter)
+
 ## 2026-12-09 — Retain typed audit records through a generic helper
 
 <a id="k-booter-generic-audit-entry-20261209"></a>

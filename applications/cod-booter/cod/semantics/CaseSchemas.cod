@@ -1,4 +1,4 @@
-using "./NameResolution.cod" { action_signature_type, implicit_receiver_binding, nominal_receiver_method_binding };
+using "./NameResolution.cod" { action_signature_type, action_local_binding, implicit_receiver_binding, nominal_receiver_method_binding };
 using "./../graph/ModuleExportStorage.cod" published_slice_product;
 using "./NameResolution.cod" fresh_policy_binding;
 using "./NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
@@ -5388,7 +5388,9 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
         if (item == no_node()) return true;
         if (inspect_sequence_entry(nodes, revision, at, item, entry) != BlockSequence)
             return case_problem(report, item, unsupported_bits_construction());
-        if (regional && owner_site != at && inspect_local_binding(nodes, revision, at, entry.item, local)) {
+        if (regional && owner_site != at &&
+            (inspect_local_binding(nodes, revision, at, entry.item, local) ||
+             (names[entry.item].kind == action_local_binding() && names[entry.item].declaration == entry.item))) {
             (facts[item] <- make RegionLocalInitializer { acquisition <- at; declaration <- entry.item }):void
         } else {
             mode <- inspect_assignment(nodes, revision, at, entry.item, assignment);
@@ -5438,20 +5440,18 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
                     value_type <- type; polymorphic <- false; nullable <- nullable; target_readonly <- readonly
                 }):void
             } else { if (mode == FieldRebind) {
-                if (repeated_imported_field_initializer(facts, work, at, first, item, field) ||
-                    inspect_construction(nodes, revision, used, assignment.input, syntax) != BracedConstruction ||
-                    (syntax.placement != no_node() && (owner_site == at || names[syntax.placement].declaration != owner_site)) ||
-                    syntax.queried_operand != no_node())
+                if (repeated_imported_field_initializer(facts, work, at, first, item, field))
                     return case_problem(report, assignment.input, unsupported_bits_construction());
                 polymorphic <- type.kind == abstract_type_binding();
                 if (type.kind == closed_product_binding()) {
-                    if (syntax.requested >= views.size || !(case views[syntax.requested] of {
-                        CompletedProductMember { val member <-, } -> member == type.identity;
-                        _ -> false
-                    })) return case_problem(report, assignment.input, unsupported_bits_construction());
+                    # The completed root member supplies the target contract.
+                    # Operand checking verifies the selected loan and its actual owner.
                     (concrete <- type):void
                 } else {
-                    if (!describe_type(nodes, names, selected, syntax.requested, 0:UInt64, revision, used, concrete) ||
+                    if (inspect_construction(nodes, revision, used, assignment.input, syntax) != BracedConstruction ||
+                        (syntax.placement != no_node() && (owner_site == at || names[syntax.placement].declaration != owner_site)) ||
+                        syntax.queried_operand != no_node() ||
+                        !describe_type(nodes, names, selected, syntax.requested, 0:UInt64, revision, used, concrete) ||
                         concrete.kind != record_type() ||
                         !(if (polymorphic) {
                             direct_record_conformance(nodes, names, selected, interfaces, published, concrete, type, used, revision)
