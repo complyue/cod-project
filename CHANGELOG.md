@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Reuse checked deferred coverage
+
+<a id="k-booter-deferred-coverage-groups-20261209"></a>
+**K-BOOTER-DEFERRED-COVERAGE-GROUPS-20261209.** The owning-drain checker groups demands by their exact exception identity and retains a local catch miss when a predecessor completes. It proves both continuing branches of the joined flush and publishes uncovered obligations in source order. The linked branches return 80 and 81, each with payload 56 and one exception release. Interleaved Flush, Report and Flush sites diagnose in written order, honor the diagnostic cap and preserve previous output files. The booter rebuilds and links itself on an 8 MiB stack with seed-identical C providers. Its successor repeats the joined and interleaved controls and the hosted deferred release. [Owning-drain contract](design/ExceptionControl.md#exceptions-between-deferred-actions) · [Earlier checked-defer acceptance](#k-booter-checked-defer-20261201)
+
 ## 2026-12-09 — Use the ordinary counted claim for vector growth
 
 <a id="k-booter-vector-counted-claim-20261209"></a>
