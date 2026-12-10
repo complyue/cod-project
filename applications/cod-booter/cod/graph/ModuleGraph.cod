@@ -5880,16 +5880,40 @@ export proc read_command(handle opened:SourceRevision in S, handle canonical:Pat
     }
 }
 
-func has_startup_procedure(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,
-    module:UInt64, identity:UInt64) -> bool where {const owner I} {
-    for (at in first .. past) {
-        if (case rows[at:InterfaceRow].payload of {
-            StartupProcedureDefault { val origin <- module, val target <- identity, } ->
-                origin == module && target == identity;
-            _ -> false
-        }) return true
+data StartupProcedureBinding {
+    module:UInt64,
+    identity:UInt64,
+    entry_default:bool,
+    local_installation:bool,
+}
+array StartupProcedureBindings[UInt64]:StartupProcedureBinding;
+
+func startup_procedure_bucket(bindings:const StartupProcedureBindings in B, module:UInt64, identity:UInt64)
+    -> UInt64 where {const owner B} {
+    val capacity <- bindings.size;
+    # Combine both parts without overflowing UInt64 before taking the remainder.
+    val slot <- ((module % 72057594037927936:UInt64) * 131:UInt64 +
+                 identity % 72057594037927936:UInt64) % capacity;
+    for (unused in 0:UInt64 .. capacity) {
+        if ((!bindings[slot].entry_default && !bindings[slot].local_installation) ||
+            (bindings[slot].module == module && bindings[slot].identity == identity)) return slot;
+        (slot <- if (slot + 1:UInt64 == capacity) { 0:UInt64 } else { slot + 1:UInt64 }):void
     };
-    return false
+    return no_node()
+}
+
+func record_startup_procedure(bindings:StartupProcedureBindings in B, module:UInt64, identity:UInt64,
+    entry_default:bool) -> bool where {const owner B} {
+    val slot <- startup_procedure_bucket(bindings, module, identity);
+    if (slot == no_node()) return false;
+    bindings[slot].module <- module;
+    bindings[slot].identity <- identity;
+    if (entry_default) {
+        (bindings[slot].entry_default <- true):void
+    } else {
+        (bindings[slot].local_installation <- true):void
+    };
+    return true
 }
 
 proc report_procedure_use_failure(handle diagnostic:DiagnosticDestination in D,
@@ -5916,18 +5940,6 @@ proc report_procedure_use_failure(handle diagnostic:DiagnosticDestination in D,
     return ScratchFailed
 }
 
-func local_procedure_installation(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,
-    module:UInt64, identity:UInt64) -> bool where {const owner I} {
-    for (at in first .. past) {
-        if (case rows[at:InterfaceRow].payload of {
-            LocalProcedureInstallation { val origin <- module, val target <- identity, } ->
-                origin == module && target == identity;
-            _ -> false
-        }) return true
-    };
-    return false
-}
-
 proc complete_startup_procedures(handle diagnostic:DiagnosticDestination in D,
     published:const ModulePublications in G, rows:const ModuleInterfaces in G,
     strings:const StringTable in G, index:const ModuleIndex in G, run:DiagnosticRuns in G)
@@ -5935,17 +5947,45 @@ proc complete_startup_procedures(handle diagnostic:DiagnosticDestination in D,
     val first <- published.first_startup_procedure;
     if (first == no_node()) return Complete;
     val past <- published.interface_used;
+    val count <- 0:UInt64;
+    for (at in first .. past) {
+        case rows[at:InterfaceRow].payload of {
+            StartupProcedureDefault {} -> { (count <- count + 1:UInt64):void };
+            LocalProcedureInstallation {} -> { (count <- count + 1:UInt64):void };
+            _ -> {}
+        }
+    };
+    if (count > (no_node() - 1:UInt64) / 2:UInt64) return ScratchFailed;
+    ref bindings = make StartupProcedureBindings(count * 2:UInt64 + 1:UInt64, make StartupProcedureBinding {
+        module <- 0:UInt64; identity <- 0:UInt64; entry_default <- false; local_installation <- false
+    });
+    for (at in first .. past) {
+        case rows[at:InterfaceRow].payload of {
+            StartupProcedureDefault { val module <-, val identity <-, } -> {
+                if (!record_startup_procedure(bindings, module, identity, true)) return ScratchFailed
+            };
+            LocalProcedureInstallation { val module <-, val identity <-, } -> {
+                if (!record_startup_procedure(bindings, module, identity, false)) return ScratchFailed
+            };
+            _ -> {}
+        }
+    };
+    val slot <- no_node();
     for (at in first .. past) {
         case rows[at:InterfaceRow].payload of {
             StartupProcedureUse { val module <-, val identity <-, val line <-, val column <-, val via_call <-, } -> {
-                if (!has_startup_procedure(rows, first, past, module, identity)) {
+                slot <- startup_procedure_bucket(bindings, module, identity);
+                if (slot == no_node()) return ScratchFailed;
+                if (!bindings[slot].entry_default) {
                     return report_procedure_use_failure(diagnostic, published, strings, index,
                         at:InterfaceRow, module, identity, line, column,
                         if (via_call) { missing_call_startup_procedure() } else { missing_startup_procedure() }, run)
                 }
             };
             IncomingProcedureUse { val module <-, val identity <-, val line <-, val column <-, } -> {
-                if (local_procedure_installation(rows, first, past, module, identity)) {
+                slot <- startup_procedure_bucket(bindings, module, identity);
+                if (slot == no_node()) return ScratchFailed;
+                if (bindings[slot].local_installation) {
                     return report_procedure_use_failure(diagnostic, published, strings, index,
                         at:InterfaceRow, module, identity, line, column, cross_module_local_body(), run)
                 }
