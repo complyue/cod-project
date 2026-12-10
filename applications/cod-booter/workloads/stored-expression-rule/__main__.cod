@@ -8,13 +8,15 @@ using symbol "std:io" @print;
 region ParseRun { ref session:ParseSession }
 region AstDestination { ref arena:AstArena }
 region Grammar { ref expression:ExprRule }
+data ParseObservations { callbacks:UInt64, cleanups:UInt64 }
+region ParseChecks { ref counts:ParseObservations }
 
-proc note_cleanup(cleanups:UInt64 in C) -> void where {const owner C} {
-    cleanups <- cleanups + 1:UInt64
+proc note_cleanup(observed:ParseObservations in C) -> void where {const owner C} {
+    observed.cleanups <- observed.cleanups + 1:UInt64
 }
 
 proc parse_once(rule:const ExprRule in G, input:const CString in I, arena:AstArena in N,
-    width:UInt64, allow_missing:bool, leave_success:bool, callbacks:UInt64 in C, cleanups:UInt64 in C) -> UInt64
+    width:UInt64, allow_missing:bool, leave_success:bool, observed:ParseObservations in C) -> UInt64
     where {const owner G, const owner I, owner N, const owner C} {
     own region run:ParseRun <- make region(width -> ptr_bits) {
         session = make ParseSession {
@@ -23,21 +25,21 @@ proc parse_once(rule:const ExprRule in G, input:const CString in I, arena:AstAre
             error <- make ParseError { offset <- 0:UInt64; expected <- 0:UInt8 }
         }
     };
-    callbacks <- 0:UInt64;
-    defer note_cleanup(cleanups);
+    observed.callbacks <- 0:UInt64;
+    defer note_cleanup(observed);
     val outcome <- 0:UInt64;
     parse_expression(
         (value, state, hints) => {
-            callbacks <- callbacks + 1:UInt64;
+            observed.callbacks <- observed.callbacks + 1:UInt64;
             if (leave_success) return 41:UInt64;
             (outcome <- 100:UInt64 + state.offset):void
         },
         (error, state) => {
-            callbacks <- callbacks + 1:UInt64;
+            observed.callbacks <- observed.callbacks + 1:UInt64;
             (outcome <- 200:UInt64 + error.offset):void
         },
         (value, state, hints) => {
-            callbacks <- callbacks + 1:UInt64;
+            observed.callbacks <- observed.callbacks + 1:UInt64;
             (outcome <- case arena.root of {
                 null -> 95:UInt64;
                 ref recovered:const Expr -> if (value.kind == (Missing:ExpressionKind) &&
@@ -47,11 +49,11 @@ proc parse_once(rule:const ExprRule in G, input:const CString in I, arena:AstAre
             }):void
         },
         (error, state) => {
-            callbacks <- callbacks + 1:UInt64;
+            observed.callbacks <- observed.callbacks + 1:UInt64;
             (outcome <- 400:UInt64 + error.offset):void
         },
         rule, input, run.session, arena, allow_missing);
-    if (callbacks != 1:UInt64) return 99:UInt64;
+    if (observed.callbacks != 1:UInt64) return 99:UInt64;
     return outcome
 }
 
@@ -72,13 +74,15 @@ func nested_spans(root:const Expr in N) -> bool where {const owner N} {
 }
 
 proc use_grammar(rule:const ExprRule in G, width:UInt64) -> UInt64 where {const owner G} {
-    ref callbacks = make UInt64 { 0:UInt64 };
-    ref cleanups = make UInt64 { 0:UInt64 };
+    own region checks:ParseChecks <- make region(width -> ptr_bits) {
+        counts = make ParseObservations { callbacks <- 0:UInt64; cleanups <- 0:UInt64 }
+    };
+    const ref observed = checks.counts;
     own region second:AstDestination <- make region(width -> ptr_bits) { arena = make AstArena { root = null } };
     val first_ok <- {{
         own region first:AstDestination <- make region(width -> ptr_bits) { arena = make AstArena { root = null } };
-        behave @print(parse_once(rule, "x":CString, first.arena, width, false, false, callbacks, cleanups));
-        behave @print(parse_once(rule, "((x))":CString, second.arena, width, false, false, callbacks, cleanups));
+        behave @print(parse_once(rule, "x":CString, first.arena, width, false, false, observed));
+        behave @print(parse_once(rule, "((x))":CString, second.arena, width, false, false, observed));
         return case first.arena.root of {
             null -> false;
             ref original:const Expr -> original.kind == (Name:ExpressionKind) &&
@@ -91,17 +95,16 @@ proc use_grammar(rule:const ExprRule in G, width:UInt64) -> UInt64 where {const 
         ref retained:const Expr -> nested_spans(retained)
     };
     if (!retained_ok) return 98:UInt64;
-    behave @print(parse_once(rule, "(x":CString, second.arena, width, false, false, callbacks, cleanups));
-    behave @print(parse_once(rule, "?":CString, second.arena, width, false, false, callbacks, cleanups));
-    behave @print(parse_once(rule, "":CString, second.arena, width, true, false, callbacks, cleanups));
-    val prior_cleanups <- cleanups;
-    val departure <- parse_once(rule, "x":CString, second.arena, width, false, true, callbacks, cleanups);
-    if (callbacks != 1:UInt64 || cleanups != prior_cleanups + 1:UInt64) return 96:UInt64;
+    behave @print(parse_once(rule, "(x":CString, second.arena, width, false, false, observed));
+    behave @print(parse_once(rule, "?":CString, second.arena, width, false, false, observed));
+    behave @print(parse_once(rule, "":CString, second.arena, width, true, false, observed));
+    val prior_cleanups <- observed.cleanups;
+    val departure <- parse_once(rule, "x":CString, second.arena, width, false, true, observed);
+    if (observed.callbacks != 1:UInt64 || observed.cleanups != prior_cleanups + 1:UInt64) return 96:UInt64;
     return departure
 }
 
-proc archive_rule(width:UInt64) -> UInt64 {
-    const ref image = if (width == 32:UInt64) { "expression-32.dbmr":CString } else { "expression-64.dbmr":CString };
+proc archive_rule(image:const CString in I, width:UInt64) -> UInt64 where {const owner I} {
     try {
         {{
             own region draft:Grammar <- make region(image -> publish_hint, width -> ptr_bits) {
@@ -116,5 +119,5 @@ proc archive_rule(width:UInt64) -> UInt64 {
       catch (failure:const DiskSpaceExhaustedError) { return 93:UInt64 }
 }
 
-behave @print(archive_rule(32:UInt64));
-behave @print(archive_rule(64:UInt64));
+behave @print(archive_rule("expression-32.dbmr":CString, 32:UInt64));
+behave @print(archive_rule("expression-64.dbmr":CString, 64:UInt64));

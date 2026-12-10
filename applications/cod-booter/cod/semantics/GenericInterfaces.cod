@@ -68,7 +68,7 @@ using "./NativeDeclarations.cod" NativeDeclarationResult;
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow, find_interface,
     ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_array_interface, generic_abstract_interface,
-    generic_callable_interface, receiver_call_interface, closed_member_term_interface, published_region_root,
+    generic_callable_interface, receiver_call_interface, ordinary_here_interface, closed_member_term_interface, published_region_root,
     RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes },
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
@@ -350,8 +350,10 @@ func append_here_formal(nodes:const ExprNodes in N, names:const NameBindings in 
         !find_signature_clause(nodes, writer.revision, writer.used, signature, ValueResultClause, clause) ||
         inspect_signature(nodes, writer.revision, writer.used, clause, result) != ValueResultClause ||
         result.annotation >= writer.used || names[result.annotation].kind != builtin_void()) return false;
+    if (!find_signature_clause(nodes, writer.revision, writer.used, signature, SignatureHead, clause) ||
+        inspect_signature(nodes, writer.revision, writer.used, clause, result) != SignatureHead) return false;
     val header <- writer.next;
-    if (!append_recipe(interfaces, writer, site, syntax_first(nodes, writer.used, site), syntax_past(nodes, writer.used, site),
+    if (!append_recipe(interfaces, writer, site, syntax_first(nodes, writer.used, result.name), syntax_past(nodes, writer.used, result.name),
         make RecipeHereFormal { entries <- 0:UInt64; offers <- 0:UInt64 })) return false;
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
     ref binding = make BindingSites {
@@ -2838,6 +2840,32 @@ func fitted_claim_count(work:const NameWork in L, family:UInt64, used:UInt64) ->
 
 # Collect complete signature and field recipes from the already bound
 # revision. The graph publishes the staged prefix only after success.
+func stage_ordinary_here_signature(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in L,
+    interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64, signature:UInt64, function_form:bool) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
+    ref head = make UInt64 { no_node() };
+    ref syntax = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    ref result = make UInt64 { no_node() };
+    if (!find_signature_clause(nodes, writer.revision, writer.used, signature, ValueResultClause, result) ||
+        inspect_signature(nodes, writer.revision, writer.used, result, syntax) != ValueResultClause ||
+        names[syntax.annotation].kind != builtin_void()) return false;
+    if (!find_signature_clause(nodes, writer.revision, writer.used, signature, SignatureHead, head) ||
+        inspect_signature(nodes, writer.revision, writer.used, head, syntax) != SignatureHead) return false;
+    val start <- writer.next;
+    if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {}) ||
+        append_callable_signature(nodes, names, selected, work, interfaces, writer, site, head, false, no_node()) != 0:UInt64 ||
+        !append_members(nodes, names, selected, work, interfaces, writer, syntax.parameter_tail, false)) return false;
+    write_payload_row(interfaces, start, writer.module, site, ordinary_here_interface(), writer.next - start - 1:UInt64,
+        syntax_first(nodes, writer.used, syntax.name), syntax_past(nodes, writer.used, syntax.name), make NoInterfacePayload {});
+    interfaces[start:InterfaceRow].failure_identity <- no_node();
+    interfaces[start:InterfaceRow].callable_kind <- if (function_form) { CheckedFunction:InterfaceCallableKind }
+        else { CheckedProcedure:InterfaceCallableKind };
+    return true
+}
+
 export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, imported:const ModuleInterfaces in G,
     spellings:const SourceBytes in G, published:UInt64, report:NativeDeclarationResult in R,
@@ -2911,6 +2939,16 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
                 report.node <- site;
                 return no_node()
             };
+        }
+        first <- writer.next;
+        if (work[site].record_here_formals && kind == callable_binding() && family == site && work[site].next_method == no_node() &&
+            inspect_callable(nodes, revision, used, site, declaration) == ModuleCallable &&
+            !stage_ordinary_here_signature(nodes, names, selected, work, interfaces, writer, site,
+                declaration.signature, declaration.function_form)) {
+            if (writer.exhausted) return no_node();
+            # The local method uses its checked declaration. Publish a
+            # callback recipe only when the full signature is represented.
+            (writer.next <- first):void
         }
     };
     return writer.next

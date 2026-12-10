@@ -48,7 +48,7 @@ using "./ExceptionConstructionFacts.cod" {
     ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionFieldInitializer, ExceptionInitializerTargetRead },
 };
 using "./NativeDeclarations.cod" SuppliedView {
-    OrdinaryHereBody, OrdinaryHereWrapper, PreparedArgumentLabel, ImportedHereCall,
+    OrdinaryHereBody, OrdinaryHereWrapper, PreparedArgumentLabel, ImportedHereCall, ImportedOrdinaryHereCall,
     PreparedSumConstructor, PreparedSumField, PreparedSumConstruction,
     OrdinaryHereArgument, OrdinaryHereInvocation, HereFormalContract,
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
@@ -112,7 +112,7 @@ using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, exception_binding, procedure_symbol_binding, formal_binding, local_binding,
 };
-using "./OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, allocation_before_initializers, IntegerConversion { NoIntegerCheck, InexactInteger } };
+using "./OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, allocation_before_initializers, product_loan_result, IntegerConversion { NoIntegerCheck, InexactInteger } };
 using "./OperandChecking.cod" GenericOperand { NoGenericOperand };
 using "./OperandChecking.cod" {
     OperandFacts, CallTargets, has_scope_void_suffix, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
@@ -852,6 +852,9 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64; };
     if (inspect_case_arm(nodes, revision, used, at, arm)) {
+        # A direct case binding belongs to the activation entering the arm.
+        # Its uses inside that outline read the slot initialized by the match.
+        sites[arm.pattern].supplied_body <- sites[at].supplied_body;
         inherit_context(sites, at, arm.guard, guard, incoming, replacing);
         inherit_context(sites, at, arm.body, guard, incoming, replacing);
         if (arm.guard != no_node() && case_match_kind(facts, at) == misses_case_arm()) {
@@ -2316,7 +2319,17 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         sites[at].delayed_action == no_node() && allocated_source_array(facts, at) &&
         region_placement_access(nodes, facts[at].allocation_owner) == WritableRegionHolder &&
         mixed_native_here_body(nodes, views, sites[at].supplied_body, used, revision);
-    if (allocation_before_initializers(facts, at) && delayed && !synchronous_array_allocation)
+    val allocation_supplier <- sites[at].supplied_body;
+    val synchronous_record_allocation <- allocation_supplier < views.size && sites[at].registration == no_node() &&
+        sites[at].delayed_action == no_node() && product_loan_result(facts, at) &&
+        (case views[allocation_supplier] of {
+            OrdinaryHereBody { val call <-, } | call < used ->
+                sites[call].registration == no_node() && sites[call].delayed_action == no_node() &&
+                (case views[call] of { OrdinaryHereCall -> true; ImportedOrdinaryHereCall -> true; _ -> false });
+            _ -> false
+        });
+    if (allocation_before_initializers(facts, at) && delayed &&
+        !synchronous_array_allocation && !synchronous_record_allocation)
         return unproved_deferred_error();
     val operands_complete <- operands_can_complete(nodes, sites, at, used, revision, facts[at].range_shape, true);
     if (!operands_complete) {

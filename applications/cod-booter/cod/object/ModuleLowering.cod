@@ -1791,9 +1791,15 @@ func prepare_here_launch_arguments(nodes:const ExprNodes in N, names:const NameB
 }
 
 func emit_here_launch(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    state:const LoweringState in R, at:UInt64, target:UInt64, order:UInt64, trailing:UInt64) -> void
+    state:const LoweringState in R, at:UInt64, target:UInt64, receiver:UInt64, order:UInt64, trailing:UInt64) -> void
     where {const owner F, owner C, owner P, const owner R} {
     val argument <- order;
+    if (receiver != no_node()) {
+        val locator <- descriptor_load(code, plan, slot(receiver), 0:UInt64);
+        val controller <- descriptor_load(code, plan, slot(receiver), 1:UInt64);
+        emit(code, plan, pass_argument(), locator, 0:UInt64);
+        emit(code, plan, pass_argument(), controller, 0:UInt64)
+    };
     if (trailing != no_node()) { emit(code, plan, pass_argument(), slot(trailing), 0:UInt64); };
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (argument == no_node()) {
@@ -1807,7 +1813,7 @@ func emit_here_launch(facts:const OperandFacts in F, code:NativeCommands in C, p
     return;
 }
 
-# Value offers read bits. Array offers pass the already selected loan.
+# Value offers read bits. Record offers use the captured owner's locator.
 func prepare_here_offers(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -1815,6 +1821,7 @@ func prepare_here_offers(nodes:const ExprNodes in N, names:const NameBindings in
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
            owner C, owner P, owner R} {
     val argument <- first;
+    val record_offer <- false;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (argument == no_node()) return;
@@ -1822,13 +1829,19 @@ func prepare_here_offers(nodes:const ExprNodes in N, names:const NameBindings in
             plan.diagnostic <- invalid_native_module();
             return
         };
-        if (facts[entry.item].kind == source_array_loan()) {
+        record_offer <- storage_locator_operand(facts, argument) &&
+            (facts[argument].kind == source_product_loan() || facts[argument].kind == product_kind());
+        if (facts[entry.item].kind == source_array_loan() || record_offer) {
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, entry.item)
         } else {
             lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, entry.item)
         };
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         emit(code, plan, copy_word(), slot(argument), slot(entry.item));
+        if (record_offer) {
+            retain_storage_address_from(facts, code, plan, state, facts[argument].owner,
+                direct_record_controller(facts, code, plan, state, entry.item), slot(argument))
+        };
         argument <- links[argument].next;
     };
     plan.diagnostic <- invalid_native_module();
@@ -1866,8 +1879,21 @@ func prepare_here_call(nodes:const ExprNodes in N, names:const NameBindings in B
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
            owner C, owner P, owner R} {
     val word <- no_node();
+    val controller <- no_node();
+    val locator <- no_node();
     case state.here[at].operation of {
-        HereLaunch { val written <- written, val trailing <- trailing, } -> {
+        HereLaunch { val written <- written, val trailing <- trailing, val receiver <-, } -> {
+            if (receiver != no_node()) {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+                if (!state.live || plan.diagnostic != 0:UInt8) return no_node();
+                controller <- extent_region_controller(facts, code, plan, state, facts[receiver].owner);
+                if (plan.diagnostic != 0:UInt8) return no_node();
+                locator <- new_slot(plan);
+                command(code, plan, region_locator(), locator, controller, slot(receiver), 0:UInt64);
+                emit(code, plan, allocate_words(), slot(receiver), 2:UInt64);
+                emit(code, plan, store_target(), slot(receiver), locator);
+                emit(code, plan, store_target(), descriptor_word(code, plan, slot(receiver), 1:UInt64), controller)
+            };
             word <- new_destination(code, plan);
             prepare_here_launch_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, written, word);
             if (state.live && plan.diagnostic == 0:UInt8 && trailing != no_node()) {
@@ -1890,8 +1916,8 @@ func emit_here_call(links:const NameWork in L, facts:const OperandFacts in F, co
     plan:NativePlan in P, state:const LoweringState in R, at:UInt64) -> void
     where {const owner L, const owner F, owner C, owner P, const owner R} {
     case state.here[at].operation of {
-        HereLaunch { val target <-, val order <- formal_order, val trailing <-, } -> {
-            emit_here_launch(facts, code, plan, state, at, target, order, trailing)
+        HereLaunch { val target <-, val receiver <-, val order <- formal_order, val trailing <-, } -> {
+            emit_here_launch(facts, code, plan, state, at, target, receiver, order, trailing)
         };
         HereEnter { val offers <- offers, } -> { emit_here_entry(links, code, plan, at, offers, state.syntax_used) };
         _ -> { (plan.diagnostic <- invalid_native_module()):void }
@@ -3128,7 +3154,8 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     val retained_local <- false;
     if (rebind && declaration < place && (facts[place].kind == source_sum_target() ||
         (facts[place].kind == source_product_loan() &&
-         region_placement_access(nodes, facts[declaration].owner) != NotRegionHolder))) {
+         (region_placement_access(nodes, facts[declaration].owner) != NotRegionHolder ||
+          incoming_storage_view(facts, facts[declaration].owner) != no_node())))) {
         ref retained_binding = make LocalBindingSites {
             binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
         };
@@ -10039,6 +10066,16 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
             (facts[at].kind == source_array_loan() && storage_locator_operand(facts, at)))) {
         if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
         else { emit(code, plan, load_target(), slot(at), captured) };
+        if (facts[at].kind == source_product_loan()) {
+            case state.aggregates[declaration] of {
+                RetainRecordLoan { val size32 <-, val size64 <-, } -> {
+                    resolve_storage_range_from(facts, code, plan, state, facts[at].owner,
+                        direct_record_controller(facts, code, plan, state, at), slot(at), size32, size64);
+                    return
+                };
+                _ -> { plan.diagnostic <- invalid_native_module(); return }
+            }
+        };
         val bytes <- if (facts[at].kind == source_array_loan()) { 16:UInt64 } else {
             if (immutable_text_kind(facts[at].kind)) { 8:UInt64 } else { region_scalar_bytes(facts, at) }
         };
@@ -13962,7 +13999,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         first_capture <- no_node(); capture_count <- 0:UInt64; capture_words <- 0:UInt64;
         first_relay <- no_node(); relay_words <- 0:UInt64; inherits_return <- false;
         first_owner <- no_node(); owners <- 0:UInt64; owner_seen_by <- no_node(); supplier_drain <- false;
-        reads_supplier_return <- false; lends_return_view <- false; captured_slot <- false;
+        reads_supplier_return <- false; lends_return_view <- false; captured_slot <- false; record_offers <- false;
         regional_array_slot <- false; regional_record_slot <- false
     });
     ref here_owners = make HereOwnerCaptures(here_capacity * 2:UInt64,

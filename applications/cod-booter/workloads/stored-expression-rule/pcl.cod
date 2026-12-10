@@ -30,7 +30,7 @@ proc finish_error(session:ParseSession in P, expected:UInt8, offset:UInt64) -> v
 
 # The stored receiver contains the grammar. The parser invocation owns its
 # cursor and its selected AST destination.
-export proc (const ExprRule in G).(())(
+proc (const ExprRule in G).(())(
     here cok(value:const Expr in N, state:const ParseState in P, hints:const Hints in P) -> void,
     here cerr(error:const ParseError in P, state:const ParseState in P) -> void,
     here eok(value:const Expr in N, state:const ParseState in P, hints:const Hints in P) -> void,
