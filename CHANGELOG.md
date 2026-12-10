@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 — Reuse checked sheet dispatch facts
+
+<a id="k-booter-sheet-dispatch-facts-20261209"></a>
+**K-BOOTER-SHEET-DISPATCH-FACTS-20261209.** Forwarded Slice preparation retains the admitted methods and their specificity from the applicability check. Repeated calls through a completed import reuse the validated method metadata and pack member for their preparation route. The self-built booter repeats all 23 observations from the two-axis sheet with either bounds setting, including the forwarded checked failure, renamed pack relay and fixed/pack fallback. An uncovered intersection in either declaration order, missing catch and missing family supply keep their original diagnostics. Rejection preserves prior object and provider files. The complete checked object and seed-identical C providers link on an 8 MiB stack. [Tracked sheet report](applications/cod-booter/workloads/sheet-method-parameters/__main__.cod)
+
 ## 2026-12-09 — Index completed startup procedure bindings
 
 <a id="k-booter-startup-procedure-index-20261209"></a>
