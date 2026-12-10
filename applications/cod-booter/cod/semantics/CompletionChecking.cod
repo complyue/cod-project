@@ -854,7 +854,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (inspect_case_arm(nodes, revision, used, at, arm)) {
         # A direct case binding belongs to the activation entering the arm.
         # Its uses inside that outline read the slot initialized by the match.
-        sites[arm.pattern].supplied_body <- sites[at].supplied_body;
+        if (arm.pattern < used) { (sites[arm.pattern].supplied_body <- sites[at].supplied_body):void };
         inherit_context(sites, at, arm.guard, guard, incoming, replacing);
         inherit_context(sites, at, arm.body, guard, incoming, replacing);
         if (arm.guard != no_node() && case_match_kind(facts, at) == misses_case_arm()) {
