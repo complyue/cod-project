@@ -1944,7 +1944,7 @@ export data SuppliedView =
     CompletedArrayMember { member:UInt64, } |
     CheckedArrayMember { member:UInt64, schema:NamedArraySchema, } |
     PendingArrayConstruction { inputs:ArrayConstructionInputs, } |
-    ManagedClaimFamilies { vector:UInt64, fixed:UInt64, reuse_module:UInt64, } |
+    ManagedClaimFamilies { counted:UInt64, fixed:UInt64, reuse_module:UInt64, } |
     PreparedFixedConstruction { target:UInt8, requested:UInt64, owner_site:UInt64, initializer:UInt64, reuser:UInt64, } |
     ManagedClaimMethod {
         manager_module:UInt64, manager_identity:UInt64, first:UInt64, body:UInt64, past:UInt64, owner_role:UInt64,
@@ -2918,7 +2918,7 @@ func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const
 
 export func prepare_managed_claim_families(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, views:SuppliedViews in V, root:UInt64, used:UInt64, revision:UInt64,
-    bundled_vector:bool, reuse_module:UInt64) -> void
+    reuse_module:UInt64) -> void
     where {const owner S, const owner N, const owner B, owner V} {
     if (root != used - 1:UInt64) return;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
@@ -2927,7 +2927,7 @@ export func prepare_managed_claim_families(source:const SourceBytes in S, nodes:
         parameter_tail <- no_node(); readonly <- false
     };
     ref clause = make UInt64 { no_node() };
-    val vector <- no_node();
+    val counted <- no_node();
     val fixed <- no_node();
     for (definition in 0:UInt64 .. root) {
         if (names[definition].declaration == definition &&
@@ -2938,10 +2938,9 @@ export func prepare_managed_claim_families(source:const SourceBytes in S, nodes:
             {{
                 val first <- syntax_first(nodes, used, signature.name);
                 val past <- syntax_past(nodes, used, signature.name);
-                if (!callable.function_form && vector == no_node() &&
-                    ((bundled_vector && source_spelling_is(source, first, past, "claim_vector_cells")) ||
-                     (!bundled_vector && source_spelling_is(source, first, past, "claim_counted")))) {
-                    (vector <- definition):void
+                if (!callable.function_form && counted == no_node() &&
+                    source_spelling_is(source, first, past, "claim_counted")) {
+                    (counted <- definition):void
                 };
                 if (fixed == no_node() && source_spelling_is(source, first, past, "claim_fixed")) {
                     (fixed <- definition):void
@@ -2949,15 +2948,15 @@ export func prepare_managed_claim_families(source:const SourceBytes in S, nodes:
             }}
         }
     };
-    if (vector != no_node() || fixed != no_node()) {
-        (views[root] <- make ManagedClaimFamilies { vector <- vector; fixed <- fixed; reuse_module <- reuse_module }):void
+    if (counted != no_node() || fixed != no_node()) {
+        (views[root] <- make ManagedClaimFamilies { counted <- counted; fixed <- fixed; reuse_module <- reuse_module }):void
     }
 }
 
-export func managed_vector_claim(views:const SuppliedViews in V, root:UInt64) -> UInt64 where {const owner V} {
+export func managed_counted_claim(views:const SuppliedViews in V, root:UInt64) -> UInt64 where {const owner V} {
     if (root >= views.size) return no_node();
     return case views[root] of {
-        ManagedClaimFamilies { val vector <-, } -> vector;
+        ManagedClaimFamilies { val counted <-, } -> counted;
         _ -> no_node()
     }
 }
@@ -3011,7 +3010,7 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
     val fresh <- reuser != no_node() && names[reuser].kind == fresh_policy_binding();
     val claim <- no_node();
     if (reuser != no_node() && !fresh) {
-        claim <- managed_vector_claim(views, used - 1:UInt64);
+        claim <- managed_counted_claim(views, used - 1:UInt64);
         if (claim == no_node()) {
             reject_declaration(report, reuser, unsupported_ordinary_construction());
             return false
@@ -3290,7 +3289,7 @@ export func complete_named_array_operands(members:ConcreteMembers in M, aggregat
     local:const ModuleInterfaces in I, prefix:UInt64, visit_module:UInt64,
     views:SuppliedViews in V, used:UInt64, report:NativeDeclarationResult in R) -> bool
     where {owner M, const owner A, const owner W, const owner C, const owner I, owner V, owner R} {
-    val claim <- managed_vector_claim(views, used - 1:UInt64);
+    val claim <- managed_counted_claim(views, used - 1:UInt64);
     val header <- if (claim == no_node()) { no_node() } else { (find_interface(local, prefix, visit_module, claim)):UInt64 };
     val inherited <- false;
     val argument <- no_node();
