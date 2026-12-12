@@ -1,6 +1,6 @@
 # CoD glossary
 
-Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/docs/CoDGlossary.md). This copy preserves the bootstrap references that use this path.
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/docs/Glossary.md). This copy preserves the bootstrap references that use this path.
 
 Edition 14 names the [backed graph pointer and total backing limit](../design/RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout). Edition 13 adopts `in handle` for the read-only native C virtual owner. [Owner spelling](../design/SymbolicDynamicScope.md#clause-words-and-lexical-variable-names)
 

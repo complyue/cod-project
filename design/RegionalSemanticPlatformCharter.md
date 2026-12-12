@@ -1,6 +1,6 @@
 # CoD 设计纲领：Regional GADT 语义数据库与分阶段原生执行
 
-Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/RegionalSemanticPlatformCharter.md). This copy preserves the bootstrap references that use this path.
+Current language design: [read this chapter in cod-lang](https://github.com/e-wrks/cod-lang/blob/main/design/Manifesto.md). This copy preserves the bootstrap references that use this path.
 
 初稿：2026-09-16 · 更新：2026-11-30
 状态：长期设计纲领；定义目标与架构约束，不是已实现功能清单。
